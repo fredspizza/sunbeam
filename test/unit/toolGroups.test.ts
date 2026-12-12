@@ -114,6 +114,22 @@ suite('hidden tool calls (#81)', () => {
     assert.equal(toolGroups([perm('p', 'answered')])[0]?.running, undefined);
   });
 
+  test('a group is foldable only when it has a card that hides behind the line (#162 review)', () => {
+    assert.equal(toolGroups([perm('p', 'pending')])[0]?.foldable, false, 'pending permission only');
+    assert.equal(toolGroups([t('a', 'failed')])[0]?.foldable, false, 'failed tool only');
+    assert.equal(
+      toolGroups([t('a', 'failed'), perm('p', 'pending')])[0]?.foldable,
+      false,
+      'only cards that stay visible',
+    );
+    assert.equal(toolGroups([perm('p', 'answered')])[0]?.foldable, true, 'answered permission');
+    assert.equal(
+      toolGroups([t('a', 'completed'), perm('p', 'pending')])[0]?.foldable,
+      true,
+      'has a foldable tool call',
+    );
+  });
+
   test('only failed tool calls keep their card', () => {
     const rows = [
       ...['completed', 'in_progress', 'pending', 'cancelled'].map((st) => t(st, st)),

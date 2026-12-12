@@ -235,4 +235,105 @@ suite('Chat view, hidden tool calls (integration, #81)', function () {
     await click('[data-kind="permission"] summary');
     await waitFor(() => permission()?.expanded === false, 5000, 'permission collapsed');
   });
+
+  test('pending-only group is non-interactive, empty outcome answers with fallback, expanded card wraps unbroken text (#162 review)', async () => {
+    const id = 'perm-edge-cases';
+    const now = new Date().toISOString();
+    api.store.addSession(
+      {
+        id,
+        harnessId: 'mock-tool-groups',
+        cwd: workspace,
+        additionalDirectories: [],
+        archived: false,
+        createdAt: now,
+        lastSeenAt: now,
+      },
+      { connected: true },
+    );
+    const renderedOf = () => api.chat.rendered(id);
+    const itemsOf = () => renderedOf()?.items ?? [];
+    const groupsOf = () => renderedOf()?.toolGroups ?? [];
+    const permByText = (part: string) =>
+      itemsOf().find((i) => i.kind === 'permission' && i.text.includes(part));
+    try {
+      await config().update('chat.showToolCalls', false, vscode.ConfigurationTarget.Global);
+      api.store.addPending(
+        {
+          key: 'p-empty',
+          sessionId: id,
+          kind: 'permission',
+          title: 'Allow unlabeled option?',
+          createdAt: now,
+        },
+        {
+          kind: 'permission',
+          title: 'Allow unlabeled option?',
+          description: 'Details for empty-outcome permission',
+          options: [{ optionId: 'blank', name: '', kind: 'allow_once' }],
+        },
+      );
+      api.chat.open(id);
+      await waitFor(() => groupsOf().length === 1, 10_000, 'pending-only group rendered');
+
+      // Pending-only permission group: status line only, not a toggle.
+      const pendingGroup = groupsOf()[0];
+      assert.ok(pendingGroup);
+      assert.equal(pendingGroup.text, 'Allow unlabeled option?');
+      assert.equal(pendingGroup.interactive, false);
+      assert.equal(pendingGroup.chevron, 'none');
+      assert.equal(pendingGroup.expanded, false);
+      assert.equal(pendingGroup.tooltip, 'Allow unlabeled option?');
+      assert.equal(permByText('Allow unlabeled option?')?.hidden, false);
+      api.chat.testClick(id, `.tool-group[data-group="${pendingGroup.before}"]`);
+      // Clicking a non-interactive line must not toggle aria-expanded or add a chevron.
+      assert.equal(groupsOf()[0]?.expanded, false);
+      assert.equal(groupsOf()[0]?.chevron, 'none');
+
+      // Answering with an empty option name marks it answered (not pending) with a fallback label.
+      api.store.removePending('p-empty', '');
+      await waitFor(() => groupsOf()[0]?.interactive === true, 5000, 'group becomes foldable');
+      assert.equal(groupsOf()[0]?.text, '1 permission');
+      assert.equal(groupsOf()[0]?.chevron, 'right');
+      assert.equal(groupsOf()[0]?.tooltip, '1 permission (show the tool calls)');
+      assert.equal(permByText('Allow unlabeled option?')?.hidden, true, 'folded once answered');
+      api.chat.testClick(id, `.tool-group[data-group="${groupsOf()[0]?.before ?? ''}"]`);
+      await waitFor(
+        () => permByText('Allow unlabeled option?')?.hidden === false,
+        5000,
+        'expanded answered card',
+      );
+      const answered = permByText('Allow unlabeled option?');
+      assert.ok(answered, 'answered permission rendered');
+      assert.equal(answered.expanded, false, 'compact answered card');
+      assert.match(answered.text, /Answered/);
+      assert.equal(answered.permissionFit?.outcomeTooltip, 'Answered');
+
+      // Long unbroken title and outcome stay inside an expanded permission card.
+      const longTitle = `Allow_${'/very_long_unbroken_segment'.repeat(10)}`;
+      const longOutcome = `allow_${'unbroken_option_label_'.repeat(10)}`;
+      api.store.addPending(
+        { key: 'p-long', sessionId: id, kind: 'permission', title: longTitle, createdAt: now },
+        {
+          kind: 'permission',
+          title: longTitle,
+          description: 'Details so the card expands',
+          options: [{ optionId: 'long', name: longOutcome, kind: 'allow_once' }],
+        },
+      );
+      api.store.removePending('p-long', longOutcome);
+      await config().update('chat.showToolCalls', true, vscode.ConfigurationTarget.Global);
+      await waitFor(() => permByText(longTitle)?.hidden === false, 5000, 'long card shown');
+      api.chat.testClick(id, '[data-key="p-long"] summary');
+      await waitFor(() => permByText(longTitle)?.expanded === true, 5000, 'long card expanded');
+      const expandedFit = permByText(longTitle)?.permissionFit;
+      assert.ok(expandedFit, 'fit reported on expanded card');
+      assert.equal(expandedFit.titleInside, true, 'long unbroken title wraps inside card');
+      assert.equal(expandedFit.outcomeInside, true, 'long unbroken outcome wraps inside card');
+    } finally {
+      await config().update('chat.showToolCalls', undefined, vscode.ConfigurationTarget.Global);
+      api.chat.panelFor(id)?.dispose();
+      api.store.removeSession(id);
+    }
+  });
 });

@@ -389,6 +389,7 @@ export interface RenderedItem {
   permissionFit?:
     | {
         titleWidth: number;
+        titleInside: boolean;
         outcomeInside: boolean;
         outcomeTruncated: boolean;
         outcomeTooltip: string;
@@ -440,10 +441,14 @@ export interface RenderedToolGroup {
   /** The tool running now, or "N tool calls, M failures". */
   text: string;
   running: boolean;
+  /** Whether the line is an interactive toggle (`role="button"`); false when the run has no foldable cards. */
+  interactive: boolean;
   /** Expanded (#118): its run's cards are shown. */
   expanded: boolean;
-  /** The chevron's direction (#118). */
-  chevron: 'down' | 'right';
+  /** The chevron's direction (#118), or `none` on a non-interactive status line. */
+  chevron: 'down' | 'right' | 'none';
+  /** The line's tooltip text. */
+  tooltip: string;
   /** How often the line's content was rebuilt; a toggle must not rebuild it (the spinner would restart). */
   builds: number;
   /** Takes a single line. */
