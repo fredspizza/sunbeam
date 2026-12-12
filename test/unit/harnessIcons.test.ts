@@ -3,6 +3,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  archivedSvgFromPng,
+  archivedSvgFromSvg,
   HarnessIconCache,
   iconFormat,
   iconSource,
@@ -69,6 +71,87 @@ suite('harness icons (#24)', () => {
     assert.doesNotMatch(themed.light + themed.dark, /currentColor/);
     assert.notEqual(themed.light, themed.dark);
     assert.equal(themedSvg('<svg fill="#f00"/>'), undefined);
+  });
+
+  test('archived variants dim the icon and draw a masked diagonal slash for SVG and PNG (#200)', () => {
+    const withAttrs =
+      '<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M0 0h24"/></svg>';
+    const archived = archivedSvgFromSvg(withAttrs);
+    assert.doesNotMatch(archived.light + archived.dark, /currentColor/);
+    assert.doesNotMatch(archived.light, /<\?xml/);
+    assert.match(archived.light, /id="sunbeam-archived-mask"/);
+    assert.match(archived.light, /opacity:0\.55/);
+    assert.match(archived.light, /stroke:#424242/);
+    assert.match(archived.dark, /stroke:#C5C5C5/);
+    assert.match(archived.light, /stroke-width="1\.5"/, 'stroke-width preserved');
+    assert.match(archived.light, /viewBox="0 0 24 24"[^>]*x="0" y="0" width="16" height="16"/);
+
+    // Without a viewBox, positive pixel width/height synthesize one so the icon scales instead of clipping.
+    const noViewBox = archivedSvgFromSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24px" height="24px"><circle r="10" fill="#f00"/></svg>',
+    );
+    assert.match(noViewBox.light, /viewBox="0 0 24 24" x="0" y="0" width="16" height="16"/);
+    assert.match(noViewBox.light, /fill="#f00"/);
+    assert.notEqual(noViewBox.light, noViewBox.dark, 'slash is themed even for fixed-color SVGs');
+
+    const pngArchived = archivedSvgFromPng(PNG);
+    assert.match(pngArchived.light, /href="data:image\/png;base64,/);
+    assert.match(pngArchived.light, /id="sunbeam-archived-mask"/);
+    assert.match(pngArchived.light, /opacity:0\.55/);
+    assert.match(pngArchived.light, /stroke:#424242/);
+    assert.match(pngArchived.dark, /stroke:#C5C5C5/);
+  });
+
+  test('archived cache variants reuse disk base offline and follow prune and keepAlive (#200)', async () => {
+    const fetch = fakeFetch(SVG);
+    const def = { registry: { agentId: 'a', iconUrl: 'https://cdn.example/a.svg' } };
+    const cache = new HarnessIconCache(dir, () => undefined, fetch);
+    const base = await cache.forHarness(def);
+    assert.ok(base);
+
+    // Offline cache derives archived files from the base already on disk without re-fetching.
+    const offline = fakeFetch('', 500);
+    const offlineCache = new HarnessIconCache(dir, () => undefined, offline);
+    const archived = await offlineCache.forHarness(def, { archived: true });
+    assert.ok(archived);
+    assert.match(path.basename(archived.light), /-archived-light\.svg$/);
+    assert.match(path.basename(archived.dark), /-archived-dark\.svg$/);
+    assert.deepEqual(offline.calls, [], 'derived from cached base without network');
+    assert.match(await fs.readFile(archived.dark, 'utf8'), /sunbeam-archived-mask/);
+    assert.deepEqual(await offlineCache.forHarness(def, { archived: true }), archived);
+
+    // PNG icons also produce themed archived SVGs.
+    const pngPath = path.join(dir, '..', `${path.basename(dir)}-archived.png`);
+    await fs.writeFile(pngPath, PNG);
+    try {
+      const pngArchived = await offlineCache.forSource(
+        { kind: 'file', path: pngPath },
+        { archived: true },
+      );
+      assert.ok(pngArchived);
+      assert.match(await fs.readFile(pngArchived.light, 'utf8'), /data:image\/png;base64,/);
+
+      // keepAlive refreshes archived files too.
+      const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      await fs.utimes(archived.light, old, old);
+      await offlineCache.keepAlive();
+      assert.ok((await fs.stat(archived.light)).mtimeMs > Date.now() - 60_000);
+
+      // prune keeps archived files for referenced sources and removes unreferenced ones.
+      const freshCache = new HarnessIconCache(dir, () => undefined, offline);
+      const removed = await freshCache.prune(
+        [{ kind: 'url', url: 'https://cdn.example/a.svg' }],
+        -1,
+      );
+      assert.equal(removed, 3, 'unreferenced PNG + its two archived SVGs removed');
+      const left = (await fs.readdir(dir)).sort();
+      assert.deepEqual(
+        left,
+        [base.dark, base.light, archived.dark, archived.light].map((f) => path.basename(f)).sort(),
+      );
+    } finally {
+      await fs.rm(pngPath, { force: true });
+    }
   });
 
   test('a registry icon is downloaded once and reused from disk (offline) by a new cache', async () => {

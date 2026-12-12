@@ -17,6 +17,16 @@ export const ICON_KEEP_ALIVE_MS = 6 * 60 * 60 * 1000;
 /** VS Code's default icon foregrounds, for SVGs drawn in `currentColor` (the ACP Registry's icons are). */
 const LIGHT_FOREGROUND = '#424242';
 const DARK_FOREGROUND = '#C5C5C5';
+/** Opacity of the harness icon behind the diagonal slash on archived chat tabs (#200). */
+const ARCHIVED_ICON_OPACITY = 0.55;
+/** Diagonal slash matching `src/chat/webview/customIcons.ts`, masked out of the icon underneath. */
+const ARCHIVED_SLASH = { x1: 2, y1: 2, x2: 14, y2: 14, width: 1.4, gap: 3.6 } as const;
+
+/** Options for retrieving a harness icon variant. */
+export interface IconOptions {
+  /** Return a dimmed, diagonally crossed-out variant for archived chat tabs (#200). */
+  archived?: boolean | undefined;
+}
 
 /** Where a harness icon comes from: a URL (downloaded once) or a local file. */
 export type IconSource = { kind: 'url'; url: string } | { kind: 'file'; path: string };
@@ -69,6 +79,75 @@ export function themedSvg(svg: string): { light: string; dark: string } | undefi
 }
 
 /**
+ * Light and dark archived variants of an SVG icon: the icon is dimmed and crossed out with a diagonal slash
+ * masked out of the drawing underneath (matching `customIcons.ts`, #200).
+ */
+export function archivedSvgFromSvg(svg: string): { light: string; dark: string } {
+  const themed = themedSvg(svg);
+  return {
+    light: wrapArchivedIcon(normalizeNestedSvg(themed ? themed.light : svg), LIGHT_FOREGROUND),
+    dark: wrapArchivedIcon(normalizeNestedSvg(themed ? themed.dark : svg), DARK_FOREGROUND),
+  };
+}
+
+/** Light and dark archived variants of a PNG icon, embedded as a data URI in a 16×16 SVG (#200). */
+export function archivedSvgFromPng(png: Uint8Array): { light: string; dark: string } {
+  const href = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const img = `<image href="${href}" x="0" y="0" width="16" height="16" preserveAspectRatio="xMidYMid meet"/>`;
+  return {
+    light: wrapArchivedIcon(img, LIGHT_FOREGROUND),
+    dark: wrapArchivedIcon(img, DARK_FOREGROUND),
+  };
+}
+
+function wrapArchivedIcon(content: string, slashColor: string): string {
+  const { x1, y1, x2, y2, width, gap } = ARCHIVED_SLASH;
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">',
+    '<defs>',
+    '<mask id="sunbeam-archived-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">',
+    '<rect width="16" height="16" style="fill:#fff;stroke:none"/>',
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="fill:none;stroke:#000;stroke-width:${gap};stroke-linecap:round"/>`,
+    '</mask>',
+    '</defs>',
+    `<g mask="url(#sunbeam-archived-mask)" style="opacity:${ARCHIVED_ICON_OPACITY}">${content}</g>`,
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="fill:none;stroke:${slashColor};stroke-width:${width};stroke-linecap:round"/>`,
+    '</svg>',
+  ].join('');
+}
+
+/** Prepares an SVG document to sit inside a 16×16 parent `<svg>`, synthesizing a `viewBox` when needed. */
+function normalizeNestedSvg(svg: string): string {
+  const start = svg.search(/<svg[\s>]/i);
+  const body = start >= 0 ? svg.slice(start) : svg;
+  const match = /^<svg(\s[^>]*)?(\/?)>/i.exec(body);
+  if (!match) return body;
+  const rawAttrs = match[1] ?? '';
+  const selfClosing = match[2] ?? '';
+  const rest = body.slice(match[0].length);
+  let viewBox = '';
+  if (!/\bviewBox\s*=/i.test(rawAttrs)) {
+    const w = positiveSvgPx(readSvgAttr(rawAttrs, 'width'));
+    const h = positiveSvgPx(readSvgAttr(rawAttrs, 'height'));
+    if (w !== undefined && h !== undefined) viewBox = ` viewBox="0 0 ${w} ${h}"`;
+  }
+  const cleaned = rawAttrs.replace(/(?:^|\s)(?:x|y|width|height)\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+  return `<svg${cleaned}${viewBox} x="0" y="0" width="16" height="16"${selfClosing}>${rest}`;
+}
+
+function readSvgAttr(attrs: string, name: string): string | undefined {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const m = re.exec(attrs);
+  return m?.[1] ?? m?.[2];
+}
+
+function positiveSvgPx(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const m = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i.exec(value);
+  return m?.[1] && Number(m[1]) > 0 ? m[1] : undefined;
+}
+
+/**
  * Harness icons as local files for chat tabs (#24, overview §6.3 "icon = harness icon"). Downloaded icons are
  * cached in the extension's global storage by URL, so they work offline once fetched; local files are
  * re-read on each use and cached by content, so identical files (the bundled fallback after a reinstall, #192)
@@ -88,16 +167,19 @@ export class HarnessIconCache {
 
   forHarness(
     def: Pick<HarnessDefinition, 'icon' | 'registry'> | undefined,
+    options?: IconOptions,
   ): Promise<ThemedIconFiles | undefined> {
     const source = iconSource(def);
-    return source ? this.forSource(source) : Promise.resolve(undefined);
+    return source ? this.forSource(source, options) : Promise.resolve(undefined);
   }
 
-  forSource(source: IconSource): Promise<ThemedIconFiles | undefined> {
+  forSource(source: IconSource, options?: IconOptions): Promise<ThemedIconFiles | undefined> {
+    const archived = options?.archived === true;
     const id = source.kind === 'url' ? source.url : `file:${source.path}`;
-    let pending = this.inFlight.get(id);
+    const flightKey = archived ? `archived:${id}` : id;
+    let pending = this.inFlight.get(flightKey);
     if (!pending) {
-      pending = this.load(source).catch((err: unknown) => {
+      pending = this.load(source, archived).catch((err: unknown) => {
         if (!this.warned.has(id)) {
           this.warned.add(id);
           this.warn(
@@ -106,11 +188,11 @@ export class HarnessIconCache {
         }
         return undefined;
       });
-      this.inFlight.set(id, pending);
+      this.inFlight.set(flightKey, pending);
       // Each later call checks the disk again: a local file may change, and another window's `prune` may have removed
       // a cached download (#192 review), which is then fetched again. A download already on disk is not.
       void pending.then(() => {
-        this.inFlight.delete(id);
+        this.inFlight.delete(flightKey);
       });
     }
     return pending;
@@ -136,7 +218,9 @@ export class HarnessIconCache {
     const cutoff = Date.now() - graceMs;
     let removed = 0;
     for (const name of names) {
-      const key = /^([0-9a-f]{24})(?:-light|-dark)?\.(?:svg|png)$/.exec(name)?.[1];
+      const key = /^([0-9a-f]{24})(?:(?:(?:-archived)?-(?:light|dark))?\.svg|\.png)$/.exec(
+        name,
+      )?.[1];
       if (key && keep.has(key)) continue;
       const file = path.join(this.dir, name);
       try {
@@ -160,23 +244,37 @@ export class HarnessIconCache {
   async keepAlive(): Promise<void> {
     await Promise.all(
       [...this.used].flatMap((key) =>
-        [`${key}-light.svg`, `${key}-dark.svg`, `${key}.svg`, `${key}.png`].map((name) =>
-          touch(path.join(this.dir, name)),
-        ),
+        [
+          `${key}-light.svg`,
+          `${key}-dark.svg`,
+          `${key}-archived-light.svg`,
+          `${key}-archived-dark.svg`,
+          `${key}.svg`,
+          `${key}.png`,
+        ].map((name) => touch(path.join(this.dir, name))),
       ),
     );
   }
 
-  private async load(source: IconSource): Promise<ThemedIconFiles> {
+  private async load(source: IconSource, archived: boolean): Promise<ThemedIconFiles> {
+    let key: string;
+    let loadBytes: () => Promise<Uint8Array>;
     if (source.kind === 'url') {
-      const key = hash(source.url);
-      this.used.add(key);
-      return (await this.existing(key)) ?? this.store(key, await this.download(source.url));
+      key = hash(source.url);
+      loadBytes = () => this.download(source.url);
+    } else {
+      const bytes = await readLocalIcon(source.path);
+      key = hash(bytes);
+      loadBytes = () => Promise.resolve(bytes);
     }
-    const bytes = await readLocalIcon(source.path);
-    const key = hash(bytes);
     this.used.add(key);
-    return (await this.existing(key)) ?? this.store(key, bytes);
+    if (archived) {
+      const hit = await this.existingArchived(key);
+      if (hit) return hit;
+      const base = (await this.existing(key)) ?? (await this.store(key, await loadBytes()));
+      return this.storeArchived(key, base);
+    }
+    return (await this.existing(key)) ?? this.store(key, await loadBytes());
   }
 
   /** The cache key of a source: its URL, or the content of a local file (#192). */
@@ -217,6 +315,45 @@ export class HarnessIconCache {
           files = { light: at(`${key}.${ext}`), dark: at(`${key}.${ext}`) };
     // Marks the files as used for `prune` in other windows.
     if (files) await Promise.all([...new Set([files.light, files.dark])].map((f) => touch(f)));
+    return files;
+  }
+
+  /** Archived variant files written earlier for `key` (#200). */
+  private async existingArchived(key: string): Promise<ThemedIconFiles | undefined> {
+    const light = path.join(this.dir, `${key}-archived-light.svg`);
+    const dark = path.join(this.dir, `${key}-archived-dark.svg`);
+    const has = (file: string) =>
+      fs.access(file).then(
+        () => true,
+        () => false,
+      );
+    if (!((await has(light)) && (await has(dark)))) return undefined;
+    await Promise.all([touch(light), touch(dark)]);
+    return { light, dark };
+  }
+
+  private async storeArchived(key: string, base: ThemedIconFiles): Promise<ThemedIconFiles> {
+    await fs.mkdir(this.dir, { recursive: true });
+    let svgs: { light: string; dark: string };
+    if (base.light.endsWith('.png')) {
+      svgs = archivedSvgFromPng(await fs.readFile(base.light));
+    } else if (base.light !== base.dark) {
+      const [lightSvg, darkSvg] = await Promise.all([
+        fs.readFile(base.light, 'utf8'),
+        fs.readFile(base.dark, 'utf8'),
+      ]);
+      svgs = {
+        light: wrapArchivedIcon(normalizeNestedSvg(lightSvg), LIGHT_FOREGROUND),
+        dark: wrapArchivedIcon(normalizeNestedSvg(darkSvg), DARK_FOREGROUND),
+      };
+    } else {
+      svgs = archivedSvgFromSvg(await fs.readFile(base.light, 'utf8'));
+    }
+    const files = {
+      light: path.join(this.dir, `${key}-archived-light.svg`),
+      dark: path.join(this.dir, `${key}-archived-dark.svg`),
+    };
+    await Promise.all([writeAtomic(files.light, svgs.light), writeAtomic(files.dark, svgs.dark)]);
     return files;
   }
 
