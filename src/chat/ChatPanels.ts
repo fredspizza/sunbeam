@@ -150,7 +150,10 @@ export interface ChatPanelDeps {
    * The chat tab icon for a harness (overview §6.3), from files cached on disk; undefined keeps the default.
    * `onDidChangeHarnesses` re-applies it to open tabs (the registry may load after the tabs were restored).
    */
-  tabIcon?(harnessId: string): Promise<TabIcon | undefined>;
+  tabIcon?(
+    harnessId: string,
+    options?: { archived?: boolean | undefined },
+  ): Promise<TabIcon | undefined>;
   onDidChangeHarnesses?: vscode.Event<void> | undefined;
   /** Shows the node in the Sessions and Session Info panels. */
   focusInfo(nodeId: string): void;
@@ -1067,6 +1070,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   private readonly panels = new Map<string, ChatPanel>();
   /** The newest tab icon request per tab (see `applyIcon`). */
   private readonly iconRequests = new LatestRequest<ChatPanel>();
+  /** Last `(harnessId, archived)` icon requested per tab, so unrelated record updates are no-ops (#200). */
+  private readonly iconKeys = new WeakMap<ChatPanel, string>();
   private readonly disposables: { dispose(): void }[] = [];
   private readonly ctx: ChatContext;
   private lastActive: string | undefined;
@@ -1098,6 +1103,13 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
         // Hidden tabs get no content updates, but their title (and "● ") must follow.
         if (c.keys.some((k) => k === 'title' || k === 'state' || k === 'pending' || k === 'record'))
           own?.updateTitle();
+        // #200: toggling archived flips the tab icon on the session and its open subagent tabs.
+        if (c.keys.includes('record')) {
+          for (const id of deps.store.subtree(c.sessionId)) {
+            const chat = this.panels.get(id);
+            if (chat) this.applyIcon(chat);
+          }
+        }
         // Titles and states of related nodes appear in links and headers.
         if (c.keys.includes('title') || c.keys.includes('state')) {
           const node = deps.store.get(c.sessionId);
@@ -1133,7 +1145,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     if (deps.onDidChangeHarnesses)
       this.disposables.push(
         deps.onDidChangeHarnesses(() => {
-          for (const chat of this.panels.values()) this.applyIcon(chat);
+          for (const chat of this.panels.values()) this.applyIcon(chat, true);
         }),
       );
   }
@@ -1143,11 +1155,15 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
    * tab applies: a restored tab asks before the ACP Registry has loaded (no registry icon yet, so the default)
    * and again when it has, and the first answer may arrive last.
    */
-  private applyIcon(chat: ChatPanel): void {
-    const harnessId = this.deps.store.rootOf(chat.sessionId)?.record.harnessId;
-    if (!harnessId || !this.deps.tabIcon) return;
+  private applyIcon(chat: ChatPanel, force = false): void {
+    const root = this.deps.store.rootOf(chat.sessionId);
+    if (!root || !this.deps.tabIcon) return;
+    const archived = root.record.archived;
+    const key = `${root.record.harnessId}:${archived ? 'archived' : 'active'}`;
+    if (!force && this.iconKeys.get(chat) === key) return;
+    this.iconKeys.set(chat, key);
     const current = this.iconRequests.begin(chat);
-    void this.deps.tabIcon(harnessId).then((icon) => {
+    void this.deps.tabIcon(root.record.harnessId, { archived }).then((icon) => {
       if (icon && current() && this.panels.get(chat.sessionId) === chat) chat.panel.iconPath = icon;
     });
   }

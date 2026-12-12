@@ -398,4 +398,75 @@ suite('Chat view (integration)', function () {
       'unknown session closed',
     );
   });
+
+  test('archiving crosses out the tab icon on the session and open subagent tabs without changing the title (#200)', async () => {
+    const iconOf = (id: string) => api.chat.panelFor(id)?.iconPath;
+    const isArchivedIcon = (id: string) => {
+      const i = iconOf(id);
+      return (
+        !!i &&
+        !(i instanceof vscode.Uri) &&
+        i.light.fsPath.endsWith('-archived-light.svg') &&
+        i.dark.fsPath.endsWith('-archived-dark.svg')
+      );
+    };
+    const isActiveIcon = (id: string) => {
+      const i = iconOf(id);
+      return (
+        !!i &&
+        !(i instanceof vscode.Uri) &&
+        i.light.fsPath.endsWith('-light.svg') &&
+        !i.light.fsPath.endsWith('-archived-light.svg')
+      );
+    };
+
+    api.chat.open(sessionId);
+    await waitFor(
+      () => isActiveIcon(sessionId) && isActiveIcon(helper()),
+      5000,
+      'active icons before archive',
+    );
+    const parentTitle = api.chat.panelFor(sessionId)?.title;
+    const childTitle = api.chat.panelFor(helper())?.title;
+
+    await api.sessions.setArchived(sessionId, true);
+    await waitFor(
+      () => isArchivedIcon(sessionId) && isArchivedIcon(helper()),
+      5000,
+      'archived icons on session and subagent',
+    );
+    assert.equal(api.chat.panelFor(sessionId)?.title, parentTitle, 'session title unchanged');
+    assert.equal(api.chat.panelFor(helper())?.title, childTitle, 'subagent title unchanged');
+
+    const archived = iconOf(sessionId) as { light: vscode.Uri; dark: vscode.Uri };
+    const [light, dark] = await Promise.all([
+      fs.readFile(archived.light.fsPath, 'utf8'),
+      fs.readFile(archived.dark.fsPath, 'utf8'),
+    ]);
+    assert.match(light, /sunbeam-archived-mask/);
+    assert.match(light, /opacity:0\.55/);
+    assert.match(light, /<circle r="4" fill="#[0-9A-F]{6}"\/>/);
+    assert.doesNotMatch(light + dark, /currentColor/);
+    assert.notEqual(light, dark);
+
+    // A tab restored while archived also starts with the crossed-out icon.
+    api.chat.panelFor(helper())?.dispose();
+    await waitFor(() => !api.chat.isOpen(helper()), 5000, 'subagent closed');
+    const restored = vscode.window.createWebviewPanel(
+      CHAT_VIEW_TYPE,
+      'restored-archived',
+      vscode.ViewColumn.Active,
+      { enableScripts: true },
+    );
+    assert.equal(api.chat.restore(restored, { sessionId: helper() }), true);
+    await waitFor(() => isArchivedIcon(helper()), 5000, 'restored tab gets archived icon');
+
+    // Clearing archived restores the normal harness icon on both tabs.
+    await api.sessions.setArchived(sessionId, false);
+    await waitFor(
+      () => isActiveIcon(sessionId) && isActiveIcon(helper()),
+      5000,
+      'active icons restored after unarchive',
+    );
+  });
 });
