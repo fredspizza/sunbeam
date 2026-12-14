@@ -9,6 +9,7 @@ import { type SessionStore } from '../model/SessionStore';
 import { transcriptForPrompt } from '../model/transcriptText';
 import { bodyFor } from '../prompts/libraryModel';
 import { type LibraryPrompt } from '../prompts/types';
+import { withParameters } from '../prompts/slashFallback';
 import { expandVariables, type PromptVariable, usedVariables } from '../prompts/variables';
 import { type Prompter } from '../views/Prompter';
 import { type PickItem } from '../views/sessionPresentation';
@@ -22,6 +23,11 @@ export interface PromptUseContext {
   commit?: string | undefined;
   /** `{{input}}` (#134): the prompt editor's text. */
   input?: string | undefined;
+  /**
+   * `{{parameters}}` (#223): the text after a slash command the prompt stands in for. A body without the variable
+   * gets it appended as a paragraph.
+   */
+  parameters?: string | undefined;
   /**
    * The harness whose body is used (#134: a prompt run on another harness); default: the session's. The
    * variables are always filled from the session.
@@ -106,7 +112,8 @@ export class PromptRunner implements vscode.Disposable {
       values.input = ctx.input;
     }
     if (used.includes('transcript')) values.transcript = transcriptForPrompt(session.transcript);
-    return expandVariables(body, values).trimEnd();
+    values.parameters = ctx.parameters?.trim() ?? '';
+    return withParameters(expandVariables(body, values).trimEnd(), used, values.parameters);
   }
 
   private async gitValues(

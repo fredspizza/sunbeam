@@ -68,6 +68,7 @@ svgfont
 svgicons
 systempreferences
 ultracode
+ultrareview
 unarchive
 unarchived
 undoable

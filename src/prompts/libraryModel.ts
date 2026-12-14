@@ -8,7 +8,7 @@
  * - Repository prompts (`.sunbeam/prompts/*.md`) win over a user-level prompt with the same name (compared
  *   case-insensitively). One that would replace a required prompt is used only in a trusted workspace.
  */
-import { BUILTIN_PROMPTS, type BuiltinPrompt } from './builtins';
+import { BUILTIN_PROMPTS, type BuiltinPrompt, RENAMED_BUILTIN_IDS } from './builtins';
 import { type IgnoredPrompt, type LibraryPrompt, type PromptContent } from './types';
 import { isTransformBody } from './variables';
 
@@ -55,7 +55,15 @@ function isStringRecord(v: unknown): v is Record<string, string> {
   );
 }
 
-/** The user library from extension state (untrusted: anything malformed is dropped). */
+/** A stored id under its current name: a renamed built-in's old id becomes the new one (#223). */
+function currentId(id: string): string {
+  return Object.hasOwn(RENAMED_BUILTIN_IDS, id) ? (RENAMED_BUILTIN_IDS[id] ?? id) : id;
+}
+
+/**
+ * The user library from extension state (untrusted: anything malformed is dropped). Renamed built-ins' old ids
+ * are read as the new ones; the next write stores them so.
+ */
 export function parseUserLibrary(raw: unknown): UserLibraryState {
   if (typeof raw !== 'object' || raw === null) return EMPTY_USER_LIBRARY;
   const r = raw as Record<string, unknown>;
@@ -64,7 +72,7 @@ export function parseUserLibrary(raw: unknown): UserLibraryState {
   for (const p of Array.isArray(r['prompts']) ? (r['prompts'] as unknown[]) : []) {
     if (typeof p !== 'object' || p === null) continue;
     const o = p as Record<string, unknown>;
-    const id = o['id'];
+    const id = typeof o['id'] === 'string' ? currentId(o['id']) : undefined;
     const name = o['name'];
     const body = o['body'];
     if (typeof id !== 'string' || typeof name !== 'string' || typeof body !== 'string') continue;
@@ -82,10 +90,10 @@ export function parseUserLibrary(raw: unknown): UserLibraryState {
     });
   }
   const deleted = Array.isArray(r['deletedBuiltins'])
-    ? (r['deletedBuiltins'] as unknown[]).filter(
-        (id): id is string =>
-          typeof id === 'string' && BUILTIN_PROMPTS.some((b) => b.id === id && !b.required),
-      )
+    ? (r['deletedBuiltins'] as unknown[])
+        .filter((id): id is string => typeof id === 'string')
+        .map(currentId)
+        .filter((id) => BUILTIN_PROMPTS.some((b) => b.id === id && !b.required))
     : [];
   return { prompts, deletedBuiltins: [...new Set(deleted)] };
 }

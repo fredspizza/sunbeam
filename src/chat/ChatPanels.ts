@@ -191,6 +191,14 @@ export interface ChatPanelDeps {
   onDidChangePrompts?: vscode.Event<void> | undefined;
   /** A prompt's text for the session, its variables filled; undefined when cancelled or impossible (#131). */
   usePrompt?(sessionId: string, promptId: string): Promise<string | undefined>;
+  /**
+   * The slash-command fallback (#223): the library prompt's text for a `/command` the agent does not offer;
+   * undefined to send `text` as typed; `cancelled` when the prompt's question was cancelled (nothing is sent).
+   */
+  slashFallback?(
+    sessionId: string,
+    text: string,
+  ): Promise<{ text: string } | 'cancelled' | undefined>;
   /** Cancels a temporary session's run (#134), by run id: the card's Cancel. */
   cancelTemporary?(runId: string): Promise<void>;
   /** Integration tests: webviews report what they render and accept `test*` messages. */
@@ -555,6 +563,13 @@ class ChatPanel implements vscode.Disposable {
    * turn like its Steer button (#84).
    */
   async submit(text: string, attachmentIds?: string[], steer = false): Promise<void> {
+    const fallback = await this.deps.slashFallback?.(this.sessionId, text);
+    if (fallback === 'cancelled') {
+      // The composer emptied on Send: give the command back, attachments stay as they are.
+      this.setInput(text, true);
+      return;
+    }
+    if (fallback !== undefined) text = fallback.text;
     const attachments = (attachmentIds ?? [...this.attachments.keys()])
       .map((id) => this.attachments.get(id)?.attachment)
       .filter((a): a is PromptAttachment => a !== undefined);

@@ -6,6 +6,9 @@
  *
  * `{{input}}` (#134) is the prompt editor's text. A prompt that uses it is a transform: the editor's Improve menu
  * lists it and the composer's `//` list leaves it out. Its answer is taken from `<result>…</result>`.
+ *
+ * `{{parameters}}` (#223) is the text typed after a slash command that the Prompt Library answered for the agent
+ * (the slash-command fallback); empty when the prompt is used otherwise. Unlike `{{input}}` it marks nothing.
  */
 
 /** The findings block's first line; also how a review turn is recognized again after a reload. */
@@ -49,6 +52,11 @@ export const PROMPT_VARIABLES = [
     name: 'input',
     description:
       "The prompt editor's text; marks the prompt as a transform for the editor's Improve menu",
+  },
+  {
+    name: 'parameters',
+    description:
+      'The text typed after the slash command when the prompt answers one the agent does not offer (else empty)',
   },
   {
     name: 'transcript',

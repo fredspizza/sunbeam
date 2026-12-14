@@ -28,7 +28,9 @@ graph, diff and multi-diff editors, Explorer, Source Control) instead of copying
   file links and a fix button on each; tick several and **Fix Selected**, or **Fix All** in one prompt.
 - **Prompt Library**: type `//` at the start of the prompt box to pick a saved prompt; Enter sends it, Tab puts it
   in the box. Prompts can differ per agent (Claude, Codex, Antigravity …) and use variables such as `{{branch}}`,
-  `{{commit}}` and `{{file}}`. Sunbeam ships review prompts (used by the Review actions) that you can edit. Manage
+  `{{commit}}` and `{{file}}`. Sunbeam ships review prompts (used by the Review actions) and prompts for common
+  slash commands (`/debug`, `/grill-me`, `/security-review` …) that you can edit. A `/command` the agent does not
+  offer sends the prompt of the same name instead (setting `sunbeam.prompts.slashCommandFallback`). Manage
   them in the **Prompt Library** view; your prompts sync with Settings Sync, and a repository can share its own in
   `.sunbeam/prompts/`.
 - **From anywhere in VS Code**: **Fix with Sunbeam** on errors and warnings (the lightbulb), **Add to Chat** on

@@ -397,6 +397,40 @@ suite('Code review (integration, #82)', function () {
     await api.sessions.close(id);
   });
 
+  test('slash-command fallback: unadvertised commands send the library prompt (#223)', async () => {
+    const id = await start('mock-review-codex'); // Advertises review, review-branch, review-commit.
+    api.chat.open(id);
+    // Advertised: runs natively, as typed.
+    api.chat.sendPrompt(id, '/review');
+    await agentDone(id, 1);
+    // Not advertised: the Prompt Library's Grill me, its parameters filled in.
+    api.chat.sendPrompt(id, '/grill-me the cache plan');
+    await agentDone(id, 2);
+    // Not advertised and no {{parameters}} in the body: appended after it. {{file}} is the active editor's.
+    await vscode.window.showTextDocument(vscode.Uri.file(path.join(repo, 'math.ts')));
+    api.chat.sendPrompt(id, '/review-file only the loop');
+    await agentDone(id, 3);
+    await config().update('prompts.slashCommandFallback', false, vscode.ConfigurationTarget.Global);
+    try {
+      api.chat.sendPrompt(id, '/learn caching');
+      await agentDone(id, 4);
+    } finally {
+      await config().update(
+        'prompts.slashCommandFallback',
+        undefined,
+        vscode.ConfigurationTarget.Global,
+      );
+    }
+    const sent = userPrompts(id);
+    assert.equal(sent[0], '/review');
+    assert.ok(sent[1]?.startsWith('Grill me about this plan'), sent[1]);
+    assert.ok(sent[1]?.includes('\n\nthe cache plan\n\n'), sent[1]);
+    assert.ok(sent[2]?.startsWith('Review the file `math.ts`'), sent[2]);
+    assert.ok(sent[2]?.endsWith('\n\nonly the loop'), sent[2]);
+    assert.equal(sent[3], '/learn caching', 'setting off: sent as typed');
+    await api.sessions.close(id);
+  });
+
   test('Review Commit… with a typed SHA; a disconnected session is refused', async () => {
     const id = await start('mock-review-plain');
     prompter.pickWith = (items) => items.find((i) => i.value === 'enter-sha');

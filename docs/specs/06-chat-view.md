@@ -357,7 +357,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   (Markdown) and optional overrides per harness id; a session uses its harness's override when it has text.
 - **Sources:**
   - Built-ins: Review uncommitted changes, Review branch, Review commit and Review file (required: the Review
-    actions send them; editable, not deletable), Review project and Improve prompt (#134; optional).
+    actions send them; editable, not deletable), Review project and Improve prompt (#134; optional), and optional
+    prompts for slash commands not every harness runs (#223): Code review, Ultra review, Security review,
+    Simplify, Verify, Debug, Init, Recap, Deep research, Grill me and Learn. Built-in ids are the slash command
+    names (`review`, `review-branch`, `review-commit`, `review-file`, `review-project`, `code-review`,
+    `ultrareview`, `security-review`, `simplify`, `verify`, `debug`, `init`, `recap`, `deep-research`, `grill-me`,
+    `learn`, `improve-prompt`); edits stored under a renamed id (`review-uncommitted`) carry over.
   - The user library, in extension state (`sunbeam.promptLibrary`), synced with Settings Sync (`setKeysForSync`).
     An edited built-in is stored whole and keeps the user's text when Sunbeam's default changes. **Reset to
     Default** in the editor (with confirmation) discards the edit.
@@ -370,10 +375,18 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   `{{commit}}`, `{{file}}` (relative to the session's folder), `{{selection}}` (the editor's selected text),
   `{{findings}}` (the findings-format block; a prompt using it is a review turn), `{{input}}` (#134: the prompt
   editor's text; a prompt using it in its default body or an override is a **transform**, listed in the editor's
-  Improve menu and left out of the composer's `//` list) and `{{transcript}}` (#134: the session's user and agent
+  Improve menu and left out of the composer's `//` list), `{{parameters}}` (#223: the text after a slash command
+  the prompt answers for; empty otherwise; marks nothing) and `{{transcript}}` (#134: the session's user and agent
   messages since the last `/clear`, no tool output or thoughts, the newest 100,000 characters, secrets redacted).
   Missing values are asked for (a commit QuickPick, a file dialog); git variables outside a repository and an empty
   selection stop with a notice. Unknown `{{…}}` are sent as typed.
+- **Slash-command fallback (#223, `sunbeam.prompts.slashCommandFallback`, default on):** a `/command` sent from
+  the composer or the prompt editor that the session's agent does not advertise (`available_commands_update`,
+  compared ignoring case) is answered by the library prompt of that name: a built-in (or the repository prompt
+  replacing it) by id, else a prompt whose name becomes the same slug (`Grill me` → `grill-me`; repository before
+  user before built-in). Case-insensitive; a `namespace:` prefix is dropped. Transforms never answer. The text
+  after the command fills `{{parameters}}`, or is appended as a paragraph when the body does not use it. No match:
+  the text is sent as typed. A cancelled question (commit, file) sends nothing and puts the command back.
 - **Temporary sessions (#134):**
   - **Run With…:** right-click on the composer's Review button (`webview/context`, section `review`; also the
     command Run Review With…) or on the prompt editor's Improve button (section `improve`) opens a QuickPick of the

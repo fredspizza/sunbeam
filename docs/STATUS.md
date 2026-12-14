@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Slash commands and the Prompt Library (chat spec §4a; #223)
+
+- Chat spec §4a: built-in ids follow the slash command names; new optional built-ins for commands not every
+  harness runs; the `{{parameters}}` variable; the slash-command fallback and its setting.
+
 ### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
 
 - Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename and Archive
@@ -530,6 +535,43 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #223 — Prompt Library: slash-command prompts and fallback ✅
+
+Branch: `feature/223-slash-command-prompts`. Decisions (user, recorded in #223 on 2026-12-14): rename built-in ids
+to the command names and match by id or name slug; the fallback setting on by default; a `{{parameters}}` variable
+(not `{{input}}`, which marks a transform and would hide the prompt from `//`), appended when unused; the issue's
+candidate list of new prompts, all optional.
+
+- **Ids (`src/prompts/builtins.ts`):** `review-uncommitted` → `review` (Codex `/review`); the other review ids
+  already matched. `RENAMED_BUILTIN_IDS` maps old ids, and `parseUserLibrary` reads stored edits and deletions under
+  the old id as the new one (the next write stores the new id). Display names are unchanged, so the view, its search
+  and the Review actions (`REVIEW_PROMPT_IDS`) behave as before.
+- **New built-ins (optional):** `code-review`, `ultrareview`, `security-review` (review turns: `{{findings}}`),
+  `simplify`, `verify`, `debug`, `init` (writes `AGENTS.md`; a `claude-agent` override writes `CLAUDE.md`), `recap`
+  (`{{transcript}}`), `deep-research`, `grill-me`, `learn`. Checked against the probe data in #223 (Claude Agent
+  0.117.1, codex-acp 2.14.1, agy 1.5.29); no new probes were run for this change.
+- **Fallback (`src/prompts/slashFallback.ts`, pure):** `parseSlashCommand` (names of word characters, `.`, `:`, `-`,
+  so paths and `//` are not commands), `commandSlug` / `nameSlug`, `fallbackPrompt` (skips advertised commands,
+  ignoring case, and transforms; built-in id first, then a name slug: repository, user, built-in) and
+  `withParameters`. `ChatPanel.submit` (composer Send and Steer, prompt editor Send) asks `slashFallback` in
+  `extension.ts`, which reads `sunbeam.prompts.slashCommandFallback` and resolves the prompt with `PromptRunner`
+  (`parameters` in `PromptUseContext`). A cancelled question (commit pick, file dialog) sends nothing and puts the
+  command back into an empty composer. The fallback is logged at info level.
+- **Small decisions (Claude):**
+  - An empty `{{parameters}}` collapses the run of blank lines it leaves, so `//Debug` reads cleanly.
+  - Only the chat panel path uses the fallback; MCP `continue` / delegation prompts and startup commands are sent as
+    given (they target the agent, not the user's typing).
+  - Until the agent's first `available_commands_update` arrives, no command counts as advertised, so a command typed
+    in that window may get the library prompt even where the agent would run it.
+  - Settings Sync with an older Sunbeam: an edit stored under `review` is dropped there as an unknown id (the older
+    version keeps its default text); no data is lost on this machine.
+- **Tests:** unit `slashFallback.test.ts` (parsing, slugs, id and name matching, priorities, advertised commands,
+  transforms and deleted built-ins, parameters, the built-ins' presence in `//`, the id migration);
+  `promptLibrary.test.ts` narrowed to the review and transform built-ins. Integration `review.test.ts`: against the
+  Codex-like mock (advertises `review`, `review-branch`, `review-commit`) `/review` runs natively, `/grill-me …` and
+  `/review-file …` send the library prompts with their parameters, and with the setting off `/learn …` is sent as
+  typed.
 
 ## #139 — Temporary sessions: review follow-ups ✅
 
