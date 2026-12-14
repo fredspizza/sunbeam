@@ -2,6 +2,7 @@
 import {
   type RenderedComposer,
   type RenderedImages,
+  type RenderedFileCard,
   type RenderedItem,
   type RenderedMarkdown,
   type RenderedScroll,
@@ -9,6 +10,7 @@ import {
   type RenderedTheme,
   type RenderedToolGroup,
   type RenderedButton,
+  type FileCardAction,
   type RenderedHeaderToggle,
   type RenderedTooltip,
   type WebviewMessage,
@@ -18,6 +20,16 @@ import {
   type PromptWebviewMessage,
   type RenderedPromptEditor,
 } from './webview/promptEditorProtocol';
+
+const FILE_CARD_ACTIONS: ReadonlySet<FileCardAction> = new Set<FileCardAction>([
+  'preview',
+  'open',
+  'openSide',
+  'saveAs',
+  'revealExplorer',
+  'revealOs',
+  'copyPath',
+]);
 
 /** Fix Selected (#164): more indices than any review has findings is not a real request. */
 const MAX_FINDING_INDICES = 1000;
@@ -172,6 +184,19 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return Array.isArray(m['uris'])
         ? { type: 'dropUris', uris: m['uris'].filter(isString) }
         : undefined;
+    case 'fileAction':
+      return isString(m['itemId']) &&
+        typeof m['index'] === 'number' &&
+        Number.isInteger(m['index']) &&
+        isString(m['action']) &&
+        FILE_CARD_ACTIONS.has(m['action'] as FileCardAction)
+        ? {
+            type: 'fileAction',
+            itemId: m['itemId'],
+            index: m['index'],
+            action: m['action'] as FileCardAction,
+          }
+        : undefined;
     case 'openImage':
       return isString(m['mimeType']) && isString(m['data'])
         ? { type: 'openImage', mimeType: m['mimeType'], data: m['data'] }
@@ -219,6 +244,10 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
               typeof m['images'] === 'object' && m['images'] !== null
                 ? (m['images'] as RenderedImages)
                 : undefined,
+            // Test mode only, recorded as is (like `items`).
+            fileCards: Array.isArray(m['fileCards'])
+              ? (m['fileCards'] as RenderedFileCard[])
+              : undefined,
             untitledButtons: Array.isArray(m['untitledButtons'])
               ? m['untitledButtons'].map(String)
               : [],

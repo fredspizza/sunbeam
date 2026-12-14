@@ -94,7 +94,7 @@ suite('Chat images (integration, #59)', function () {
     assert.equal(rendered(id)?.images?.inline, 4);
     assert.equal(rendered(id)?.images?.stored, 3);
 
-    // Clicking an image opens it in VS Code (a temp file under sunbeam-images).
+    // Clicking the agent's image previews it in VS Code (#187: a file card; a temp file under sunbeam-files).
     api.chat.testClick(id, '.message.agent .image-button');
     await waitFor(
       () =>
@@ -102,7 +102,7 @@ suite('Chat images (integration, #59)', function () {
           .flatMap((g) => g.tabs)
           .some((t) => {
             const input = t.input as { uri?: vscode.Uri } | undefined;
-            return input?.uri?.fsPath.includes(`${path.sep}sunbeam-images${path.sep}`) === true;
+            return input?.uri?.fsPath.includes(`${path.sep}sunbeam-files${path.sep}`) === true;
           }),
       10_000,
       'image opened in an editor',

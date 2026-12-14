@@ -1864,6 +1864,15 @@ function reportRendered(): void {
       thumbnails: chips.querySelectorAll('img.chip-thumb').length,
       stored: imageData.size,
     },
+    fileCards: [...list.querySelectorAll<HTMLElement>('.file-card')].map((card) => ({
+      name: card.querySelector('.file-card-name')?.textContent ?? '',
+      source: card.dataset['fileSource'] ?? '',
+      flags: [...card.querySelectorAll('.file-card-flag')].map((f) => f.textContent.trim()),
+      actions: [...card.querySelectorAll<HTMLElement>('.file-card-actions button')].map(
+        (b) => b.dataset['action'] ?? '',
+      ),
+      thumbnail: card.querySelector('img.inline-image') !== null,
+    })),
     untitledButtons: untitledButtons(document),
     findingState: [
       ...new Set([

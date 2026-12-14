@@ -1,0 +1,416 @@
+/**
+ * File cards (#187): images, links and embedded resources an agent returns, shown as cards with actions. This module
+ * reads ACP blocks into a `FileSource`, builds the card a webview shows, and keeps the asynchronous file facts
+ * (size, existence, image thumbnails) behind synchronous lookups so the chat can render without waiting.
+ */
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { base64Bytes } from '../model/images';
+import { isAllowedPath, isWithinRoots } from '../util/roots';
+import { type ImageRegistry } from './imageRegistry';
+import { base64Length, imageMimeForName, isImageMime } from './webview/images';
+import { type FileCardView, type ImageView } from './webview/protocol';
+
+/** The default inline limit (`sunbeam.chat.inlineContentLimit`, MB): the #59 image limit, 5 MB of base64. */
+export const DEFAULT_INLINE_LIMIT_MB = 5;
+
+/** Where a card's content lives; see `FileCardSource`. */
+export type FileSource =
+  | {
+      kind: 'file';
+      path: string;
+      name: string;
+      mimeType?: string | undefined;
+      bytes?: number | undefined;
+    }
+  | {
+      kind: 'remote' | 'link';
+      uri: string;
+      name: string;
+      mimeType?: string | undefined;
+      bytes?: number | undefined;
+    }
+  | {
+      kind: 'embedded';
+      name: string;
+      mimeType?: string | undefined;
+      /** Embedded text. */
+      text?: string | undefined;
+      /** Embedded base64 data (an image or a blob). */
+      data?: string | undefined;
+      /** The size, also when the data was not kept (cached images keep `bytes`). */
+      bytes?: number | undefined;
+      /** The `file://` URI it names, if any (shown, never read). */
+      uri?: string | undefined;
+      /** The ACP image block itself: the image registry keys blocks by identity and holds them weakly (#59). */
+      block?: Record<string, unknown> | undefined;
+    };
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined;
+}
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+/** Whether an ACP block is one the chat shows as a file card. */
+export function isFileBlock(block: unknown): block is Record<string, unknown> {
+  return (
+    isRecord(block) &&
+    (block['type'] === 'image' || block['type'] === 'resource_link' || block['type'] === 'resource')
+  );
+}
+
+/** The last path segment of a URI or path, decoded. */
+function baseName(uri: string): string {
+  const tail =
+    uri
+      .replace(/[?#].*$/, '')
+      .replace(/\/+$/, '')
+      .split('/')
+      .pop() ?? '';
+  try {
+    return decodeURIComponent(tail);
+  } catch {
+    return tail;
+  }
+}
+
+/** A local path for a `file:` URI (or an absolute path); undefined for anything else. */
+function localPath(uri: string): string | undefined {
+  if (path.isAbsolute(uri)) return uri;
+  if (!/^file:/i.test(uri)) return undefined;
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A URI as a source: a local file, an http(s) link, or another link that can only be copied. */
+function uriSource(
+  uri: string,
+  name: string | undefined,
+  mimeType: string | undefined,
+  bytes: number | undefined,
+): FileSource {
+  const file = localPath(uri);
+  if (file) return { kind: 'file', path: file, name: name ?? path.basename(file), mimeType, bytes };
+  const kind = /^https?:/i.test(uri) ? 'remote' : 'link';
+  return { kind, uri, name: name ?? (baseName(uri) || uri), mimeType, bytes };
+}
+
+/** An image block for a blob resource, one per resource object, so the image registry keeps one key for it. */
+const blobBlocks = new WeakMap<object, Record<string, unknown>>();
+function blobImageBlock(
+  res: Record<string, unknown>,
+  mimeType: string,
+  data: string,
+): Record<string, unknown> {
+  let block = blobBlocks.get(res);
+  if (!block) blobBlocks.set(res, (block = { type: 'image', mimeType, data }));
+  return block;
+}
+
+/** The source of an `image`, `resource_link` or `resource` block; undefined for other blocks. */
+export function fileSource(block: unknown): FileSource | undefined {
+  if (!isFileBlock(block)) return undefined;
+  const mimeType = str(block['mimeType']);
+  switch (block['type']) {
+    case 'image': {
+      const data = str(block['data']);
+      const uri = str(block['uri']);
+      // An image without data but with a file URI (allowed by ACP) is the file itself.
+      if (!data && uri && localPath(uri))
+        return uriSource(uri, undefined, mimeType, num(block['bytes']));
+      const ext = mimeType?.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png';
+      return {
+        kind: 'embedded',
+        name: uri ? baseName(uri) || `image.${ext}` : `image.${ext}`,
+        mimeType: mimeType ?? 'image/png',
+        data,
+        bytes: data ? base64Bytes(data) : num(block['bytes']),
+        uri,
+        block,
+      };
+    }
+    case 'resource_link': {
+      const uri = str(block['uri']) ?? '';
+      return uriSource(
+        uri,
+        str(block['title']) ?? str(block['name']),
+        mimeType,
+        num(block['size']),
+      );
+    }
+    default: {
+      const res = isRecord(block['resource']) ? block['resource'] : {};
+      const uri = str(res['uri']);
+      const text = typeof res['text'] === 'string' ? res['text'] : undefined;
+      const blob = str(res['blob']);
+      const resMime = str(res['mimeType']) ?? mimeType;
+      return {
+        kind: 'embedded',
+        name: (uri && baseName(uri)) || 'resource',
+        mimeType: resMime,
+        text,
+        data: blob,
+        bytes: text !== undefined ? Buffer.byteLength(text) : blob ? base64Bytes(blob) : undefined,
+        uri,
+        ...(blob && resMime ? { block: blobImageBlock(res, resMime, blob) } : {}),
+      };
+    }
+  }
+}
+
+/** A file name safe to create: the last segment, without characters file systems refuse. */
+export function safeFileName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  let clean = '';
+  for (let i = 0; i < base.length; i++) {
+    const c = base.charAt(i);
+    clean += base.charCodeAt(i) < 0x20 || '<>:"|?*'.includes(c) ? '_' : c;
+  }
+  clean = clean.replace(/^\.+/, '');
+  return clean.trim() || 'file';
+}
+
+/** The bytes of embedded content, or undefined when it was not kept. */
+export function embeddedBytes(
+  source: Extract<FileSource, { kind: 'embedded' }>,
+): Buffer | undefined {
+  if (source.text !== undefined) return Buffer.from(source.text, 'utf8');
+  if (source.data !== undefined) return Buffer.from(source.data, 'base64');
+  return undefined;
+}
+
+const MARKDOWN = /\.(md|markdown|mdx)$/i;
+const CODE =
+  /\.(ts|tsx|js|jsx|mjs|cjs|json|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|swift|sh|zsh|yaml|yml|toml|xml|html|css|scss|sql)$/i;
+
+function isMarkdown(name: string, mimeType: string | undefined): boolean {
+  return mimeType === 'text/markdown' || MARKDOWN.test(name);
+}
+
+/** The image type of a source, by MIME type or name; undefined when it is not an inline image type. */
+function imageType(name: string, mimeType: string | undefined): string | undefined {
+  if (mimeType && isImageMime(mimeType)) return mimeType.toLowerCase();
+  return imageMimeForName(name);
+}
+
+/** A codicon for a source's type. */
+function iconFor(source: FileSource): string {
+  if (source.kind === 'remote' || source.kind === 'link') return 'link-external';
+  const { name, mimeType } = source;
+  if (imageType(name, mimeType) || mimeType?.startsWith('image/')) return 'file-media';
+  if (isMarkdown(name, mimeType)) return 'markdown';
+  if (mimeType === 'application/pdf' || /\.pdf$/i.test(name)) return 'file-pdf';
+  if (CODE.test(name)) return 'file-code';
+  if (/\.(zip|tar|gz|tgz|7z)$/i.test(name)) return 'file-zip';
+  return 'file';
+}
+
+/** What a card needs from the host's file checks (synchronous; undefined while unknown). */
+export interface FileFacts {
+  /** `fs.stat` of a local file: its size, `null` when it does not exist (any folder; only metadata is read). */
+  stat(absPath: string): { bytes: number } | null | undefined;
+  /** The image key of a thumbnail of a local image file inside `roots` within `limitBytes`. */
+  thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined;
+}
+
+/** Inputs to `fileCard` besides the block. */
+export interface FileCardContext {
+  /** The session's absolute roots, cwd first. */
+  roots: readonly string[];
+  /** Inline limit in bytes of base64 (thumbnails, inline text). */
+  limitBytes: number;
+  images?: ImageRegistry | undefined;
+  facts?: FileFacts | undefined;
+}
+
+/** The detail line of a local path: relative to the first root it is in, else absolute. */
+function pathDetail(file: string, roots: readonly string[]): string {
+  for (const root of roots) {
+    if (!isWithinRoots(file, [root])) continue;
+    const rel = path.relative(root, file);
+    return rel || file;
+  }
+  return file;
+}
+
+/** The card for a file block (#187); `index` is its position among its item's cards. */
+export function fileCard(ctx: FileCardContext, source: FileSource, index: number): FileCardView {
+  const base = {
+    index,
+    name: source.name,
+    source: source.kind,
+    icon: iconFor(source),
+    ...(source.mimeType ? { mimeType: source.mimeType } : {}),
+  };
+  const markdown =
+    source.kind !== 'remote' && source.kind !== 'link' && isMarkdown(source.name, source.mimeType);
+  switch (source.kind) {
+    case 'remote':
+    case 'link':
+      return {
+        ...base,
+        detail: source.uri,
+        ...(source.bytes === undefined ? {} : { bytes: source.bytes }),
+      };
+    case 'file': {
+      const outside = !isWithinRoots(source.path, ctx.roots);
+      const stat = ctx.facts?.stat(source.path);
+      const bytes = stat?.bytes ?? source.bytes;
+      const tooLarge = bytes !== undefined && base64Length(bytes) > ctx.limitBytes;
+      const type = imageType(source.name, source.mimeType);
+      // Thumbnails only for files inside the session's folders, within the limit (#187).
+      const key =
+        type && stat && !outside && !tooLarge
+          ? ctx.facts?.thumbnail(source.path, ctx.roots, ctx.limitBytes)
+          : undefined;
+      const image: ImageView | undefined = type
+        ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
+        : undefined;
+      return {
+        ...base,
+        detail: pathDetail(source.path, ctx.roots),
+        ...(bytes === undefined ? {} : { bytes }),
+        ...(markdown ? { markdown: true } : {}),
+        ...(outside ? { outside: true } : {}),
+        ...(stat === null ? { missing: true } : {}),
+        ...(tooLarge ? { tooLarge: true } : {}),
+        ...(image && stat && !outside && !tooLarge ? { image } : {}),
+      };
+    }
+    case 'embedded': {
+      const { bytes, data, text } = source;
+      const unavailable = data === undefined && text === undefined;
+      const tooLarge =
+        (data !== undefined && data.length > ctx.limitBytes) ||
+        (text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes);
+      const type = imageType(source.name, source.mimeType);
+      let image: ImageView | undefined;
+      if (type) {
+        // Image blocks are keyed as they are (#59); a blob resource that is an image gets its own block.
+        const key =
+          data && !tooLarge
+            ? ctx.images?.key(source.block ?? { type: 'image', mimeType: type, data })
+            : undefined;
+        image = {
+          mimeType: type,
+          ...(key ? { key } : {}),
+          ...(bytes === undefined ? {} : { bytes }),
+        };
+      }
+      return {
+        ...base,
+        ...(source.uri ? { detail: source.uri } : {}),
+        ...(bytes === undefined ? {} : { bytes }),
+        ...(markdown ? { markdown: true } : {}),
+        ...(unavailable ? { unavailable: true } : {}),
+        ...(tooLarge ? { tooLarge: true } : {}),
+        ...(image ? { image } : {}),
+        ...(text !== undefined && !tooLarge && !type ? { text } : {}),
+      };
+    }
+  }
+}
+
+/** Stat results are re-checked after this long, missing files sooner. */
+const FOUND_TTL_MS = 30_000;
+const MISSING_TTL_MS = 3_000;
+const MAX_STATS = 2_000;
+/** Thumbnails held at most (their data is kept alive here; the image registry holds blocks weakly). */
+const MAX_THUMBNAILS = 64;
+
+/**
+ * The host's `FileFacts`: `fs.stat` and thumbnail reads behind synchronous lookups. A lookup answers from the cache
+ * and starts a check when the entry is missing or stale; `onChange` fires when a check changes what a render shows.
+ */
+export class FileFactsCache implements FileFacts {
+  private readonly stats = new Map<
+    string,
+    { value: { bytes: number; mtime: number } | null; at: number }
+  >();
+  private readonly statPending = new Set<string>();
+  /** `path\0mtime` → the thumbnail's block (strong reference) and key; '' when it could not be read. */
+  private readonly thumbs = new Map<string, { block?: Record<string, unknown>; key: string }>();
+  private readonly thumbPending = new Set<string>();
+
+  constructor(
+    private readonly onChange: () => void,
+    private readonly images: ImageRegistry | undefined,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  stat(absPath: string): { bytes: number } | null | undefined {
+    const entry = this.stats.get(absPath);
+    const ttl = entry?.value ? FOUND_TTL_MS : MISSING_TTL_MS;
+    if ((!entry || this.now() - entry.at >= ttl) && !this.statPending.has(absPath)) {
+      this.statPending.add(absPath);
+      void fs
+        .stat(absPath)
+        .then(
+          (s) => (s.isFile() ? { bytes: s.size, mtime: s.mtimeMs } : null),
+          () => null,
+        )
+        .then((value) => {
+          this.statPending.delete(absPath);
+          const before = this.stats.get(absPath);
+          const changed =
+            !before || before.value?.bytes !== value?.bytes || before.value?.mtime !== value?.mtime;
+          if (this.stats.size >= MAX_STATS) this.stats.clear();
+          this.stats.set(absPath, { value, at: this.now() });
+          if (changed) this.onChange();
+        });
+    }
+    return entry ? (entry.value ? { bytes: entry.value.bytes } : null) : undefined;
+  }
+
+  thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined {
+    const stat = this.stats.get(absPath)?.value;
+    const type = imageMimeForName(absPath);
+    if (!stat || !type || base64Length(stat.bytes) > limitBytes || !this.images) return undefined;
+    const id = `${absPath}\0${stat.mtime}`;
+    const cached = this.thumbs.get(id);
+    if (cached) return cached.key || undefined;
+    if (!this.thumbPending.has(id)) {
+      this.thumbPending.add(id);
+      void readThumbnail(absPath, roots, stat.bytes, limitBytes).then((data) => {
+        this.thumbPending.delete(id);
+        if (this.thumbs.size >= MAX_THUMBNAILS) {
+          const oldest = this.thumbs.keys().next().value;
+          if (oldest !== undefined) this.thumbs.delete(oldest);
+        }
+        const block = data ? { type: 'image', mimeType: type, data } : undefined;
+        const key = (block && this.images?.key(block)) ?? '';
+        this.thumbs.set(id, { ...(block ? { block } : {}), key });
+        if (key) this.onChange();
+      });
+    }
+    return undefined;
+  }
+}
+
+/** A local image's data as base64, when it is inside the roots (symlinks resolved) and within the limit. */
+async function readThumbnail(
+  absPath: string,
+  roots: readonly string[],
+  bytes: number,
+  limitBytes: number,
+): Promise<string | undefined> {
+  try {
+    if (base64Length(bytes) > limitBytes || !(await isAllowedPath(absPath, roots)))
+      return undefined;
+    const data = await fs.readFile(absPath);
+    return base64Length(data.length) > limitBytes ? undefined : data.toString('base64');
+  } catch {
+    return undefined;
+  }
+}

@@ -92,6 +92,14 @@ function searchable(
         kind: 'notice',
         text: [t.promptName, t.harness, t.reply ?? t.error ?? ''].join(' '),
       };
+    case 'files': {
+      // Files sent with `send_file` (#187): the caption and the files' names and paths.
+      const names = (Array.isArray(t.files) ? t.files : []).map((f: unknown) => {
+        const uri = f && typeof f === 'object' ? (f as Record<string, unknown>)['uri'] : undefined;
+        return typeof uri === 'string' ? uri : '';
+      });
+      return { kind: 'agent', text: [t.caption ?? '', ...names].join(' ') };
+    }
     case 'plan':
     case 'subagent':
     case 'interaction':
@@ -191,6 +199,8 @@ function sameContent(a: TranscriptItem, b: TranscriptItem): boolean {
       );
     case 'delegation':
       return b.kind === 'delegation' && a.runId === b.runId;
+    case 'files':
+      return b.kind === 'files' && a.caption === b.caption && a.files.length === b.files.length;
     case 'plan':
     case 'subagent':
     case 'interaction':

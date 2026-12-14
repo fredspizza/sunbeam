@@ -1,6 +1,7 @@
 import { type SessionRoots } from '../acp/types';
 import { Emitter } from '../util/emitter';
 import { type Logger } from '../util/logger';
+import { shiftFileOffsets } from './adapters/common';
 import { type InternalEvent, type Patch, type SubagentPatch, type ToolCallPatch } from './events';
 import { ModifiedFilesTracker } from './ModifiedFilesTracker';
 import { nextChecklistStart } from './plans';
@@ -91,6 +92,8 @@ const MERGE_WINDOW = 50;
 /** Default terminal output kept per terminal for the chat (the tail). */
 export const DEFAULT_MAX_TERMINAL_OUTPUT = 1024 * 1024;
 
+type SentFilesItem = Extract<TranscriptItem, { kind: 'files' }>;
+
 /** How a reconnect treats the existing transcript: rebuilt from a replay, or kept (resume without replay). */
 export type ReconnectMode = 'replay' | 'keep';
 
@@ -119,6 +122,11 @@ export class SessionStore {
   private readonly steeredIds = new Map<string, Set<string>>();
   /** Top-level sessions whose history is being replayed (`session/load`, v2 resume with replay). */
   private readonly replaying = new Set<string>();
+  /**
+   * `send_file` items (#187) of sessions whose history is being replayed: the replay does not have them, so they go
+   * back after their tool call when it is replayed (or at the end).
+   */
+  private readonly sentFilesStash = new Map<string, SentFilesItem[]>();
   /** Subagent IDs already flagged as colliding with another session's node (#20), so it is noted once. */
   private readonly collisions = new Set<string>();
 
@@ -370,6 +378,9 @@ export class SessionStore {
     s.checklistStart = undefined;
     s.hasHadPlan = undefined;
     if (mode === 'replay') {
+      const sent = s.transcript.filter((t): t is SentFilesItem => t.kind === 'files');
+      if (sent.length) this.sentFilesStash.set(id, sent);
+      else this.sentFilesStash.delete(id);
       s.transcript = [];
       s.toolCalls.clear();
       s.plans.clear();
@@ -390,8 +401,13 @@ export class SessionStore {
   endReplay(id: string, completed: boolean): void {
     const s = this.getSession(id);
     if (!s || !this.replaying.delete(id)) return;
-    if (completed) s.history = 'replay';
-    else {
+    const sent = this.sentFilesStash.get(id) ?? [];
+    this.sentFilesStash.delete(id);
+    if (completed) {
+      s.history = 'replay';
+      // Files whose tool call the replay did not bring back go at the end.
+      for (const item of sent) this.pushTranscript(s, item);
+    } else {
       s.transcript = [];
       s.history = undefined;
     }
@@ -435,6 +451,39 @@ export class SessionStore {
     if (!node) return;
     this.pushTranscript(node, { kind: 'divider', label });
     this.changed(id, 'transcript');
+  }
+
+  /**
+   * Files an agent sent with `send_file` (#187), shown after the `send_file` tool call in flight (its latest tool
+   * call naming `send_file`), else at the end. Returns false for an unknown node.
+   */
+  addSentFiles(id: string, files: unknown[], caption?: string): boolean {
+    const node = this.nodes.get(id);
+    if (!node) return false;
+    let afterToolCallId: string | undefined;
+    for (let i = node.transcript.length - 1; i >= 0 && !afterToolCallId; i--) {
+      const t = node.transcript[i];
+      if (t?.kind !== 'toolCall') continue;
+      const tc = node.toolCalls.get(t.toolCallId);
+      if (tc && `${tc.title ?? ''} ${JSON.stringify(tc.rawInput ?? null)}`.includes('send_file'))
+        afterToolCallId = tc.toolCallId;
+    }
+    const item: SentFilesItem = {
+      kind: 'files',
+      files,
+      ...(caption ? { caption } : {}),
+      ...(afterToolCallId ? { afterToolCallId } : {}),
+    };
+    const at = afterToolCallId
+      ? node.transcript.findIndex((t) => t.kind === 'toolCall' && t.toolCallId === afterToolCallId)
+      : -1;
+    // Right after the tool call, behind any files it already sent.
+    let insert = at < 0 ? node.transcript.length : at + 1;
+    while (node.transcript[insert]?.kind === 'files') insert++;
+    if (insert >= node.transcript.length) this.pushTranscript(node, item);
+    else node.transcript.splice(insert, 0, item);
+    this.changed(id, 'transcript');
+    return true;
   }
 
   /** Adds the card of a temporary session's run (#134) to the original session's chat. */
@@ -731,8 +780,13 @@ export class SessionStore {
         if (this.isEchoOfLocalPrompt(node, e)) return;
         const target = this.findMessage(node, e.role, e.messageId, true);
         if (target) {
+          // File cards keep their place in the text (#187): offsets count from the message's start.
+          if (e.attachments)
+            target.attachments = [
+              ...(target.attachments ?? []),
+              ...shiftFileOffsets(e.attachments, target.text.length),
+            ];
           target.text += e.text;
-          if (e.attachments) target.attachments = [...(target.attachments ?? []), ...e.attachments];
         } else {
           this.pushTranscript(node, {
             kind: 'message',
@@ -1248,8 +1302,21 @@ export class SessionStore {
 
   private pushTranscript(node: SessionNode, item: TranscriptItem): void {
     node.transcript.push(item);
+    if (item.kind === 'toolCall') this.restoreSentFiles(node, item.toolCallId);
     if (node.transcript.length > this.maxTranscript)
       node.transcript.splice(0, node.transcript.length - this.maxTranscript);
+  }
+
+  /** A replayed tool call (#187): the `send_file` items that followed it go back after it. */
+  private restoreSentFiles(node: SessionNode, toolCallId: string): void {
+    const stash = this.sentFilesStash.get(node.id);
+    if (!stash) return;
+    const keep: SentFilesItem[] = [];
+    for (const item of stash)
+      if (item.afterToolCallId === toolCallId) node.transcript.push(item);
+      else keep.push(item);
+    if (keep.length) this.sentFilesStash.set(node.id, keep);
+    else this.sentFilesStash.delete(node.id);
   }
 
   private recompute(id: string): void {

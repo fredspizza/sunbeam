@@ -31,27 +31,41 @@ export function patchStr(v: unknown): string | null | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
+/**
+ * Where a file block (`image`, `resource_link`, `resource`) sits in its message's text (#187): a character offset
+ * Sunbeam adds to the attachment, so the chat shows the file card at that point. Attachments cached before #187
+ * have none.
+ */
+const FILE_OFFSET_KEY = 'sunbeamOffset';
+
+/** ACP block types the chat shows as file cards (#187), not as text. */
+const FILE_BLOCK_TYPES = new Set(['image', 'resource_link', 'resource']);
+
 /** Text of one ACP content block; non-text blocks are summarized and returned as attachments. */
 function blockText(block: unknown): { text: string; attachment?: unknown } {
   if (!isRecord(block)) return { text: '' };
-  switch (block['type']) {
-    case 'text':
-      return { text: str(block['text']) ?? '' };
-    case 'resource_link':
-      return {
-        text: `[${str(block['name']) ?? str(block['uri']) ?? 'link'}](${str(block['uri']) ?? ''})`,
-        attachment: block,
-      };
-    case 'resource': {
-      const res = isRecord(block['resource']) ? block['resource'] : {};
-      return { text: str(res['text']) ?? `[resource ${str(res['uri']) ?? ''}]`, attachment: block };
-    }
-    case 'image':
-      // Shown inline by the chat (#59), not as text.
-      return { text: '', attachment: block };
-    default:
-      return { text: `[${String(block['type'])}]`, attachment: block };
-  }
+  const type = block['type'];
+  if (type === 'text') return { text: str(block['text']) ?? '' };
+  // Images (#59), links and embedded resources (#187) are shown as file cards, not as text.
+  if (typeof type === 'string' && FILE_BLOCK_TYPES.has(type))
+    return { text: '', attachment: block };
+  return { text: `[${String(type)}]`, attachment: block };
+}
+
+/** The offset of a file attachment in its message's text (#187), or undefined (not a file block, or cached before). */
+export function fileOffset(attachment: unknown): number | undefined {
+  if (!isRecord(attachment)) return undefined;
+  const at = attachment[FILE_OFFSET_KEY];
+  return typeof at === 'number' && Number.isInteger(at) && at >= 0 ? at : undefined;
+}
+
+/** File attachments with their offsets moved by `by` (a chunk appended to a message that already had text). */
+export function shiftFileOffsets(attachments: unknown[], by: number): unknown[] {
+  if (!by) return attachments;
+  return attachments.map((a) => {
+    const at = fileOffset(a);
+    return at === undefined || !isRecord(a) ? a : { ...a, [FILE_OFFSET_KEY]: at + by };
+  });
 }
 
 export function blocksText(blocks: unknown): { text: string; attachments?: unknown[] } {
@@ -60,12 +74,46 @@ export function blocksText(blocks: unknown): { text: string; attachments?: unkno
     : blocks === undefined || blocks === null
       ? []
       : [blocks];
-  const parts = list.map(blockText);
-  const attachments = parts.flatMap((p) => (p.attachment === undefined ? [] : [p.attachment]));
-  return {
-    text: parts.map((p) => p.text).join(''),
-    ...(attachments.length ? { attachments } : {}),
-  };
+  let text = '';
+  const attachments: unknown[] = [];
+  for (const part of list.map(blockText)) {
+    if (part.attachment !== undefined) {
+      const a = part.attachment;
+      attachments.push(
+        isRecord(a) && typeof a['type'] === 'string' && FILE_BLOCK_TYPES.has(a['type'])
+          ? { ...a, [FILE_OFFSET_KEY]: text.length }
+          : a,
+      );
+    }
+    text += part.text;
+  }
+  return { text, ...(attachments.length ? { attachments } : {}) };
+}
+
+/**
+ * A message's text with its file attachments written back in as Markdown links at their offsets (#187), for plain
+ * text uses such as `{{transcript}}` and copying.
+ */
+export function textWithFileLinks(
+  text: string,
+  attachments: readonly unknown[] | undefined,
+): string {
+  const links = (attachments ?? [])
+    .map((a) => ({ a, at: fileOffset(a) }))
+    .filter((x): x is { a: Raw; at: number } => x.at !== undefined && isRecord(x.a))
+    .filter((x) => x.a['type'] !== 'image');
+  if (!links.length) return text;
+  let out = '';
+  let from = 0;
+  for (const { a, at } of links.sort((x, y) => x.at - y.at)) {
+    const res = isRecord(a['resource']) ? a['resource'] : a;
+    const uri = str(res['uri']) ?? '';
+    const name = str(a['title']) ?? str(a['name']) ?? (uri.split('/').pop() || 'file');
+    const cut = Math.min(at, text.length);
+    out += `${text.slice(from, cut)}[${name}](${uri})`;
+    from = cut;
+  }
+  return out + text.slice(from);
 }
 
 function normalizeCategory(

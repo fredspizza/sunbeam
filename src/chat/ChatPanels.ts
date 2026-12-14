@@ -26,6 +26,7 @@ import {
   delegationOf,
   nodeTitle,
   reviewFinding,
+  fileCardSource,
   reviewFindings,
   walkthroughFile,
   titleLink,
@@ -38,6 +39,9 @@ import {
   requestedFindings,
 } from './reviewFindings';
 import { FileExistenceCache, isFileInRoots } from './fileExistence';
+import { DEFAULT_INLINE_LIMIT_MB, FileFactsCache } from './fileCards';
+import { runFileAction } from './fileActions';
+import { type Prompter } from '../views/Prompter';
 import { type PromptTarget } from './promptEditor';
 import { isString, parseWebviewMessage } from './webviewMessages';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from './imageAttachments';
@@ -57,6 +61,7 @@ import {
   type HostMessage,
   type RenderedComposer,
   type RenderedImages,
+  type RenderedFileCard,
   type RenderedItem,
   type RenderedMarkdown,
   type RenderedScroll,
@@ -72,6 +77,8 @@ import {
 
 export const CHAT_VIEW_TYPE = 'sunbeam.chat';
 const SHOW_TOOL_CALLS = 'chat.showToolCalls';
+/** File cards' inline limit in MB (#187). */
+const INLINE_CONTENT_LIMIT = 'chat.inlineContentLimit';
 const SHOW_WALKTHROUGHS = 'chat.showWalkthroughs';
 const SHOW_PLANS = 'chat.showPlans';
 /** The chat settings the header toggles (#81, #120); every open chat follows them at once. */
@@ -145,6 +152,8 @@ export interface ChatPanelDeps {
   links: LinkService;
   log: Logger;
   extensionUri: vscode.Uri;
+  /** Dialogs for file cards (#187): Save As and opening a file outside the session's folders. */
+  prompter: () => Prompter;
   harnessDisplayName(harnessId: string): string | undefined;
   /**
    * The chat tab icon for a harness (overview §6.3), from files cached on disk; undefined keeps the default.
@@ -246,6 +255,8 @@ export interface RenderedChat {
   composerNotice?: string | undefined;
   /** Inline images and placeholders (#59). */
   images?: RenderedImages | undefined;
+  /** File cards (#187), in transcript order. */
+  fileCards?: RenderedFileCard[] | undefined;
   /** Buttons without a hover tooltip (#108); should be empty. */
   untitledButtons: string[];
   /** Item ids the webview keeps review state for (#164); only items in the chat. */
@@ -315,6 +326,11 @@ class ChatPanel implements vscode.Disposable {
     private readonly ctx: ChatContext,
     private readonly openChat: (sessionId: string) => void,
     private readonly onDispose: () => void,
+    /**
+     * File cards (`<itemId>/<index>`) outside the session's folders the user agreed to open (#187); kept by the
+     * manager, so closing and reopening the tab does not ask again (item ids are unique in the window).
+     */
+    private readonly confirmedOutside: Set<string> = new Set(),
   ) {
     const dist = vscode.Uri.joinPath(deps.extensionUri, 'dist');
     panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
@@ -769,6 +785,31 @@ class ChatPanel implements vscode.Disposable {
       case 'dropUris':
         await this.attachDropped(msg.uris);
         return;
+      case 'fileAction': {
+        const node = this.node();
+        const found = node && fileCardSource(this.ctx, node, msg.itemId, msg.index);
+        if (!node || !found) return;
+        const card = `${msg.itemId}/${String(msg.index)}`;
+        await runFileAction(found.source, found.roots, msg.action, {
+          logger: deps.log,
+          cwd: this.ctx.store.effectiveRoots(node.id)?.cwd,
+          prompter: deps.prompter(),
+          confirmOutside: async (file) => {
+            // Asked once per card (#187).
+            if (this.confirmedOutside.has(card)) return true;
+            const ok = await deps
+              .prompter()
+              .confirm(
+                `${path.basename(file)} is outside this session's folders.`,
+                `${file}\n\nThe agent sent it. Open it anyway?`,
+                'Open',
+              );
+            if (ok) this.confirmedOutside.add(card);
+            return ok;
+          },
+        });
+        return;
+      }
       case 'openImage':
         await openImage(msg.mimeType, msg.data, this.deps.log);
         return;
@@ -1068,6 +1109,8 @@ async function openHttpLink(href: string): Promise<void> {
  */
 export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Disposable {
   private readonly panels = new Map<string, ChatPanel>();
+  /** See `ChatPanel.confirmedOutside` (#187). */
+  private readonly confirmedOutside = new Set<string>();
   /** The newest tab icon request per tab (see `applyIcon`). */
   private readonly iconRequests = new LatestRequest<ChatPanel>();
   /** Last `(harnessId, archived)` icon requested per tab, so unrelated record updates are no-ops (#200). */
@@ -1079,16 +1122,25 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   private readonly pendingInputs = new Map<string, { text: string; onlyIfEmpty: boolean }>();
 
   constructor(private readonly deps: ChatPanelDeps) {
-    const files = new FileExistenceCache(() => {
+    const rerender = () => {
       for (const panel of this.panels.values()) panel.scheduleUpdate();
-    });
+    };
+    const files = new FileExistenceCache(rerender);
+    const images = new ImageRegistry();
+    const fileFacts = new FileFactsCache(rerender, images);
     this.ctx = {
       store: deps.store,
       harnessDisplayName: (id) => deps.harnessDisplayName(id),
       locale: vscode.env.language,
       fileExists: (absPath, roots) => files.get(absPath, roots),
       prompts: () => deps.prompts?.() ?? [],
-      images: new ImageRegistry(),
+      images,
+      fileFacts,
+      get inlineLimitMb() {
+        return vscode.workspace
+          .getConfiguration('sunbeam')
+          .get<number>(INLINE_CONTENT_LIMIT, DEFAULT_INLINE_LIMIT_MB);
+      },
     };
     this.disposables.push(
       vscode.window.registerWebviewPanelSerializer(CHAT_VIEW_TYPE, {
@@ -1132,7 +1184,11 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       }),
       // Every open chat follows the settings at once, including its history (#81, #120).
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (CHAT_TOGGLES.some((key) => e.affectsConfiguration(`sunbeam.${key}`)))
+        if (
+          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT].some((key) =>
+            e.affectsConfiguration(`sunbeam.${key}`),
+          )
+        )
           for (const panel of this.panels.values()) panel.scheduleUpdate();
       }),
     );
@@ -1172,9 +1228,17 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     const openChat = (id: string) => {
       this.open(id);
     };
-    const chat = new ChatPanel(sessionId, panel, this.deps, this.ctx, openChat, () => {
-      if (this.panels.get(sessionId) === chat) this.panels.delete(sessionId);
-    });
+    const chat = new ChatPanel(
+      sessionId,
+      panel,
+      this.deps,
+      this.ctx,
+      openChat,
+      () => {
+        if (this.panels.get(sessionId) === chat) this.panels.delete(sessionId);
+      },
+      this.confirmedOutside,
+    );
     this.panels.set(sessionId, chat);
     const input = this.pendingInputs.get(sessionId);
     if (input) {

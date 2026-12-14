@@ -1,0 +1,226 @@
+/**
+ * File card actions (#187): Preview, Open, Open to the Side, Save As, Reveal in Explorer / the file manager, and
+ * Copy Path. Local files outside the session's folders ask once per card before they are opened or revealed;
+ * http(s) links open in the browser only on click; embedded content is written to a temporary file to open it.
+ */
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as vscode from 'vscode';
+import { type Logger } from '../util/logger';
+import { type Prompter } from '../views/Prompter';
+import { isAllowedPath } from '../util/roots';
+import { embeddedBytes, safeFileName, type FileSource } from './fileCards';
+import { type FileCardAction } from './webview/protocol';
+
+/** Embedded content is written here to open it (one folder per content hash, keeping the file's name). */
+const EMBEDDED_DIR = path.join(os.tmpdir(), 'sunbeam-files');
+
+/** Actions that open or show a local file, so a file outside the session's folders asks first. */
+const OPENING: ReadonlySet<FileCardAction> = new Set([
+  'preview',
+  'open',
+  'openSide',
+  'revealExplorer',
+  'revealOs',
+]);
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Whether a local path is a regular file. */
+async function isFile(file: string): Promise<boolean> {
+  try {
+    return (await fs.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** What `runFileAction` needs from its panel. */
+export interface FileActionHost {
+  logger: Logger;
+  /** The session's folder, for Save As's default location. */
+  cwd?: string | undefined;
+  /** The save dialog. */
+  prompter: Prompter;
+  /**
+   * Asks whether a file outside the session's folders may be opened; the panel remembers a yes for the card, so it
+   * asks once per card.
+   */
+  confirmOutside(file: string): Promise<boolean>;
+}
+
+/** Runs a card's action. Failures are shown as a warning and logged, never thrown. */
+export async function runFileAction(
+  source: FileSource,
+  roots: readonly string[],
+  action: FileCardAction,
+  host: FileActionHost,
+): Promise<void> {
+  try {
+    switch (source.kind) {
+      case 'link':
+        if (action === 'copyPath') await copy(source.uri);
+        return;
+      case 'remote':
+        if (action === 'copyPath') await copy(source.uri);
+        else if (action === 'open') await openRemote(source.uri);
+        return;
+      case 'file':
+        await fileAction(source, roots, action, host);
+        return;
+      case 'embedded':
+        await embeddedAction(source, action, host);
+        return;
+    }
+  } catch (err) {
+    host.logger.warn(`File card action ${action} failed: ${errorMessage(err)}`);
+    void vscode.window.showWarningMessage(
+      `Could not ${actionVerb(action)} ${source.name}: ${errorMessage(err)}`,
+    );
+  }
+}
+
+function actionVerb(action: FileCardAction): string {
+  switch (action) {
+    case 'preview':
+      return 'preview';
+    case 'open':
+    case 'openSide':
+      return 'open';
+    case 'saveAs':
+      return 'save';
+    case 'revealExplorer':
+    case 'revealOs':
+      return 'reveal';
+    case 'copyPath':
+      return 'copy the path of';
+  }
+}
+
+async function copy(text: string): Promise<void> {
+  await vscode.env.clipboard.writeText(text);
+  vscode.window.setStatusBarMessage('Copied', 2000);
+}
+
+/** Opens an http(s) URI in the browser; anything else is refused (the webview is untrusted). */
+async function openRemote(uri: string): Promise<void> {
+  const parsed = vscode.Uri.parse(uri, true);
+  if (parsed.scheme === 'http' || parsed.scheme === 'https') await vscode.env.openExternal(parsed);
+}
+
+async function fileAction(
+  source: Extract<FileSource, { kind: 'file' }>,
+  roots: readonly string[],
+  action: FileCardAction,
+  host: FileActionHost,
+): Promise<void> {
+  const file = source.path;
+  if (action === 'copyPath') {
+    await copy(file);
+    return;
+  }
+  if (!(await isFile(file))) {
+    void vscode.window.showWarningMessage(`${source.name} no longer exists at ${file}.`);
+    return;
+  }
+  // Checked again here, with symlinks resolved: the card's flag may be stale.
+  if (
+    OPENING.has(action) &&
+    !(await isAllowedPath(file, roots)) &&
+    !(await host.confirmOutside(file))
+  )
+    return;
+  const uri = vscode.Uri.file(file);
+  if (action === 'saveAs') {
+    const target = await saveTarget(host, source.name);
+    if (target) await vscode.workspace.fs.copy(uri, target, { overwrite: true });
+    return;
+  }
+  await show(uri, source.name, source.mimeType, action);
+}
+
+async function embeddedAction(
+  source: Extract<FileSource, { kind: 'embedded' }>,
+  action: FileCardAction,
+  host: FileActionHost,
+): Promise<void> {
+  const bytes = embeddedBytes(source);
+  if (!bytes) {
+    void vscode.window.showInformationMessage(
+      `${source.name} is no longer available: embedded content is not kept after a reload.`,
+    );
+    return;
+  }
+  if (action === 'copyPath' || action === 'revealExplorer' || action === 'revealOs') return;
+  if (action === 'saveAs') {
+    const target = await saveTarget(host, source.name);
+    // The save dialog already asked before replacing an existing file.
+    if (target) await vscode.workspace.fs.writeFile(target, bytes);
+    return;
+  }
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  const file = path.join(EMBEDDED_DIR, hash, safeFileName(source.name));
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, bytes);
+  await show(vscode.Uri.file(file), source.name, source.mimeType, action);
+}
+
+/** Save As: VS Code's save dialog, starting in the session's folder; it confirms before replacing a file. */
+async function saveTarget(host: FileActionHost, name: string): Promise<vscode.Uri | undefined> {
+  const folder = host.cwd ?? os.homedir();
+  const target = await host.prompter.saveFile(
+    `Save ${name} As`,
+    path.join(folder, safeFileName(name)),
+  );
+  return target === undefined ? undefined : vscode.Uri.file(target);
+}
+
+/** Preview, Open, Open to the Side and Reveal for a local file. */
+async function show(
+  uri: vscode.Uri,
+  name: string,
+  mimeType: string | undefined,
+  action: FileCardAction,
+): Promise<void> {
+  switch (action) {
+    case 'preview':
+      // Markdown in its preview; images in VS Code's image preview; text and code in a preview tab.
+      if (mimeType === 'text/markdown' || /\.(md|markdown|mdx)$/i.test(name))
+        await vscode.commands.executeCommand('markdown.showPreview', uri);
+      else await vscode.commands.executeCommand('vscode.open', uri, { preview: true });
+      return;
+    case 'open':
+      await vscode.commands.executeCommand('vscode.open', uri, { preview: false });
+      return;
+    case 'openSide':
+      await vscode.commands.executeCommand('vscode.open', uri, {
+        preview: false,
+        viewColumn: vscode.ViewColumn.Beside,
+      });
+      return;
+    case 'revealExplorer':
+      if (vscode.workspace.getWorkspaceFolder(uri)) {
+        await vscode.commands.executeCommand('revealInExplorer', uri);
+        return;
+      }
+      // The Explorer only shows workspace folders: offer the file manager instead.
+      if (
+        (await vscode.window.showInformationMessage(
+          `${name} is not in a workspace folder, so the Explorer cannot show it.`,
+          'Reveal in File Manager',
+        )) === 'Reveal in File Manager'
+      )
+        await vscode.commands.executeCommand('revealFileInOS', uri);
+      return;
+    case 'revealOs':
+      await vscode.commands.executeCommand('revealFileInOS', uri);
+      return;
+    case 'saveAs':
+    case 'copyPath':
+      return;
+  }
+}

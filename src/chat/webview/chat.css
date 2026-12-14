@@ -1412,3 +1412,92 @@ summary:focus-visible {
   align-items: center;
   gap: 4px;
 }
+
+/* File cards (#187): files an agent returned, with Preview, Open, Save As, Reveal and Copy Path. */
+.file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+  max-width: 100%;
+}
+
+.file-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.file-card-head > .codicon {
+  margin-top: 2px;
+}
+
+.file-card-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.file-card-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+button.file-card-name {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.file-card-name:hover {
+  text-decoration: underline;
+}
+
+.file-card-detail {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9em;
+}
+
+.file-card-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.file-card-flag-warning {
+  color: var(--vscode-editorWarning-foreground);
+}
+
+.file-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.file-card-gone .file-card-name {
+  text-decoration: line-through;
+  color: var(--vscode-descriptionForeground);
+}
+
+.file-card > .image-button,
+.file-card > .inline-image {
+  align-self: flex-start;
+}
