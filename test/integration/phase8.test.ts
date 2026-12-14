@@ -427,21 +427,30 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
         'background fetch updated registry',
       );
 
-      // 2. Cold start (no cache) + hanging fetch: non-registry session does not wait, registry session fails
-      //    after the bounded wait with the existing unavailable message while the fetch continues in background.
+      // 2. Cold start (no cache) + hanging fetch at concurrency 1: non-registry session reconnects without
+      //    waiting for the registry (no slot held), and the registry session waits once up to the bound (not
+      //    doubled inside `connect`) before failing with the existing unavailable message.
       await fs.rm(regFile, { force: true });
       await fs.rm(metaFile, { force: true });
-      api.registry.setWaitTimeoutForTests(350);
+      await config().update('reconnectConcurrency', 1, vscode.ConfigurationTarget.Global);
+      api.registry.setWaitTimeoutForTests(450);
       mode = 'hold';
-      const startedCold = Date.now();
       const reloadCold = await api.simulateReload({ resetRegistry: true });
+      const startedCold = Date.now();
       await waitFor(
         () => api.store.getSession(customSession.id)?.connected === true,
         5000,
         'custom session reconnected immediately',
       );
+      assert.equal(
+        api.store.getSession(regSession.id)?.issue?.kind,
+        'reconnecting',
+        'custom session finished while registry session was still waiting on the registry',
+      );
       const coldOutcomes = await reloadCold.reconnected;
-      assert.ok(Date.now() - startedCold >= 300, 'registry session waited for the bound');
+      const coldElapsed = Date.now() - startedCold;
+      assert.ok(coldElapsed >= 350, `registry session waited for the bound (${coldElapsed}ms)`);
+      assert.ok(coldElapsed < 800, `registry session waited once, not twice (${coldElapsed}ms)`);
       assert.equal(coldOutcomes.filter((o) => o === 'resumed').length, 1);
       assert.equal(coldOutcomes.filter((o) => o === 'failed').length, 1);
       const regIssue = api.store.getSession(regSession.id)?.issue;
@@ -452,6 +461,7 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
       );
       releaseHeld();
       await reloadCold.registryRefreshed;
+      await config().update('reconnectConcurrency', undefined, vscode.ConfigurationTarget.Global);
 
       // 3. Changed registryUrl: stale cache from urlV1 is ignored; waits (bounded) for urlV2 and succeeds.
       api.registry.setWaitTimeoutForTests(3000);
@@ -488,9 +498,15 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
     } finally {
       releaseHeld();
       api.registry.setWaitTimeoutForTests(undefined);
-      for (const s of api.store.topLevel()) if (s.connected) await api.sessions.close(s.id);
+      for (const s of api.store.topLevel()) {
+        if (s.connected) await api.sessions.close(s.id);
+        if (!s.record.archived) await api.sessions.setArchived(s.id, true);
+      }
+      await config().update('reconnectConcurrency', undefined, vscode.ConfigurationTarget.Global);
       await config().update('harnesses', savedHarnesses, vscode.ConfigurationTarget.Global);
       await config().update('registryUrl', undefined, vscode.ConfigurationTarget.Global);
+      await fs.rm(regFile, { force: true });
+      await fs.rm(metaFile, { force: true });
       await fs.rm(agentDir, { recursive: true, force: true });
       await new Promise<void>((resolve) => {
         server.close(() => {

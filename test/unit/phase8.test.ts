@@ -485,7 +485,10 @@ function window(
     transcripts: new TranscriptCache(cacheDir, logger, 1),
     connections: {
       ...(ensureHarnessReady ? { ensureHarnessReady } : {}),
-      connect: async (harnessId, cwd, forSession, variant) => {
+      connect: async (harnessId, cwd, forSession, variant, options) => {
+        if (!options?.skipReadyWait && ensureHarnessReady) {
+          await ensureHarnessReady(harnessId, variant);
+        }
         rig.launches++;
         const scenarios = variantScenarios[harnessId];
         const launchVariant = scenarios ? (variant ?? rig.preferred) : undefined;
@@ -967,7 +970,8 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
       releaseRegistry = resolve;
     });
     const waited: string[] = [];
-    // Concurrency = 1: if `slow1` held the slot while waiting on `ensureHarnessReady`, `fast` would block.
+    // Concurrency = 1: if `slow1` held the slot while waiting on `ensureHarnessReady` — or waited a second time
+    // inside `connect()` without `skipReadyWait` — `fast` would block or `waited` would count duplicates.
     const after = open(kv, 1, undefined, scenarios, async (harnessId) => {
       waited.push(harnessId);
       if (harnessId === 'reg-slow') await registryGate;
@@ -988,6 +992,10 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.deepEqual(await all, ['resumed', 'resumed', 'resumed']);
     assert.equal(after.store.getSession(slow1.id)?.connected, true);
     assert.equal(after.store.getSession(slow2.id)?.connected, true);
-    assert.deepEqual(waited.sort(), ['reconnect-resume', 'reg-slow', 'reg-slow']);
+    assert.deepEqual(
+      waited.sort(),
+      ['reconnect-resume', 'reg-slow', 'reg-slow'],
+      'each session waits once (skipReadyWait prevents a second wait inside connect)',
+    );
   });
 });

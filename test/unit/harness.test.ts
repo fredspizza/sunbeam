@@ -10,6 +10,8 @@ import {
   parseRegistryDocument,
   REGISTRY_MAX_AGE_MS,
   RegistryCache,
+  RegistryLoadGate,
+  waitWithTimeout,
   type FetchLike,
 } from '../../src/harness/registryCache';
 import {
@@ -840,6 +842,66 @@ suite('registry cache', () => {
     assert.ok(await reader.readCached('https://r1'), 'still in memory until cleared');
     reader.clearMemory();
     assert.equal(await reader.readCached('https://r1'), undefined, 're-read from disk after clear');
+  });
+
+  test('RegistryLoadGate: waits, bounds slow loads, advances on superseded loads, and clears on dispose (#182)', async () => {
+    const gate = new RegistryLoadGate();
+
+    // No active load: returns immediately.
+    await gate.wait(5000, () => true);
+
+    // Finishes early: resolves promptly and clears the long timeout (checked by openHandles).
+    const done1 = gate.begin();
+    let settled = false;
+    const w1 = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        settled = true;
+      });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    done1();
+    await w1;
+    assert.equal(settled, true);
+
+    // Superseded load (e.g. URL changed mid-wait): waiter moves to the newer load within the same deadline;
+    // finishing the older load does not release the waiter or clobber the newer load.
+    const doneOld = gate.begin();
+    let supersededSettled = false;
+    const wSuperseded = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        supersededSettled = true;
+      });
+    const doneNew = gate.begin();
+    doneOld();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(supersededSettled, false, 'still waiting on the superseding load');
+    doneNew();
+    await wSuperseded;
+    assert.equal(supersededSettled, true);
+
+    // Bounded wait: times out without cancelling the active load.
+    const doneSlow = gate.begin();
+    const t0 = Date.now();
+    await gate.wait(60, () => true);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed >= 45 && elapsed < 500, `bounded wait took ${elapsed}ms`);
+
+    // clear() (e.g. dispose / test pin) releases waiters immediately.
+    let cleared = false;
+    const wClear = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        cleared = true;
+      });
+    gate.clear();
+    await wClear;
+    assert.equal(cleared, true);
+    doneSlow();
+
+    // waitWithTimeout <= 0 resolves immediately without arming a timer.
+    await waitWithTimeout(new Promise<void>(() => undefined), 0);
   });
 });
 

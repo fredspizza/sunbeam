@@ -499,10 +499,16 @@ Branch: `fix/182-startup-reconnect-registry`. Decisions by the user on 2026-12-1
   running up to its 15 s timeout. Called from `ConnectionManager.connect` and from `SessionService.reconnect` before
   acquiring a reconnect concurrency slot so non-registry sessions never queue behind a slow fetch.
 - **Tests:** unit tests in `test/unit/harness.test.ts` (`needsRegistryLoad`, `needsLocalCliDetection`, `readCached`,
-  mismatched-URL handling) and `test/unit/phase8.test.ts` (waiting sessions do not hold reconnect concurrency slots);
-  integration test in `test/integration/phase8.test.ts` covering stale on-disk cache while the HTTP fetch is still
-  pending, cold-start bounded wait with non-registry session not waiting, changed `sunbeam.registryUrl`, and offline
-  error message (`simulateReload({ resetRegistry: true })`).
+  mismatched-URL handling, `RegistryLoadGate` wait/timeout/supersede/clear) and `test/unit/phase8.test.ts` (waiting
+  sessions do not hold reconnect concurrency slots and wait once via `skipReadyWait`); integration test in
+  `test/integration/phase8.test.ts` covering stale on-disk cache while the HTTP fetch is still pending, cold-start
+  single bounded wait at concurrency 1 with a non-registry session not waiting, changed `sunbeam.registryUrl`, and
+  offline error message (`simulateReload({ resetRegistry: true })`).
+- **Review fixes:** `SessionService.doReconnect` passes `{ skipReadyWait: true }` to `ConnectionManager.connect`
+  on the initial variant (already awaited outside the concurrency limiter) so cold-start timeouts never wait a
+  second time or hold a slot; `HarnessRegistry` tracks `localDetectionTrusted` so a workspace trust grant re-runs
+  probing if an untrusted probe was finishing, skips waiting on background local-CLI refreshes once detected for
+  the current trust state, and delegates load coordination to `RegistryLoadGate`.
 
 ## #203 — Session Info: Environment and Settings sections (config moves out of the Sessions panel) ✅
 

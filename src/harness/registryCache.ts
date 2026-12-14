@@ -203,3 +203,77 @@ export class RegistryCache {
     }
   }
 }
+
+/** Races `promise` against a `timeoutMs` bound, clearing the timer as soon as `promise` settles. */
+export function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
+  if (timeoutMs <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    void promise.then(finish, finish);
+  });
+}
+
+/**
+ * Coordinates callers waiting for the ACP Registry's first load (#182): when a newer load supersedes an older
+ * one (e.g. `sunbeam.registryUrl` changed), waiters advance to the new load within the same deadline; `clear`
+ * releases all waiters immediately.
+ */
+export class RegistryLoadGate {
+  private current?: Promise<void> | undefined;
+  private settleCurrent?: (() => void) | undefined;
+
+  /** Starts a new load generation, waking any waiters on a superseded one so they advance to this load. */
+  begin(): () => void {
+    const prevSettle = this.settleCurrent;
+    let settle!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    this.current = promise;
+    this.settleCurrent = settle;
+    prevSettle?.();
+    return () => {
+      if (this.current === promise) {
+        this.current = undefined;
+        this.settleCurrent = undefined;
+      }
+      settle();
+    };
+  }
+
+  /** Clears the active load and releases every waiter (used on test pin or disposal). */
+  clear(): void {
+    const settle = this.settleCurrent;
+    this.current = undefined;
+    this.settleCurrent = undefined;
+    settle?.();
+  }
+
+  /**
+   * Waits up to `timeoutMs` while a load is active and `stillNeeded()` remains true. If the active load is
+   * superseded while waiting, continues waiting on the new load within the same total deadline.
+   */
+  async wait(
+    timeoutMs: number,
+    stillNeeded: () => boolean,
+    now: () => number = Date.now,
+  ): Promise<void> {
+    const deadline = now() + timeoutMs;
+    while (this.current) {
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      const load = this.current;
+      await waitWithTimeout(load, remaining);
+      if (!stillNeeded()) return;
+      // Timed out on the same in-flight load; stop waiting while the background fetch continues.
+      if (this.current === load) break;
+    }
+  }
+}

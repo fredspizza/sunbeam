@@ -4,7 +4,7 @@ import { errorMessage, type Logger } from '../util/logger';
 import { ensureBinaryInstalled } from './binaryInstaller';
 import { BUILTIN_HARNESSES } from './builtins';
 import { detectLocalCommands } from './localCli';
-import { RegistryCache, type RegistryResult } from './registryCache';
+import { RegistryCache, RegistryLoadGate, type RegistryResult } from './registryCache';
 import {
   buildHarnessDefinitions,
   describeLaunch,
@@ -21,22 +21,6 @@ const DEFAULT_REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/la
 const REGISTRY_WAIT_TIMEOUT_MS = 5_000;
 
 const CONFIGURE_COMMAND_ACTION = 'Configure command…';
-
-/** Races `promise` against a `timeoutMs` bound, clearing the timer as soon as `promise` settles. */
-function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
-  if (timeoutMs <= 0) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    void promise.then(finish, finish);
-  });
-}
 
 /** Thrown when a harness cannot be launched; callers show it with a "Configure command…" action. */
 class HarnessLaunchError extends Error {
@@ -59,9 +43,8 @@ export class HarnessRegistry implements vscode.Disposable {
   private definitions: HarnessDefinition[] = [];
   /** Monotonic counter so an older slow refresh never overwrites a newer one. */
   private refreshSeq = 0;
-  /** Settles when a usable registry state for the current URL is available (matching cache or finished fetch). */
-  private registryLoad?: Promise<void> | undefined;
-  private settleRegistryLoad?: (() => void) | undefined;
+  /** Coordinates callers waiting for the first usable registry load (matching cache or finished fetch). */
+  private readonly loadGate = new RegistryLoadGate();
   private waitTimeoutMs = REGISTRY_WAIT_TIMEOUT_MS;
   /**
    * Harness ID → detected local CLI path (#150); re-detected on every registry refresh and when the workspace
@@ -71,6 +54,8 @@ export class HarnessRegistry implements vscode.Disposable {
   /** Only the newest detection's result is kept (a refresh may overlap a trust grant). */
   private detectionSeq = 0;
   private localDetection?: Promise<void> | undefined;
+  /** Trust state `localDetection` started with, so a trust grant re-runs if an untrusted probe was finishing. */
+  private localDetectionTrusted?: boolean | undefined;
   private localDetectedForTrust?: boolean | undefined;
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.emitter.event;
@@ -88,7 +73,7 @@ export class HarnessRegistry implements vscode.Disposable {
         if (e.affectsConfiguration('sunbeam.registryUrl')) void this.refresh(true);
       }),
       vscode.workspace.onDidGrantWorkspaceTrust(() => {
-        if (!this.localDetection && this.localDetectedForTrust !== true)
+        if (this.localDetectionTrusted !== true && this.localDetectedForTrust !== true)
           void this.runLocalDetection();
       }),
     );
@@ -101,7 +86,7 @@ export class HarnessRegistry implements vscode.Disposable {
   async refresh(force = false): Promise<RegistryResult> {
     if (this.testRegistry) {
       this.registry = this.testRegistry;
-      this.clearRegistryLoad();
+      this.loadGate.clear();
       this.rebuild();
       return this.testRegistry;
     }
@@ -120,26 +105,7 @@ export class HarnessRegistry implements vscode.Disposable {
     // Detect local CLIs independently so a slow registry fetch never delays local CLI resolution.
     const localPromise = this.runLocalDetection();
 
-    let loadPromise: Promise<void> | undefined;
-    let settleLoad: (() => void) | undefined;
-    if (!this.registry?.doc) {
-      const prevSettle = this.settleRegistryLoad;
-      loadPromise = new Promise<void>((resolve) => {
-        settleLoad = resolve;
-      });
-      this.registryLoad = loadPromise;
-      this.settleRegistryLoad = settleLoad;
-      // Wake any waiter on a superseded load so it advances to this one.
-      prevSettle?.();
-    }
-    const finishLoad = (): void => {
-      if (!loadPromise) return;
-      if (this.registryLoad === loadPromise) {
-        this.registryLoad = undefined;
-        this.settleRegistryLoad = undefined;
-      }
-      settleLoad?.();
-    };
+    const finishLoad = !this.registry?.doc ? this.loadGate.begin() : undefined;
 
     const fetchPromise = (async (): Promise<RegistryResult> => {
       try {
@@ -153,7 +119,7 @@ export class HarnessRegistry implements vscode.Disposable {
             this.registry = cached;
             this.registryUrl = url;
             this.rebuild();
-            finishLoad();
+            finishLoad?.();
           }
         }
 
@@ -182,19 +148,12 @@ export class HarnessRegistry implements vscode.Disposable {
         if (!unchanged) this.rebuild();
         return result;
       } finally {
-        finishLoad();
+        finishLoad?.();
       }
     })();
 
     const [result] = await Promise.all([fetchPromise, localPromise]);
     return result;
-  }
-
-  private clearRegistryLoad(): void {
-    const settle = this.settleRegistryLoad;
-    this.registryLoad = undefined;
-    this.settleRegistryLoad = undefined;
-    settle?.();
   }
 
   /**
@@ -224,9 +183,13 @@ export class HarnessRegistry implements vscode.Disposable {
       if (changed) this.rebuild();
     })();
     const tracked = work.finally(() => {
-      if (this.localDetection === tracked) this.localDetection = undefined;
+      if (this.localDetection === tracked) {
+        this.localDetection = undefined;
+        this.localDetectionTrusted = undefined;
+      }
     });
     this.localDetection = tracked;
+    this.localDetectionTrusted = trusted;
     return tracked;
   }
 
@@ -239,32 +202,19 @@ export class HarnessRegistry implements vscode.Disposable {
     const current = this.get(harnessId);
     if (!current) return;
 
-    if (needsLocalCliDetection(current, variant)) {
-      if (
-        !this.localDetection &&
-        vscode.workspace.isTrusted &&
-        this.localDetectedForTrust !== true
-      ) {
-        // Trust was just granted before HarnessRegistry's own trust listener started probing.
-        void this.runLocalDetection();
-      }
-      while (this.localDetection) await this.localDetection;
+    const trusted = vscode.workspace.isTrusted;
+    if (needsLocalCliDetection(current, variant) && this.localDetectedForTrust !== trusted) {
+      if (this.localDetectionTrusted !== trusted) void this.runLocalDetection();
+      while (this.localDetection && this.localDetectedForTrust !== trusted)
+        await this.localDetection;
     }
 
-    const afterLocal = this.get(harnessId);
-    if (!afterLocal || !needsRegistryLoad(withLaunchVariant(afterLocal, variant))) return;
-
-    const deadline = Date.now() + this.waitTimeoutMs;
-    while (this.registryLoad) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
-      const load = this.registryLoad;
-      await waitWithTimeout(load, remaining);
-      const updated = this.get(harnessId);
-      if (!updated || !needsRegistryLoad(withLaunchVariant(updated, variant))) return;
-      // Timed out on the same in-flight load; stop waiting while the background fetch continues.
-      if (this.registryLoad === load) break;
-    }
+    const needsRegistry = (): boolean => {
+      const def = this.get(harnessId);
+      return def !== undefined && needsRegistryLoad(withLaunchVariant(def, variant));
+    };
+    if (!needsRegistry()) return;
+    await this.loadGate.wait(this.waitTimeoutMs, needsRegistry);
   }
 
   /**
@@ -275,18 +225,19 @@ export class HarnessRegistry implements vscode.Disposable {
     this.testRegistry = doc && { doc, fetchedAt: Date.now(), fromCache: false };
     if (this.testRegistry) {
       this.registry = this.testRegistry;
-      this.clearRegistryLoad();
+      this.loadGate.clear();
       this.rebuild();
     } else {
       this.registry = undefined;
       this.registryUrl = undefined;
+      this.rebuild();
       void this.refresh(true);
     }
   }
 
   /**
-   * Tests (#182): resets the registry to its cold-start state (in-memory cleared, on-disk cache kept) and starts
-   * a fresh `refresh()` without awaiting it, mirroring `activate()`.
+   * Tests (#182): resets the registry to its cold-start state (in-memory and any `useRegistryForTests` pin
+   * cleared, on-disk cache kept) and starts a fresh `refresh()` without awaiting it, mirroring `activate()`.
    */
   resetForTests(): Promise<RegistryResult> {
     this.testRegistry = undefined;
@@ -410,7 +361,7 @@ export class HarnessRegistry implements vscode.Disposable {
   }
 
   dispose(): void {
-    this.clearRegistryLoad();
+    this.loadGate.clear();
     for (const d of this.disposables) d.dispose();
   }
 }

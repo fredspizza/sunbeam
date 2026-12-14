@@ -130,6 +130,7 @@ interface ConnectionProvider {
     sessionCwd: string,
     forSession?: string,
     variant?: LaunchVariant,
+    options?: { skipReadyWait?: boolean },
   ): Promise<AcpConnection>;
   /**
    * #182: waits for the harness's initial registry load / local CLI detection when needed, called before
@@ -926,6 +927,10 @@ export class SessionService {
         cwd,
         id,
         recordedVariant ?? (legacyRetry ? 'registry' : undefined),
+        // #182: `reconnect()` already awaited `ensureHarnessReady` outside the limiter for the initial variant;
+        // skipping a second wait avoids doubling the 5 s cold-start bound or holding a slot. `legacyRetry`
+        // switches to `'registry'`, so it still waits if needed.
+        legacyRetry ? undefined : { skipReadyWait: true },
       );
     } catch (err) {
       logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
