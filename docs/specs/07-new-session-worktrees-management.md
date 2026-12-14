@@ -36,8 +36,10 @@ and a form shows them all at once. This is the one exception to "webviews only f
    not run it, the command is added after their commands and runs again after every reconnect; where they do, their
    command stays as it is (place, argument, reconnect behavior). Cleared, every form of the command is left out. The
    choice is kept on the record (`startRemoteControl`). It replaced the built-in "Remote Control" preset; sessions
-   started with that preset keep Remote Control unless a preset of that id exists now. A saved start option cannot
-   turn off a command the harness defaults run: the hint says so, and saving with the box cleared warns.
+   started with that preset keep Remote Control unless a preset of that id exists now (Claude Agent sessions only; no
+   other harness had it). A saved start option cannot
+   turn off a command the harness defaults run: the hint says so, saving with the box cleared warns (also when the
+   start option was already saved), and the form keeps the box cleared for the session it is creating.
 3. Folder: workspace folders, recent session cwds, a typed path, or "Browse…".
 4. Isolation (only if the folder is in a git repo):
    - **Current branch** — work in the folder as is.

@@ -563,6 +563,13 @@ is disabled without probe data; no "save as harness default".
   - `startRemoteControl` from storage counts only as a boolean (`storedRemoteControl`); the legacy `remote-control`
     prefill applies only when no preset of that id exists, as at session start.
   - New ids are unique among the harness's presets (`-2`, `-3`, …); only the same name replaces a start option.
+- Review fixes, second round:
+  - After saving with the box cleared over harness defaults that run the command, the form keeps the cleared choice
+    for the session it creates (`presetSaved`); the warning also shows when the start option was already saved.
+  - A custom or registry harness whose User settings entry is gone (removed while the name was asked, or defined
+    elsewhere) gets no new entry with only an id and presets: the save is refused. Built-ins may get a new entry.
+  - The legacy `remote-control` fallback applies to Claude Agent sessions only, at start, on reconnect and in the
+    prefill (`resolveStartOptions` takes the harness id; `recordRemoteControl` the record's).
 
 ## #212 — Harness probe at startup; Model / Effort / Mode in New Session ✅
 

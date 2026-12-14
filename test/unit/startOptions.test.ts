@@ -167,6 +167,7 @@ suite('session start options (#28): settings and merging', () => {
 
   test('#222 Remote Control: the checkbox adds or removes the command over the preset', () => {
     const harness = {
+      id: 'claude-agent',
       remoteControlCommand: '/remote-control',
       startDefaults: {
         configOptions: [],
@@ -222,24 +223,48 @@ suite('session start options (#28): settings and merging', () => {
         '/remote-control',
       ),
     );
+    // Only Claude Agent had the former built-in preset: another harness's missing `remote-control` decides nothing.
+    assert.ok(
+      !hasRemoteControl(
+        resolveStartOptions({ ...harness, id: 'custom' }, 'remote-control'),
+        '/remote-control',
+      ),
+    );
+    assert.equal(
+      recordRemoteControl({ harnessId: 'custom', startPresetId: 'remote-control' }),
+      undefined,
+    );
     // A harness without the command ignores the checkbox.
     assert.deepEqual(resolveStartOptions({}, undefined, true).startupCommands, []);
-    assert.equal(recordRemoteControl({ startPresetId: 'remote-control' }), true);
     assert.equal(
-      recordRemoteControl({ startPresetId: 'remote-control', startRemoteControl: false }),
+      recordRemoteControl({ harnessId: 'claude-agent', startPresetId: 'remote-control' }),
+      true,
+    );
+    assert.equal(
+      recordRemoteControl({
+        harnessId: 'claude-agent',
+        startPresetId: 'remote-control',
+        startRemoteControl: false,
+      }),
       false,
     );
-    assert.equal(recordRemoteControl({ startPresetId: 'plan' }), undefined);
+    assert.equal(
+      recordRemoteControl({ harnessId: 'claude-agent', startPresetId: 'plan' }),
+      undefined,
+    );
     // A preset of the former id now exists (the user's own): it decides, as when the session starts.
     assert.equal(
-      recordRemoteControl({ startPresetId: 'remote-control' }, [
+      recordRemoteControl({ harnessId: 'claude-agent', startPresetId: 'remote-control' }, [
         { id: 'remote-control', label: 'Mine', configOptions: [], startupCommands: [] },
       ]),
       undefined,
     );
     // Stored records are untrusted: only a boolean is a choice.
     assert.equal(storedRemoteControl({ startRemoteControl: 'false' }), undefined);
-    assert.equal(recordRemoteControl({ startRemoteControl: 'false' }), undefined);
+    assert.equal(
+      recordRemoteControl({ harnessId: 'claude-agent', startRemoteControl: 'false' }),
+      undefined,
+    );
     assert.equal(storedRemoteControl({ startRemoteControl: false }), false);
   });
 

@@ -185,4 +185,39 @@ suite('Session start options (#28, integration)', function () {
       'only the initial prompt',
     );
   });
+
+  test('#222 review: a custom harness removed while the name is asked is not recreated without its launch', async () => {
+    const launch = mockLaunch('start-v1');
+    const entries = () => config().inspect<{ id: string }[]>('harnesses')?.globalValue ?? [];
+    await config().update(
+      'harnesses',
+      [
+        ...entries(),
+        { id: 'mock-gone', command: launch.command, args: launch.args, env: launch.env },
+      ],
+      vscode.ConfigurationTarget.Global,
+    );
+    await waitFor(() => !!api.registry.get('mock-gone'), 5000, 'harness added');
+    await api.harnessProbes.sync(['mock-start', 'mock-gone']);
+    const form = new FormDriver(api);
+    await form.open();
+    await form.set('harness', 'mock-gone');
+    await form.until((f) => f.canSaveStartOption, 'the save button');
+    prompter.reset();
+    const input = prompter.input.bind(prompter);
+    prompter.input = async () => {
+      await config().update(
+        'harnesses',
+        entries().filter((h) => h.id !== 'mock-gone'),
+        vscode.ConfigurationTarget.Global,
+      );
+      return 'Gone';
+    };
+    form.click('saveStartOption');
+    // The form follows the registry only after the save is handled (one message at a time).
+    await form.until((f) => f.fields.harness.value !== 'mock-gone', 'the harness left the form');
+    prompter.input = input;
+    assert.ok(!entries().some((h) => h.id === 'mock-gone'), 'no entry with only an id and presets');
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  });
 });

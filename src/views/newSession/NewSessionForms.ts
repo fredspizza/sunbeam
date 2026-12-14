@@ -377,6 +377,19 @@ class NewSessionForm implements vscode.Disposable {
       return undefined;
     }
     const harness = registry.get(draft.harnessId);
+    // Only a built-in harness may get a new settings entry (id and presets): a custom or registry harness without
+    // its entry (removed meanwhile, or defined elsewhere) would come back with no launch configuration.
+    const builtin = harness?.builtin === true;
+    const entryMissing = (list: readonly unknown[]) =>
+      !builtin && !list.some((e) => idOf(e) === draft.harnessId)
+        ? `${draft.harnessName} has no entry in User settings (it was removed, or is defined elsewhere), so a ` +
+          'start option cannot be saved for it.'
+        : undefined;
+    const missing = entryMissing(before);
+    if (missing) {
+      fail(missing);
+      return undefined;
+    }
     const own = userPresets(before, draft.harnessId);
     const summary = describeStartOptions(draft.spec);
 
@@ -442,6 +455,8 @@ class NewSessionForm implements vscode.Disposable {
         // Harnesses, an agent's set_start_preset, another window). Only this preset is put into the current list.
         const list = userHarnessList();
         if (typeof list === 'string') return { error: list };
+        const gone = entryMissing(list);
+        if (gone) return { error: gone };
         if (JSON.stringify(userPresets(list, draft.harnessId).find((p) => idOf(p) === id)) !== seen)
           return {
             error: `the start option "${label}" changed in the settings meanwhile. Try again.`,
@@ -470,7 +485,9 @@ class NewSessionForm implements vscode.Disposable {
     }
     void vscode.window.showInformationMessage(
       written === 'unchanged'
-        ? `The start option "${label}" already has these settings.`
+        ? `The start option "${label}" already has these settings.${
+            draft.warning ? ` ${draft.warning}` : ''
+          }`
         : `Saved the start option "${label}" for ${draft.harnessName} in User settings.${
             draft.warning ? ` ${draft.warning}` : ''
           }`,

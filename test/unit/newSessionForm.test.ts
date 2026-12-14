@@ -476,6 +476,11 @@ suite('New Session: Remote Control and Save as Start Option (#222)', () => {
     draft = m.startOptionDraft();
     assert.ok(!('unavailable' in draft));
     assert.match(draft.warning ?? '', /harness defaults of Claude Agent run \/remote-control/);
+    // Saved: the option cannot express "off", so this session keeps the cleared box (review of #222).
+    m.presetSaved('plan-rc');
+    assert.equal(m.view().fields.preset.value, 'plan-rc');
+    assert.equal(m.view().fields.remoteControl.value, 'false');
+    assert.equal(m.toPlan().remoteControl, false);
   });
 
   test('without probe data the button is disabled and says why; a saved preset is chosen', async () => {

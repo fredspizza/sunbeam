@@ -388,9 +388,14 @@ export class NewSessionFormModel {
   /** #222: a start option was saved: choose it, so its values fill the form in. */
   presetSaved(id: string): void {
     if (!this.harnessDef()?.startPresets?.some((p) => p.id === id)) return;
+    // The user's Remote Control choice stays where the saved option cannot express it (the box cleared while the
+    // harness defaults run the command): this session starts as the form showed it.
+    const chosen = this.remoteControlOn();
     this.preset = id;
     this.settings.clear();
     this.remoteControl = undefined;
+    if (this.harnessDef()?.remoteControlCommand && this.remoteControlOn() !== chosen)
+      this.remoteControl = chosen;
   }
 
   /** #212: the settings input for the chosen harness, when its probe has data. */
