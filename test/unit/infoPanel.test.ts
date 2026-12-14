@@ -5,6 +5,7 @@ import { SessionStore } from '../../src/model/SessionStore';
 import { type SessionRecord, type SubagentNode } from '../../src/model/types';
 import {
   breadcrumb,
+  directoryRow,
   fileRows,
   planDocLabel,
   planEntryIcon,
@@ -453,5 +454,32 @@ suite('proposed plan while a plan-mode plan awaits approval (#31)', () => {
       },
     ]);
     assert.equal(proposedPlan(node), undefined);
+  });
+});
+
+suite('Environment directory rows (#203)', () => {
+  test('the working directory shows its path; an additional one says so', () => {
+    assert.deepEqual(directoryRow('/repo', 'cwd', true), {
+      label: '/repo',
+      description: '',
+      tooltip: 'Working Directory: /repo',
+      icon: 'folder',
+    });
+    assert.deepEqual(directoryRow('/extra', 'additional', true), {
+      label: '/extra',
+      description: 'additional',
+      tooltip: 'Additional Directory: /extra',
+      icon: 'folder',
+    });
+  });
+
+  test('a missing folder shows a warning on its own row', () => {
+    assert.deepEqual(directoryRow('/gone', 'cwd', false), {
+      label: '/gone',
+      description: 'not found',
+      tooltip: 'Working Directory not found: /gone',
+      icon: 'warning',
+    });
+    assert.equal(directoryRow('/gone', 'additional', false).description, 'additional · not found');
   });
 });

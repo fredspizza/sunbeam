@@ -279,6 +279,17 @@ suite('session presentation', () => {
     assert.equal(row('other')?.description, '2');
     const tooltip = sessionTooltipLines(store, s, 'Mock', 'en-US');
     assert.deepEqual(tooltip[1], ['Session ID', 's'], 'the ID stays in the tooltip');
+    // Delegate and temporary sessions (#203): read-only rows, no Change Effort….
+    assert.deepEqual(
+      fieldRows(s, 'en-US', undefined, true).map((r) => r.contextValue),
+      [
+        'sunbeam.readOnlyField.cwd',
+        'sunbeam.readOnlyField.model',
+        'sunbeam.readOnlyField.mode',
+        'sunbeam.readOnlyField.usage',
+        'sunbeam.readOnlyField.other',
+      ],
+    );
   });
 
   test('subagent field rows (#103): own settings, inherited cwd, read-only', () => {
@@ -300,11 +311,11 @@ suite('session presentation', () => {
     assert.deepEqual(
       rows.map((r) => [r.field, r.label, r.contextValue]),
       [
-        ['cwd', '/work/p', 'sunbeam.subagentField.cwd'],
-        ['model', 'Opus (Anthropic)', 'sunbeam.subagentField.model'],
-        ['usage', '2k / 10k (20%) · —', 'sunbeam.subagentField.usage'],
+        ['cwd', '/work/p', 'sunbeam.readOnlyField.cwd'],
+        ['model', 'Opus (Anthropic)', 'sunbeam.readOnlyField.model'],
+        ['usage', '2k / 10k (20%) · —', 'sunbeam.readOnlyField.usage'],
       ],
-      'no sunbeam.field.* context values, so no Change… menus',
+      'read-only context values (no sunbeam.field.*), so no Change… menus',
     );
     assert.match(rows[0]?.tooltip ?? '', /\n\/extra$/, 'inherited additional directories');
     store.apply('p', [{ type: 'SubagentUpsert', childId: 'd', patch: {} }]);

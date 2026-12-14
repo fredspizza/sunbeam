@@ -391,11 +391,14 @@ suite('Git integration and links (integration, temp repositories)', function () 
     await api.sessionsPanel.select(S);
     const branchRow = async () => {
       const sections = await api.infoPanel.provider.getChildren();
-      const branch = sections.find(
-        (e: InfoElement) => e.type === 'section' && e.section === 'branch',
+      const environment = sections.find(
+        (e: InfoElement) => e.type === 'section' && e.section === 'environment',
       );
-      if (!branch) return undefined;
-      const [row] = await api.infoPanel.provider.getChildren(branch);
+      if (!environment) return undefined;
+      // The branch row comes first in Environment (#203).
+      const row = (await api.infoPanel.provider.getChildren(environment)).find(
+        (e) => e.type === 'branch',
+      );
       return row ? (await api.infoPanel.provider.getTreeItem(row)).label : undefined;
     };
     assert.equal(await branchRow(), 'feature');

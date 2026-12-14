@@ -53,6 +53,7 @@ export class InfoPanel implements vscode.Disposable {
       (message) => {
         deps.log.warn(message);
       },
+      vscode.env.language,
     );
     this.treeView = vscode.window.createTreeView(INFO_VIEW_ID, { treeDataProvider: this.provider });
     this.disposables.push(
@@ -157,6 +158,33 @@ export class InfoPanel implements vscode.Disposable {
     for (const [id, run] of fileCommands) {
       register(id, async (arg: InfoElement | undefined) => {
         if (arg?.type === 'file') await run(arg.nodeId, arg.path);
+      });
+    }
+    // Additional-directory rows in Environment (#203); the Working Directory row uses the
+    // `sunbeam.*WorkingDirectory` commands.
+    const directoryCommands: [string, (dir: string) => Thenable<unknown>][] = [
+      [
+        'sunbeam.info.revealDirectory',
+        (dir) => vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(dir)),
+      ],
+      [
+        'sunbeam.info.openDirectoryInNewWindow',
+        (dir) =>
+          vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(dir), {
+            forceNewWindow: true,
+          }),
+      ],
+      [
+        'sunbeam.info.copyDirectoryPath',
+        async (dir) => {
+          await vscode.env.clipboard.writeText(dir);
+          vscode.window.setStatusBarMessage('Copied', 2000);
+        },
+      ],
+    ];
+    for (const [id, run] of directoryCommands) {
+      register(id, async (arg: InfoElement | undefined) => {
+        if (arg?.type === 'directory') await run(arg.path);
       });
     }
     for (const [id, show] of [

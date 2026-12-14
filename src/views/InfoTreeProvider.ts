@@ -4,8 +4,9 @@ import * as vscode from 'vscode';
 import { type ChangedFile, type GitService } from '../git/GitService';
 import { findPlan, isProposedPlanId } from '../model/plans';
 import { type SessionStore } from '../model/SessionStore';
-import { type Plan, type SessionNode } from '../model/types';
+import { delegateOf, type Plan, type SessionNode } from '../model/types';
 import {
+  directoryRow,
   fileRows,
   planEntryDescription,
   planDocLabel,
@@ -18,20 +19,40 @@ import {
 } from './infoPresentation';
 import { infoFileUri, type InfoFileDecorations } from './FileDecorations';
 import { type SelectionService } from './SelectionService';
+import {
+  agentInstructionsRow,
+  fieldRows,
+  otherSettings,
+  type FieldKind,
+  type FieldRow,
+} from './sessionPresentation';
+import { isTemporary } from './temporaryPresentation';
 
-export type InfoSection = 'branch' | 'plan' | 'files';
+export type InfoSection = 'environment' | 'settings' | 'plan' | 'files';
 
 export type InfoElement =
-  | { type: 'section'; nodeId: string; section: InfoSection }
+  /** `branch`: the Environment section has a branch row (its review actions apply). */
+  | { type: 'section'; nodeId: string; section: InfoSection; branch?: boolean }
   | { type: 'branch'; nodeId: string }
+  /** The Working Directory or an additional directory (#203); `exists` is false when the folder is missing. */
+  | {
+      type: 'directory';
+      nodeId: string;
+      path: string;
+      role: 'cwd' | 'additional';
+      exists: boolean;
+    }
+  /** A Settings row (#203): Model, Mode, Context or Other Settings. */
+  | { type: 'field'; nodeId: string; field: Exclude<FieldKind, 'cwd'> }
+  | { type: 'otherOption'; nodeId: string; optionId: string }
+  /** The Agent Instructions row under Other Settings (#55). */
+  | { type: 'agentInstructions'; nodeId: string }
   | { type: 'plan'; nodeId: string; planId: string }
   | { type: 'planEntry'; nodeId: string; planId: string; index: number }
   | { type: 'planDoc'; nodeId: string; planId: string }
   | { type: 'noPlan'; nodeId: string }
   | { type: 'file'; nodeId: string; path: string; status?: string | undefined; branchView: boolean }
-  | { type: 'branchChangesUnavailable'; nodeId: string }
-  /** A problem with the node's working directory (missing folder, removed worktree), shown above the sections. */
-  | { type: 'warning'; nodeId: string; message: string };
+  | { type: 'branchChangesUnavailable'; nodeId: string };
 
 async function isDirectory(p: string): Promise<boolean> {
   try {
@@ -44,9 +65,12 @@ async function isDirectory(p: string): Promise<boolean> {
 export const INFO_OPEN_PLAN = 'sunbeam.info.openPlan';
 export const INFO_OPEN_FILE = 'sunbeam.info.openFile';
 export const INFO_OPEN_BRANCH = 'sunbeam.info.openBranchGraph';
+/** The Settings rows' QuickPick (#37); registered by the Sessions panel. */
+export const CHANGE_SETTING = 'sunbeam.changeSetting';
 
 const SECTION_LABELS: Record<InfoSection, string> = {
-  branch: 'Branch',
+  environment: 'Environment',
+  settings: 'Settings',
   plan: 'Plan',
   files: 'Modified Files',
 };
@@ -76,6 +100,8 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     /** `sunbeam.modifiedFiles.defaultView === 'branch'`. */
     private readonly branchViewByDefault: () => boolean,
     private readonly log?: ((message: string) => void) | undefined,
+    /** For the Context row's numbers. */
+    private readonly locale?: string | undefined,
   ) {
     this.disposables.push(
       selection.onDidChange(() => {
@@ -123,8 +149,14 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     switch (element.type) {
       case 'section':
         switch (element.section) {
-          case 'branch':
-            return [{ type: 'branch', nodeId }];
+          case 'environment':
+            return this.environment(node);
+          case 'settings':
+            return this.settings(node).map((r) => ({
+              type: 'field',
+              nodeId,
+              field: r.field as Exclude<FieldKind, 'cwd'>,
+            }));
           case 'plan': {
             const plans = visiblePlans(node);
             if (!plans.length) return showNoPlan(node) ? [{ type: 'noPlan', nodeId }] : [];
@@ -141,15 +173,69 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         const plan = shownPlan(node, element.planId) ?? findPlan(node, element.planId);
         return plan ? this.planChildren(nodeId, plan) : [];
       }
+      case 'field':
+        if (element.field !== 'other') return [];
+        return [
+          ...otherSettings(node).map((o): InfoElement => ({
+            type: 'otherOption',
+            nodeId,
+            optionId: o.option.id,
+          })),
+          ...(agentInstructionsRow(node) ? [{ type: 'agentInstructions' as const, nodeId }] : []),
+        ];
       case 'branch':
+      case 'directory':
+      case 'otherOption':
+      case 'agentInstructions':
       case 'planEntry':
       case 'planDoc':
       case 'noPlan':
       case 'file':
       case 'branchChangesUnavailable':
-      case 'warning':
         return [];
     }
+  }
+
+  /**
+   * Settings are read-only for subagents (#103; ACP forbids set_config_option for a child) and for delegate and
+   * temporary sessions (#29, #134, #203): only their caller prompts them.
+   */
+  private readOnly(node: SessionNode): boolean {
+    return node.kind === 'subagent' || delegateOf(node.record) !== undefined || isTemporary(node);
+  }
+
+  /** Settings rows (#203): Model, Mode, Context, Other Settings; the working directory is under Environment. */
+  private settings(node: SessionNode): FieldRow[] {
+    return fieldRows(node, this.locale, undefined, this.readOnly(node)).filter(
+      (r) => r.field !== 'cwd',
+    );
+  }
+
+  /**
+   * Environment rows (#203): the branch (when the folder exists and is in a git repository), the working
+   * directory, then each additional directory. Subagents show the effective (inherited) ones (#103).
+   */
+  private async environment(node: SessionNode): Promise<InfoElement[]> {
+    const nodeId = node.id;
+    const roots = this.store.effectiveRoots(nodeId);
+    if (!roots?.cwd) return [];
+    const exists = await isDirectory(roots.cwd);
+    const branch =
+      exists && (await this.safely('branch', () => this.git.branchInfo(nodeId))) !== undefined;
+    const additional = await Promise.all(
+      roots.additionalDirectories.map(async (dir): Promise<InfoElement> => ({
+        type: 'directory',
+        nodeId,
+        path: dir,
+        role: 'additional',
+        exists: await isDirectory(dir),
+      })),
+    );
+    return [
+      ...(branch ? [{ type: 'branch' as const, nodeId }] : []),
+      { type: 'directory', nodeId, path: roots.cwd, role: 'cwd', exists },
+      ...additional,
+    ];
   }
 
   /** Git lookups never throw into the tree: a failure (repository deleted, git gone) hides the git parts. */
@@ -171,15 +257,14 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     const nodeId = node.id;
     const sections: InfoElement[] = [];
     const cwd = this.store.effectiveRoots(nodeId)?.cwd;
-    const cwdExists = cwd ? await isDirectory(cwd) : false;
-    if (cwd && !cwdExists) {
-      sections.push({
-        type: 'warning',
-        nodeId,
-        message: `Working directory not found: ${cwd}`,
-      });
-    } else if (await this.safely('branch', () => this.git.branchInfo(nodeId)))
-      sections.push({ type: 'section', nodeId, section: 'branch' });
+    // Environment whenever there is a working directory (#203); a missing folder is flagged on its row.
+    if (cwd) {
+      const branch =
+        (await isDirectory(cwd)) &&
+        (await this.safely('branch', () => this.git.branchInfo(nodeId))) !== undefined;
+      sections.push({ type: 'section', nodeId, section: 'environment', branch });
+    }
+    if (this.settings(node).length) sections.push({ type: 'section', nodeId, section: 'settings' });
     if (visiblePlans(node).length || showNoPlan(node)) {
       sections.push({ type: 'section', nodeId, section: 'plan' });
     }
@@ -269,12 +354,12 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     const base = element.nodeId;
     switch (element.type) {
       case 'section':
-        return this.sectionItem(node, element.section);
+        return this.sectionItem(node, element.section, element.branch === true);
       case 'branch': {
         const info = await this.safely('branch', () => this.git.branchInfo(node.id));
         const item = new vscode.TreeItem(info?.branch ?? info?.detachedSha ?? '—');
         item.iconPath = new vscode.ThemeIcon('git-branch');
-        item.id = `${base}/branch/row`;
+        item.id = `${base}/environment/branch`;
         item.description = info?.baseRef
           ? `base: ${info.baseRef}`
           : info?.detachedSha
@@ -349,28 +434,110 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         item.iconPath = new vscode.ThemeIcon('info');
         return item;
       }
-      case 'warning': {
-        const item = new vscode.TreeItem(element.message);
-        item.id = `${base}/warning`;
-        item.iconPath = new vscode.ThemeIcon(
-          'warning',
-          new vscode.ThemeColor('problemsWarningIcon.foreground'),
-        );
-        item.tooltip = element.message;
-        item.contextValue = 'sunbeam.info.warning';
-        return item;
-      }
+      case 'directory':
+        return this.directoryItem(element);
+      case 'field':
+        return this.fieldItem(node, element.field);
+      case 'otherOption':
+        return this.optionItem(node, element.optionId);
+      case 'agentInstructions':
+        return this.agentInstructionsItem(node);
     }
   }
 
-  private sectionItem(node: SessionNode, section: InfoSection): vscode.TreeItem {
+  private directoryItem(element: Extract<InfoElement, { type: 'directory' }>): vscode.TreeItem {
+    const row = directoryRow(element.path, element.role, element.exists);
+    const item = new vscode.TreeItem(row.label);
+    item.id =
+      element.role === 'cwd'
+        ? `${element.nodeId}/environment/cwd`
+        : `${element.nodeId}/environment/dir/${element.path}`;
+    item.description = row.description;
+    item.tooltip = row.tooltip;
+    // No `resourceUri`: with one, VS Code takes a `folder` icon from the file icon theme, and Seti (the default)
+    // has no folder icons (#100).
+    item.iconPath =
+      row.icon === 'warning'
+        ? new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'))
+        : new vscode.ThemeIcon('folder');
+    item.contextValue = `sunbeam.info.directory.${element.role}`;
+    return item;
+  }
+
+  private fieldItem(node: SessionNode, field: Exclude<FieldKind, 'cwd'>): vscode.TreeItem {
+    const row = this.settings(node).find((r) => r.field === field);
+    if (!row) return new vscode.TreeItem('(not available)');
+    const item = new vscode.TreeItem(
+      row.label,
+      field === 'other'
+        ? vscode.TreeItemCollapsibleState.Collapsed
+        : vscode.TreeItemCollapsibleState.None,
+    );
+    item.id = `${node.id}/settings/${field}`;
+    if (row.description !== undefined) item.description = row.description;
+    item.tooltip = row.tooltip;
+    item.contextValue = row.contextValue;
+    item.iconPath = new vscode.ThemeIcon(row.icon);
+    // Rows that show only their value (#98): screen readers still hear the row's name.
+    if (row.label !== row.name)
+      item.accessibilityInformation = { label: `${row.name}: ${row.label}` };
+    if (row.config && !this.readOnly(node)) {
+      item.command = {
+        command: CHANGE_SETTING,
+        title: 'Change',
+        arguments: [node.id, row.config.option.id],
+      };
+    }
+    return item;
+  }
+
+  private optionItem(node: SessionNode, optionId: string): vscode.TreeItem {
+    const view = otherSettings(node).find((o) => o.option.id === optionId);
+    if (!view) return new vscode.TreeItem('(removed)');
+    const item = new vscode.TreeItem(view.option.name, vscode.TreeItemCollapsibleState.None);
+    item.id = `${node.id}/settings/other/${optionId}`;
+    item.description = view.currentLabel;
+    item.tooltip = view.option.description ?? view.option.name;
+    if (this.readOnly(node)) {
+      item.contextValue = 'sunbeam.readOnlyField.otherOption';
+    } else {
+      item.contextValue = 'sunbeam.field.otherOption';
+      item.command = { command: CHANGE_SETTING, title: 'Change', arguments: [node.id, optionId] };
+    }
+    return item;
+  }
+
+  private agentInstructionsItem(node: SessionNode): vscode.TreeItem {
+    const row = agentInstructionsRow(node);
+    if (!row) return new vscode.TreeItem('(not available)');
+    const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
+    item.id = `${node.id}/settings/instructions`;
+    item.description = row.description;
+    item.tooltip = row.tooltip;
+    item.contextValue = 'sunbeam.field.agentInstructions';
+    item.command = {
+      command: 'workbench.action.openSettings',
+      title: 'Open Setting',
+      arguments: ['sunbeam.agentInstructions'],
+    };
+    return item;
+  }
+
+  private sectionItem(node: SessionNode, section: InfoSection, branch: boolean): vscode.TreeItem {
     const item = new vscode.TreeItem(
       SECTION_LABELS[section],
       vscode.TreeItemCollapsibleState.Expanded,
     );
     item.id = `${node.id}/${section}`;
-    item.contextValue = `sunbeam.info.section.${section}`;
-    if (section === 'files') {
+    // `branch`: the branch review actions apply.
+    item.contextValue = `sunbeam.info.section.${section}${branch ? ' branch' : ''}`;
+    if (section === 'settings' && this.readOnly(node)) {
+      item.description = 'read-only';
+      item.tooltip =
+        node.kind === 'subagent'
+          ? 'Read-only: subagent settings cannot be changed'
+          : 'Read-only: only the calling session prompts this session';
+    } else if (section === 'files') {
       item.description = this.showsBranchChanges
         ? 'all branch changes'
         : `${node.modifiedFiles.size} by the agent`;

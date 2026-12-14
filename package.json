@@ -193,6 +193,24 @@
         "icon": "$(copy)"
       },
       {
+        "command": "sunbeam.info.revealDirectory",
+        "title": "Reveal in Explorer",
+        "category": "Sunbeam",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "sunbeam.info.openDirectoryInNewWindow",
+        "title": "Open in New Window",
+        "category": "Sunbeam",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "sunbeam.info.copyDirectoryPath",
+        "title": "Copy Path",
+        "category": "Sunbeam",
+        "icon": "$(copy)"
+      },
+      {
         "command": "sunbeam.openSessionProtocolLog",
         "title": "Open Protocol Log",
         "category": "Sunbeam",
@@ -644,6 +662,18 @@
           "when": "false"
         },
         {
+          "command": "sunbeam.info.revealDirectory",
+          "when": "false"
+        },
+        {
+          "command": "sunbeam.info.openDirectoryInNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "sunbeam.info.copyDirectoryPath",
+          "when": "false"
+        },
+        {
           "command": "sunbeam.dev.prompt",
           "when": "false"
         },
@@ -1029,22 +1059,37 @@
         },
         {
           "command": "sunbeam.changeEffort",
-          "when": "view == sunbeam.sessions && viewItem =~ /^sunbeam\\.field\\.model\\b.*\\beffort\\b/",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.field\\.model\\b.*\\beffort\\b/",
           "group": "1_change@1"
         },
         {
           "command": "sunbeam.revealWorkingDirectory",
-          "when": "view == sunbeam.sessions && viewItem == sunbeam.field.cwd",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.cwd",
           "group": "1_reveal@1"
         },
         {
           "command": "sunbeam.openWorkingDirectoryInNewWindow",
-          "when": "view == sunbeam.sessions && viewItem == sunbeam.field.cwd",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.cwd",
           "group": "1_reveal@2"
         },
         {
           "command": "sunbeam.copyWorkingDirectory",
-          "when": "view == sunbeam.sessions && viewItem == sunbeam.field.cwd",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.cwd",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "sunbeam.info.revealDirectory",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.additional",
+          "group": "1_reveal@1"
+        },
+        {
+          "command": "sunbeam.info.openDirectoryInNewWindow",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.additional",
+          "group": "1_reveal@2"
+        },
+        {
+          "command": "sunbeam.info.copyDirectoryPath",
+          "when": "view == sunbeam.info && viewItem == sunbeam.info.directory.additional",
           "group": "2_copy@1"
         },
         {
@@ -1059,17 +1104,17 @@
         },
         {
           "command": "sunbeam.review.branch",
-          "when": "view == sunbeam.info && viewItem == sunbeam.info.section.branch",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.section\\.environment branch$/",
           "group": "inline"
         },
         {
           "command": "sunbeam.review.branch",
-          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.branch|branch)$/",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.environment branch|branch)$/",
           "group": "0_review@1"
         },
         {
           "command": "sunbeam.review.commit",
-          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.branch|branch)$/",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.environment branch|branch)$/",
           "group": "0_review@2"
         },
         {
