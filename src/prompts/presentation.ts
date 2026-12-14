@@ -9,7 +9,7 @@ export function sourceLabel(p: LibraryPrompt): string {
     case 'builtin':
       return p.edited ? 'Built-in (edited)' : 'Built-in';
     case 'user':
-      return 'User';
+      return p.builtinId ? 'User (replaces a built-in)' : 'User';
     case 'workspace':
       return p.builtinId ? 'Repository (replaces a built-in)' : 'Repository';
   }
@@ -70,7 +70,8 @@ export function promptRow(p: LibraryPrompt, lib: EffectiveLibrary, grouped = fal
     Object.keys(p.overrides).length ? `${Object.keys(p.overrides).length} override(s)` : undefined,
   ].filter((t): t is string => t !== undefined);
   const shadow = p.shadowedBy ? lib.prompts.find((q) => q.id === p.shadowedBy) : undefined;
-  if (shadow) tags.unshift('replaced by the repository prompt');
+  const shadowKind = shadow?.source === 'user' ? 'your prompt' : 'the repository prompt';
+  if (shadow) tags.unshift(`replaced by ${shadowKind}`);
   const tooltip = [
     p.name,
     promptDescription(p),
@@ -79,7 +80,7 @@ export function promptRow(p: LibraryPrompt, lib: EffectiveLibrary, grouped = fal
     Object.keys(p.overrides).length
       ? `Overrides for: ${Object.keys(p.overrides).join(', ')}`
       : undefined,
-    shadow ? `Not used here: the repository prompt "${shadow.name}" replaces it.` : undefined,
+    shadow ? `Not used here: ${shadowKind} "${shadow.name}" replaces it.` : undefined,
   ]
     .filter((l): l is string => l !== undefined && l !== '')
     .join('\n');

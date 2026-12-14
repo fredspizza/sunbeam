@@ -1889,6 +1889,11 @@
           ],
           "default": "markdown",
           "markdownDescription": "Format of the prompt editor (the composer's Edit button). Set by the format list in the editor's toolbar; the next editor starts with it."
+        },
+        "sunbeam.prompts.slashCommandFallback": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "When you send a `/command` the session's agent does not offer, send the Prompt Library prompt of the same name instead (a built-in by its id, e.g. `/review`, or any prompt whose name matches, e.g. `/grill-me` for \"Grill me\"). Text after the command fills `{{parameters}}` or is added after the prompt. Commands the agent offers always run natively."
         }
       }
     },

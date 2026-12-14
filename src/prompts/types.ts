@@ -27,13 +27,16 @@ export interface LibraryPrompt extends PromptContent {
   source: PromptSource;
   /** Required prompts power Sunbeam features (the Review actions) and cannot be deleted. */
   required: boolean;
-  /** The built-in this prompt is (edited or not) or replaces (a workspace prompt with its name). */
+  /** The built-in this prompt is (edited or not) or replaces (a repository or user prompt with its name). */
   builtinId?: string | undefined;
   /** A built-in the user has edited: shipped default text no longer applies. */
   edited: boolean;
   /** A workspace prompt: its file. */
   file?: string | undefined;
-  /** A user-level prompt (built-in or own) hidden by a workspace prompt with the same name. */
+  /**
+   * Hidden by a prompt with the same name: a user-level prompt (built-in or own) by a workspace prompt, or an
+   * optional built-in by the user's own prompt (#223).
+   */
   shadowedBy?: string | undefined;
 }
 
