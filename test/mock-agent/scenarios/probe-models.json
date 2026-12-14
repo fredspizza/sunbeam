@@ -1,0 +1,196 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": {
+    "name": "mock-agent",
+    "title": "Mock Agent",
+    "version": "2.1.0"
+  },
+  "configOptions": [
+    {
+      "id": "model",
+      "name": "Model",
+      "category": "model",
+      "type": "select",
+      "currentValue": "default",
+      "options": [
+        {
+          "value": "default",
+          "name": "Default (recommended)",
+          "description": "Opus 5.5"
+        },
+        {
+          "value": "sonnet",
+          "name": "Sonnet"
+        },
+        {
+          "value": "haiku",
+          "name": "Haiku"
+        }
+      ]
+    },
+    {
+      "id": "effort",
+      "name": "Effort",
+      "category": "thought_level",
+      "type": "select",
+      "currentValue": "high",
+      "options": [
+        {
+          "value": "max",
+          "name": "Max"
+        },
+        {
+          "value": "high",
+          "name": "High"
+        },
+        {
+          "value": "low",
+          "name": "Low"
+        }
+      ]
+    },
+    {
+      "id": "mode",
+      "name": "Mode",
+      "category": "mode",
+      "type": "select",
+      "currentValue": "default",
+      "options": [
+        {
+          "value": "default",
+          "name": "Ask"
+        },
+        {
+          "value": "plan",
+          "name": "Plan"
+        }
+      ]
+    },
+    {
+      "id": "fast",
+      "name": "Fast mode",
+      "category": "speed",
+      "type": "boolean",
+      "currentValue": false
+    }
+  ],
+  "configByModel": {
+    "sonnet": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "sonnet",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default (recommended)",
+            "description": "Opus 5.5"
+          },
+          {
+            "value": "sonnet",
+            "name": "Sonnet"
+          },
+          {
+            "value": "haiku",
+            "name": "Haiku"
+          }
+        ]
+      },
+      {
+        "id": "effort",
+        "name": "Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "low",
+        "options": [
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Ask"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Fast mode",
+        "category": "speed",
+        "type": "boolean",
+        "currentValue": false
+      }
+    ],
+    "haiku": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "haiku",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default (recommended)",
+            "description": "Opus 5.5"
+          },
+          {
+            "value": "sonnet",
+            "name": "Sonnet"
+          },
+          {
+            "value": "haiku",
+            "name": "Haiku"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Ask"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Fast mode",
+        "category": "speed",
+        "type": "boolean",
+        "currentValue": false
+      }
+    ]
+  },
+  "prompt": {
+    "v1": [],
+    "v2": []
+  }
+}

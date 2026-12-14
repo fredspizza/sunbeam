@@ -5,7 +5,13 @@
 import path from 'node:path';
 import { type RepoInfo } from '../../git/WorktreeService';
 import { branchNameProblem, defaultBranchName } from '../../git/worktrees';
-import { type StartOptionsSpec, type StartPreset } from '../../harness/startOptions';
+import {
+  type InitialConfigOption,
+  resolveStartOptions,
+  type StartOptionsSpec,
+  type StartPreset,
+} from '../../harness/startOptions';
+import { type HarnessProbeState } from '../../model/harnessProbe';
 import {
   DEFAULTS_PRESET,
   folderItems,
@@ -16,7 +22,14 @@ import {
   sourceItems,
 } from '../newSessionPresentation';
 import { type PickItem } from '../sessionPresentation';
-import { type Choice, type FieldName, type FieldView, type FormView } from './webview/protocol';
+import { chosenOptions, settingsFields, type SettingsInput } from './settingsFields';
+import {
+  type Choice,
+  type FieldName,
+  type FieldView,
+  type FormView,
+  type SettingsNote,
+} from './webview/protocol';
 
 /** Recently used harnesses (globalState key), most recent first. */
 export const RECENT_HARNESSES_KEY = 'sunbeam.recentHarnesses';
@@ -34,6 +47,8 @@ export interface NewSessionPlan {
   title: string;
   /** Start preset (#28); undefined = the harness defaults only. */
   presetId?: string | undefined;
+  /** #212: the settings chosen in the form (model first); they win over the preset's. */
+  configOptions?: InitialConfigOption[] | undefined;
   /** "New session from this one" (#33): the session the new one replaces. */
   replaces?: string | undefined;
 }
@@ -62,6 +77,8 @@ export interface FormPrefill {
   folder: string;
   /** #33: the closed session the new one replaces; absent for a plain folder prefill (#61). */
   replaces?: { sessionId: string; title: string } | undefined;
+  /** #212: the replaced session's settings (config id → value), chosen in the form where still offered. */
+  settings?: readonly InitialConfigOption[] | undefined;
   /** #158: a title and first prompt proposed by an agent through the Sunbeam MCP server. */
   title?: string | undefined;
   prompt?: string | undefined;
@@ -75,6 +92,8 @@ export interface FormLookups {
   /** The default worktree folder for a branch (setting `sunbeam.worktrees.location`). */
   worktreeLocation(repoRoot: string, branch: string): string;
   now(): Date;
+  /** #212: what the harness probe learned about a harness (the settings fields). */
+  probe(harnessId: string): HarnessProbeState;
 }
 
 const ISOLATION_CURRENT = 'current';
@@ -108,6 +127,8 @@ export class NewSessionFormModel {
   private branchEdited = false;
   private locationEdited = false;
   private titleEdited = false;
+  /** #212: settings the user chose (config id → value); cleared when the harness or the preset changes. */
+  private settings = new Map<string, string>();
   private repo: RepoInfo | undefined;
   /** Which folder `repo` belongs to (a lookup for an older folder is dropped). */
   private repoFolder: string | undefined;
@@ -146,6 +167,8 @@ export class NewSessionFormModel {
       this.titleEdited = true;
     }
     if (this.prefill?.prompt) this.prompt = this.prefill.prompt;
+    if (fromPrefill)
+      for (const o of this.prefill?.settings ?? []) this.settings.set(o.configId, String(o.value));
     await this.folderChanged();
     this.deriveTitle();
   }
@@ -159,6 +182,11 @@ export class NewSessionFormModel {
     if (this.harnessDef()) return;
     const first = harnessItems(harnesses, this.context.recentHarnesses)[0]?.value;
     await this.change('harness', typeof first === 'string' ? first : '');
+  }
+
+  /** The chosen harness. */
+  get harnessId(): string {
+    return this.harness;
   }
 
   private harnessDef(): FormHarness | undefined {
@@ -204,8 +232,9 @@ export class NewSessionFormModel {
     switch (field) {
       case 'harness':
         this.harness = value;
-        // Presets belong to a harness.
+        // Presets and settings belong to a harness.
         this.preset = DEFAULTS_PRESET;
+        this.settings.clear();
         if (!this.branchEdited) {
           this.branch = this.defaultBranch();
           this.deriveLocation();
@@ -215,6 +244,8 @@ export class NewSessionFormModel {
         return;
       case 'preset':
         this.preset = value;
+        // The preset fills the settings in again (#212).
+        this.settings.clear();
         return;
       case 'folder':
         this.folder = value;
@@ -253,6 +284,47 @@ export class NewSessionFormModel {
         this.prompt = value;
         return;
     }
+  }
+
+  /** #212: a setting changed in the form. */
+  changeSetting(configId: string, value: string): void {
+    this.formError = undefined;
+    this.settings.set(configId, value);
+  }
+
+  /** #212: the settings input for the chosen harness, when its probe has data. */
+  private settingsInput(): SettingsInput | undefined {
+    const harness = this.harnessDef();
+    if (!harness) return undefined;
+    const result = this.lookups.probe(harness.id).result;
+    if (!result) return undefined;
+    const start = resolveStartOptions(
+      harness,
+      this.preset && this.preset !== DEFAULTS_PRESET ? this.preset : undefined,
+    ).configOptions;
+    return { result, start, edited: this.settings };
+  }
+
+  /** #212: why the settings are missing or may be out of date. */
+  private settingsNote(): SettingsNote | undefined {
+    const harness = this.harnessDef();
+    if (!harness) return undefined;
+    const state = this.lookups.probe(harness.id);
+    if (state.running && !state.result)
+      return { text: `Loading the settings of ${harness.displayName}…`, retry: false };
+    if (!state.result)
+      return {
+        text: state.error
+          ? `Settings unavailable: ${state.error}. The session starts with the agent's defaults.`
+          : `Settings unavailable. The session starts with the agent's defaults.`,
+        retry: true,
+      };
+    if (state.error && !state.running)
+      return {
+        text: `Settings from ${state.result.probedAt.slice(0, 10)}; checking again failed: ${state.error}`,
+        retry: true,
+      };
+    return undefined;
   }
 
   /**
@@ -364,6 +436,7 @@ export class NewSessionFormModel {
   /** The plan to run; call after `validate()` returned true. */
   toPlan(): NewSessionPlan {
     const harness = this.harnessDef();
+    const input = this.settingsInput();
     const repo = this.repo;
     return {
       harnessId: this.harness,
@@ -381,6 +454,7 @@ export class NewSessionFormModel {
       prompt: this.prompt.trim(),
       title: this.title.trim() || this.defaultTitle(),
       presetId: this.preset && this.preset !== DEFAULTS_PRESET ? this.preset : undefined,
+      ...(input ? { configOptions: chosenOptions(input) } : {}),
       replaces: this.prefill?.replaces?.sessionId,
     };
   }
@@ -395,6 +469,8 @@ export class NewSessionFormModel {
       return { ...view, ...(error ? { error } : {}) };
     };
     const presetChoices = harness ? choices(presetItems(harness, this.preset || undefined)) : [];
+    const input = this.settingsInput();
+    const note = this.settingsNote();
     return {
       title: this.prefill?.replaces
         ? `New Session from "${this.prefill.replaces.title}"`
@@ -402,6 +478,8 @@ export class NewSessionFormModel {
       ...(this.prefill?.replaces ? { replaces: this.prefill.replaces.title } : {}),
       busy: this.busy,
       ...(this.formError ? { formError: this.formError } : {}),
+      settings: input ? settingsFields(input) : [],
+      ...(note ? { settingsNote: note } : {}),
       fields: {
         harness: field('harness', {
           visible: true,

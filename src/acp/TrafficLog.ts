@@ -48,6 +48,8 @@ export class TrafficLog {
     private readonly sinkFactory: LogSinkFactory,
     private readonly level: () => TrafficLevel,
     sessionId?: string,
+    /** Shown in the channel name instead of the session ID (#212: `probe` for harness probes). */
+    private readonly label?: string,
   ) {
     this.sessionId = sessionId;
     this.timer = setTimeout(() => {
@@ -57,7 +59,8 @@ export class TrafficLog {
   }
 
   get channelName(): string {
-    const suffix = this.sessionId ? this.sessionId.slice(0, 8) : `#${this.sequence}`;
+    const suffix =
+      this.label ?? (this.sessionId ? this.sessionId.slice(0, 8) : `#${this.sequence}`);
     return `ACP: ${this.harnessName} (${suffix})`;
   }
 

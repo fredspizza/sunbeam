@@ -24,6 +24,8 @@ export interface ManagerHarness {
   /** `Built-in`, `ACP Registry`, `Custom`, `Local CLI`, plus `· overridden` when settings change its launch. */
   source: string;
   version?: string | undefined;
+  /** #212: the agent's name and version as its last probe reported them. */
+  agent?: string | undefined;
   /** How it launches now (env values never shown), or why it cannot. */
   launch: string;
   launchError?: string | undefined;

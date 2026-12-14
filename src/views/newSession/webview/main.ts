@@ -13,6 +13,8 @@ import {
   type FormView,
   type HostMessage,
   type RenderedField,
+  type RenderedSetting,
+  type SettingField,
 } from './protocol';
 
 interface VsCodeApi {
@@ -189,6 +191,79 @@ for (const field of Object.keys(LABELS) as FieldName[]) {
   form.append(ui.row);
 }
 
+// #212: the harness's settings (Model, Effort, Mode, …) under the preset.
+const settingsBox = h('div', { class: 'settings' });
+const settingsNoteText = h('span');
+const retryProbe = h(
+  'button',
+  { type: 'button', class: 'button secondary small' },
+  icon('refresh'),
+  ' Retry',
+);
+retryProbe.addEventListener('click', () => {
+  post({ type: 'retryProbe' });
+});
+const settingsNote = h(
+  'div',
+  { class: 'row' },
+  h('span', { class: 'label' }),
+  h('div', { class: 'input hint muted settings-note' }, settingsNoteText, ' ', retryProbe),
+);
+settingsNote.hidden = true;
+fields.get('preset')?.row.after(settingsBox, settingsNote);
+/** The settings last built (ids, labels, choices), to rebuild the rows only when they change. */
+let settingsKey = '';
+const settingSelects = new Map<string, HTMLSelectElement>();
+const settingHints = new Map<string, HTMLElement>();
+
+function settingRow(s: SettingField): HTMLElement {
+  const id = `setting-${s.configId}`;
+  const hint = h('div', { class: 'hint muted', id: `${id}-hint` });
+  const select = h('select', { id, 'aria-describedby': `${id}-hint` });
+  select.replaceChildren(
+    ...s.choices.map((c) =>
+      h('option', { value: c.value }, c.description ? `${c.label} — ${c.description}` : c.label),
+    ),
+  );
+  select.addEventListener('change', () => {
+    post({ type: 'setting', configId: s.configId, value: select.value });
+  });
+  settingSelects.set(s.configId, select);
+  settingHints.set(s.configId, hint);
+  return h(
+    'div',
+    { class: 'row' },
+    h('label', { class: 'label', for: id }, s.label),
+    h('div', { class: 'input' }, select, hint),
+  );
+}
+
+function renderSettings(v: FormView): void {
+  const key = JSON.stringify(v.settings.map((s) => [s.configId, s.label, s.choices]));
+  if (key !== settingsKey) {
+    settingsKey = key;
+    settingSelects.clear();
+    settingHints.clear();
+    settingsBox.replaceChildren(...v.settings.map(settingRow));
+  }
+  for (const s of v.settings) {
+    const select = settingSelects.get(s.configId);
+    if (select) {
+      if (select.value !== s.value) select.value = s.value;
+      select.disabled = v.busy;
+    }
+    const hint = settingHints.get(s.configId);
+    if (hint) {
+      hint.textContent = s.hint ?? '';
+      hint.hidden = !s.hint;
+    }
+  }
+  settingsNote.hidden = !v.settingsNote;
+  settingsNoteText.textContent = v.settingsNote?.text ?? '';
+  retryProbe.hidden = !v.settingsNote?.retry;
+  retryProbe.disabled = v.busy;
+}
+
 form.append(formError, h('div', { class: 'buttons' }, cancel, create));
 form.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -277,6 +352,7 @@ function render(v: FormView): void {
     for (const el of ui.row.querySelectorAll('input, select, textarea, button'))
       (el as HTMLInputElement).disabled = v.busy;
   }
+  renderSettings(v);
   formError.textContent = v.formError ?? '';
   formError.hidden = !v.formError;
   create.disabled = v.busy;
@@ -299,9 +375,20 @@ function reportRendered(): void {
       choices: (JSON.parse(ui.choices || '[]') as Choice[]).map((c) => c.value),
     };
   }
+  const settings: RenderedSetting[] = view.settings.map((s) => {
+    const select = settingSelects.get(s.configId);
+    return {
+      configId: s.configId,
+      label: s.label,
+      value: select?.value ?? '',
+      choices: select ? [...select.options].map((o) => o.value) : [],
+    };
+  });
   post({
     type: 'rendered',
     fields: out,
+    settings,
+    settingsNote: settingsNote.hidden ? '' : settingsNoteText.textContent,
     replaces: replaces.hidden ? '' : replaces.textContent,
     busy: create.disabled,
     formError: formError.hidden ? '' : formError.textContent,
@@ -329,10 +416,18 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       }
       return;
     }
+    case 'testSetting': {
+      if (!view?.testMode) return;
+      const select = settingSelects.get(msg.configId);
+      if (!select) return;
+      select.value = msg.value;
+      select.dispatchEvent(new Event('change'));
+      return;
+    }
     case 'testClick':
       if (!view?.testMode) return;
       if (msg.action === 'create') form.requestSubmit();
-      else ({ cancel, browse, manageHarnesses })[msg.action].click();
+      else ({ cancel, browse, manageHarnesses, retryProbe })[msg.action].click();
       return;
   }
 });

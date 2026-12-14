@@ -473,3 +473,19 @@ export function describeLaunch(def: HarnessDefinition): string {
   if (def.install) return `binary ${def.install.cmd} (downloaded on first use)`;
   return def.launchError ?? 'not launchable';
 }
+
+/**
+ * #212: what decides how a harness launches (command, arguments, env, binary, variant, registry version). A harness
+ * probe runs again when it changes; presets and other settings that do not change the agent leave it alone.
+ */
+export function launchFingerprint(def: HarnessDefinition | undefined): string | undefined {
+  if (!def) return undefined;
+  return JSON.stringify([
+    def.launch,
+    def.install,
+    def.launchError,
+    def.launchVariant,
+    def.registry?.version,
+    def.protocolPreference,
+  ]);
+}

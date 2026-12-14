@@ -12,7 +12,7 @@ interface StartupCommand {
   rerunOnReconnect: boolean;
 }
 
-interface InitialConfigOption {
+export interface InitialConfigOption {
   configId: string;
   value: string | boolean;
 }
@@ -169,5 +169,21 @@ export function resolveStartOptions(
     configOptions: [...config].map(([configId, value]) => ({ configId, value })),
     ...(meta ? { meta } : {}),
     startupCommands: [...defaults.startupCommands, ...preset.startupCommands],
+  };
+}
+
+/**
+ * #212: the start options with the values chosen in New Session. The chosen ones come first, in their order (model
+ * before effort); the defaults' and preset's options for other ids follow.
+ */
+export function withChosenOptions(
+  options: StartOptions,
+  chosen: readonly InitialConfigOption[] | undefined,
+): StartOptions {
+  if (!chosen?.length) return options;
+  const ids = new Set(chosen.map((o) => o.configId));
+  return {
+    ...options,
+    configOptions: [...chosen, ...options.configOptions.filter((o) => !ids.has(o.configId))],
   };
 }

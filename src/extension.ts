@@ -1,3 +1,4 @@
+import os from 'node:os';
 import * as vscode from 'vscode';
 import { createAuthHandler, forgetAuthMethods } from './acp/authentication';
 import { ConnectionManager } from './acp/ConnectionManager';
@@ -11,6 +12,8 @@ import {
   type IconSource,
 } from './harness/harnessIcons';
 import { HarnessRegistry } from './harness/HarnessRegistry';
+import { launchFingerprint } from './harness/resolve';
+import { HarnessProbes } from './model/harnessProbe';
 import { resolveStartOptions } from './harness/startOptions';
 import { DEFAULT_AGENT_INSTRUCTIONS, resolveAgentInstructions } from './harness/agentInstructions';
 import { McpServerSettings } from './mcp/McpServerSettings';
@@ -100,6 +103,8 @@ export interface SunbeamApi {
   quotaTracker: QuotaTracker;
   /** Fix with Sunbeam, Source Control Add to Chat, Fix Test, Resolve Merge Conflicts (#61). */
   ideActions: IdeActions;
+  /** #212: harness probes (tests run them; automatic probing is off in test mode). */
+  harnessProbes: HarnessProbes;
   /** Replaces the QuickPick/InputBox/confirm prompts used by panel commands (tests). */
   setPrompter(prompter: Prompter): void;
   worktrees: WorktreeService;
@@ -119,6 +124,9 @@ export interface SunbeamApi {
     resetRegistry?: boolean;
   }): Promise<{ reconnected: Promise<ReconnectOutcome[]>; registryRefreshed?: Promise<unknown> }>;
 }
+
+/** #212: harness changes come in bursts (settings edits, the registry load); probe once they settle. */
+const PROBE_DEBOUNCE_MS = 1000;
 
 let manager: ConnectionManager | undefined;
 let sessions: SessionService | undefined;
@@ -187,6 +195,37 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     }),
     clientInfo: { name: 'sunbeam', title: 'Sunbeam', version },
   });
+  // #212: a short-lived probe session per enabled harness, for the New Session form's settings. Integration tests
+  // start probes themselves (the built-in harnesses would launch real agents).
+  const testMode = context.extensionMode === vscode.ExtensionMode.Test;
+  const connections = manager;
+  const harnessProbes = new HarnessProbes({
+    connections,
+    cache: globalState,
+    logger: log,
+    cwd: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir(),
+    fingerprint: (id) => launchFingerprint(registry.get(id)),
+  });
+  context.subscriptions.push(harnessProbes);
+  const syncProbes = () => {
+    if (testMode || !vscode.workspace.isTrusted) return;
+    void harnessProbes.sync(registry.getEnabled().map((h) => h.id));
+  };
+  let probeTimer: ReturnType<typeof setTimeout> | undefined;
+  context.subscriptions.push(
+    // Settings edits and the registry load fire in bursts.
+    registry.onDidChange(() => {
+      clearTimeout(probeTimer);
+      probeTimer = setTimeout(syncProbes, PROBE_DEBOUNCE_MS);
+    }),
+    vscode.workspace.onDidGrantWorkspaceTrust(syncProbes),
+    {
+      dispose: () => {
+        clearTimeout(probeTimer);
+      },
+    },
+  );
+  syncProbes();
   const mcpSettings = new McpServerSettings(registry, log, globalState);
   // Built-in Sunbeam MCP server (#66): IDE context tools; never in untrusted workspaces.
   const ideContext = new VscodeIdeContext();
@@ -502,7 +541,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     prompter: () => prompter,
     extensionUri: context.extensionUri,
     log,
-    testMode: context.extensionMode === vscode.ExtensionMode.Test,
+    probes: harnessProbes,
+    testMode,
   });
   context.subscriptions.push(harnessManager);
   // #183: account quota per harness; disabled or removed harnesses drop out.
@@ -548,8 +588,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     worktrees,
     workspaceState: context.workspaceState,
     globalState,
+    harnessProbes,
     extensionUri: context.extensionUri,
-    testMode: context.extensionMode === vscode.ExtensionMode.Test,
+    testMode,
     temporary: { cancel: (id) => temps.cancel(id), delete: (id) => temps.delete(id) },
     delegates: { cancel: (id) => delegates.cancel(id) },
   });
@@ -690,6 +731,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
     worktrees,
     attention,
+    harnessProbes,
     workspaceState: context.workspaceState,
     log,
     errors,

@@ -109,6 +109,11 @@ export interface Scenario {
   /** v1 config options returned by `session/new`; `session/set_config_option` updates and returns them. */
   configOptions?: Json[] | undefined;
   /**
+   * #212: config options after switching to a model (v1), by model value: `session/set_config_option` for the
+   * `model`-category option replaces the session's options with a copy of the entry (its model set to the value).
+   */
+  configByModel?: Record<string, Json[]> | undefined;
+  /**
    * Advertise initial `configOptions` (#28; v1 `sessionCapabilities.options`, v2 `session.options`). `session/new`
    * then applies them to `configOptions` in order, skipping unknown ids.
    */
@@ -782,9 +787,17 @@ const v1Agent = v1
   .onRequest(v1.methods.agent.session.setMode, () => ({}))
   .onRequest(v1.methods.agent.session.setConfigOption, ({ params }) => {
     // Update the tracked option and answer with the full set (the client replaces its options with it).
-    const config = sessions.get(params.sessionId)?.config ?? [];
+    const session = sessions.get(params.sessionId);
+    let config = session?.config ?? [];
     const option = config.find((o) => o['id'] === params.configId);
-    if (option) option['currentValue'] = params.value;
+    const perModel =
+      option?.['category'] === 'model' ? scenario.configByModel?.[String(params.value)] : undefined;
+    if (session && perModel) {
+      config = JSON.parse(JSON.stringify(perModel)) as Json[];
+      session.config = config;
+    }
+    const target = config.find((o) => o['id'] === params.configId);
+    if (target) target['currentValue'] = params.value;
     return { configOptions: config as unknown as v1.SessionConfigOption[] };
   })
   .onRequest(v1.methods.agent.session.prompt, async ({ params, client }) => {

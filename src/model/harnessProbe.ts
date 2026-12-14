@@ -1,0 +1,378 @@
+/**
+ * Harness probes (#212): a short-lived session on every enabled harness, started when Sunbeam starts and when a
+ * harness changes, only to learn what the harness offers (config options per model, legacy modes, agent name and
+ * version) for the New Session form. A probe session never enters the `SessionStore`: no Sessions panel row, no
+ * chat, no attention signals, no record. It is closed as soon as the data is gathered and the agent process ends.
+ *
+ * Results are cached (globalState), so the form has data right after a reload; the cached result is used until a
+ * new probe succeeds. Failures are only logged. VS Code-free (unit-tested in plain Node).
+ */
+import { type AcpConnection } from '../acp/AcpConnection';
+import { type AgentInfo, type SessionUpdateEvent } from '../acp/types';
+import { Emitter } from '../util/emitter';
+import { Limiter } from '../util/limiter';
+import { errorMessage, type Logger } from '../util/logger';
+import { createAdapter } from './adapters/adapters';
+import { normalizeConfigOptions } from './adapters/common';
+import { type InternalEvent } from './events';
+import { type KeyValueStore } from './persistence';
+import { type ConfigOption, type ModesState } from './types';
+
+/** globalState key of the cached probe results, by harness id. */
+export const PROBE_CACHE_KEY = 'sunbeam.harnessProbes';
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+/** Probes running at once (each starts an agent process). */
+const DEFAULT_CONCURRENCY = 3;
+/** How long to wait for `config_option_update` notifications after switching the model. */
+const SETTLE_MS = 150;
+/** How long closing the probe session may take before the process is ended anyway. */
+const CLOSE_TIMEOUT_MS = 2000;
+
+/** What a probe learned about a harness. */
+export interface HarnessProbeResult {
+  harnessId: string;
+  /** ISO time the probe finished. */
+  probedAt: string;
+  protocolVersion: 1 | 2;
+  agentInfo?: AgentInfo | undefined;
+  /** Config options as `session/new` returned them (the agent's default model). */
+  options: ConfigOption[];
+  /** Legacy modes (`session/set_mode`), when the agent has them. */
+  modes?: ModesState | undefined;
+  /** Config options after switching to each model, by model value (the agent's model option only). */
+  byModel?: Record<string, ConfigOption[]> | undefined;
+}
+
+export interface HarnessProbeState {
+  /** The last successful probe (possibly from an earlier window). */
+  result?: HarnessProbeResult | undefined;
+  /** A probe is running now. */
+  running: boolean;
+  /** Why the latest probe failed, when it failed after `result` was taken. */
+  error?: string | undefined;
+}
+
+/** The part of `ConnectionManager` a probe needs. */
+interface ProbeConnector {
+  connect(
+    harnessId: string,
+    sessionCwd: string,
+    forSession?: string,
+    variant?: undefined,
+    options?: { skipReadyWait?: boolean; probe?: boolean },
+  ): Promise<AcpConnection>;
+}
+
+export interface HarnessProbesOptions {
+  connections: ProbeConnector;
+  cache: KeyValueStore;
+  logger: Logger;
+  /** The folder probe sessions start in: the first workspace folder, else the home folder. */
+  cwd: () => string;
+  /** What the harness's launch looks like now; a probe runs again when it changed since the last one. */
+  fingerprint: (harnessId: string) => string | undefined;
+  now?: (() => Date) | undefined;
+  timeoutMs?: number | undefined;
+  concurrency?: number | undefined;
+}
+
+/** The model option a probe switches through: the first `select` option of category `model`. */
+export function modelOption(options: readonly ConfigOption[]): ConfigOption | undefined {
+  return options.find((o) => o.category === 'model' && o.type === 'select');
+}
+
+/** The options a harness offers with `model` chosen (the probe's default options when unknown). */
+export function optionsForModel(
+  result: HarnessProbeResult,
+  model: string | undefined,
+): ConfigOption[] {
+  return (model !== undefined ? result.byModel?.[model] : undefined) ?? result.options;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Cached results come from storage: keep only well-formed entries. */
+function readCache(raw: unknown): Map<string, HarnessProbeResult> {
+  const out = new Map<string, HarnessProbeResult>();
+  if (!isRecord(raw)) return out;
+  for (const [id, r] of Object.entries(raw)) {
+    if (
+      isRecord(r) &&
+      r['harnessId'] === id &&
+      typeof r['probedAt'] === 'string' &&
+      (r['protocolVersion'] === 1 || r['protocolVersion'] === 2) &&
+      Array.isArray(r['options'])
+    )
+      out.set(id, r as unknown as HarnessProbeResult);
+  }
+  return out;
+}
+
+class TimeoutError extends Error {}
+
+/** Runs and caches harness probes. */
+export class HarnessProbes {
+  private readonly results: Map<string, HarnessProbeResult>;
+  private readonly errors = new Map<string, string>();
+  /** Running probes, with whether another one was asked for meanwhile. */
+  private readonly running = new Map<string, { again: boolean; done: Promise<void> }>();
+  /** The fingerprint each harness was last probed with. */
+  private readonly probedWith = new Map<string, string | undefined>();
+  private readonly limiter: Limiter;
+  private readonly emitter = new Emitter<string>();
+  /** Fires with the harness id when its probe state changed. */
+  readonly onDidChange = this.emitter.event;
+  private disposed = false;
+
+  /** A method, not a field read: the flag changes while a probe awaits (no narrowing). */
+  private isStopped(): boolean {
+    return this.disposed;
+  }
+
+  constructor(private readonly options: HarnessProbesOptions) {
+    this.results = readCache(options.cache.get(PROBE_CACHE_KEY));
+    const max = options.concurrency ?? DEFAULT_CONCURRENCY;
+    this.limiter = new Limiter(() => max);
+  }
+
+  get(harnessId: string): HarnessProbeState {
+    return {
+      result: this.results.get(harnessId),
+      running: this.running.has(harnessId),
+      error: this.errors.get(harnessId),
+    };
+  }
+
+  /**
+   * Probes the harnesses whose launch changed since their last probe (all of them the first time), and drops the
+   * cached results of harnesses no longer listed.
+   */
+  sync(harnessIds: readonly string[]): Promise<void> {
+    const wanted = new Set(harnessIds);
+    let dropped = false;
+    for (const id of [...this.results.keys()])
+      if (!wanted.has(id)) {
+        this.results.delete(id);
+        this.errors.delete(id);
+        this.probedWith.delete(id);
+        dropped = true;
+      }
+    if (dropped) void this.persist();
+    return Promise.all(
+      harnessIds
+        // A running probe checks the fingerprint again when it ends (asking again here would probe twice).
+        .filter(
+          (id) =>
+            !this.running.has(id) &&
+            (!this.probedWith.has(id) || this.probedWith.get(id) !== this.options.fingerprint(id)),
+        )
+        .map((id) => this.probe(id)),
+    ).then(() => undefined);
+  }
+
+  /** Probes the harness now (Retry); a probe already running runs once more when it ends. */
+  probe(harnessId: string): Promise<void> {
+    const current = this.running.get(harnessId);
+    if (current) {
+      current.again = true;
+      return current.done;
+    }
+    const entry = { again: false, done: Promise.resolve() };
+    entry.done = this.run(harnessId, entry);
+    this.running.set(harnessId, entry);
+    this.emitter.fire(harnessId);
+    return entry.done;
+  }
+
+  private async run(harnessId: string, entry: { again: boolean }): Promise<void> {
+    const { logger } = this.options;
+    let used: string | undefined;
+    // Set by `probe()` while this one awaits (a function call, so it is not narrowed to the reset value).
+    const askedAgain = () => entry.again;
+    try {
+      for (;;) {
+        entry.again = false;
+        await this.limiter.run(async () => {
+          if (this.isStopped()) return;
+          // Updated once connected (the registry may load meanwhile); a probe that fails earlier keeps this one.
+          used = this.options.fingerprint(harnessId);
+          try {
+            const result = await this.withTimeout(harnessId, (onConnected) =>
+              this.gather(harnessId, onConnected, (fp) => (used = fp)),
+            );
+            if (this.isStopped()) return;
+            this.results.set(harnessId, result);
+            this.errors.delete(harnessId);
+            logger.info(
+              `Probed ${harnessId}: ${result.options.length} setting(s)` +
+                (result.byModel ? `, ${Object.keys(result.byModel).length} model(s)` : ''),
+            );
+            await this.persist();
+          } catch (err) {
+            if (this.isStopped()) return;
+            this.errors.set(harnessId, errorMessage(err));
+            logger.info(`Probing ${harnessId} failed: ${errorMessage(err)}`);
+          }
+          this.probedWith.set(harnessId, used);
+        });
+        // A settings change while the probe ran: probe again with the new launch.
+        if (this.isStopped() || !(askedAgain() || this.options.fingerprint(harnessId) !== used))
+          break;
+      }
+    } finally {
+      this.running.delete(harnessId);
+      if (!this.disposed) this.emitter.fire(harnessId);
+    }
+  }
+
+  /** Runs `task` with the probe timeout; on timeout the connection (once there is one) is ended. */
+  private async withTimeout<T>(
+    harnessId: string,
+    task: (onConnected: (c: AcpConnection) => void) => Promise<T>,
+  ): Promise<T> {
+    let connection: AcpConnection | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ms = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new TimeoutError(`no answer within ${Math.round(ms / 1000)} s`));
+      }, ms);
+    });
+    const work = task((c) => (connection = c));
+    try {
+      return await Promise.race([work, timeout]);
+    } catch (err) {
+      if (err instanceof TimeoutError) {
+        connection?.dispose();
+        // The task may still connect after the timeout: end that agent too.
+        void work.then(
+          () => undefined,
+          () => undefined,
+        );
+        this.options.logger.info(`Probing ${harnessId} timed out`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Starts the agent, opens the probe session, switches through the models, then closes it. */
+  private async gather(
+    harnessId: string,
+    onConnected: (c: AcpConnection) => void,
+    usedFingerprint: (fp: string | undefined) => void,
+  ): Promise<HarnessProbeResult> {
+    const { connections, logger } = this.options;
+    const cwd = this.options.cwd();
+    const connection = await connections.connect(harnessId, cwd, undefined, undefined, {
+      probe: true,
+    });
+    // Read after the launch was prepared (the registry may have loaded while connecting).
+    usedFingerprint(this.options.fingerprint(harnessId));
+    onConnected(connection);
+    if (this.isStopped()) {
+      connection.dispose();
+      throw new Error('stopped');
+    }
+    const adapter = createAdapter(connection.protocolVersion, logger);
+    let options: ConfigOption[] = [];
+    let modes: ModesState | undefined;
+    const apply = (events: InternalEvent[]) => {
+      for (const e of events) {
+        if (e.type === 'ConfigOptionsReplaced') options = e.options;
+        else if (e.type === 'ModesReplaced') modes = e.modes;
+        else if (e.type === 'ModeChanged' && modes) modes = { ...modes, current: e.modeId };
+      }
+    };
+    let sessionId: string | undefined;
+    const early: SessionUpdateEvent[] = [];
+    const updates = connection.onSessionUpdate((e) => {
+      if (sessionId === undefined) early.push(e);
+      else if (e.sessionId === sessionId) apply(adapter.adapt(e.update));
+    });
+    try {
+      const setup = await connection.newSession({ cwd, additionalDirectories: [] });
+      sessionId = setup.sessionId;
+      apply(adapter.adaptSetup(setup));
+      for (const e of early) if (e.sessionId === sessionId) apply(adapter.adapt(e.update));
+      await connection.settle(SETTLE_MS);
+      const defaults = options;
+      const model = modelOption(defaults);
+      let byModel: Record<string, ConfigOption[]> | undefined;
+      if (model) {
+        byModel = { [String(model.currentValue)]: defaults };
+        for (const choice of model.choices) {
+          if (choice.value in byModel) continue;
+          try {
+            const answer = await connection.setConfigOption(sessionId, model.id, choice.value);
+            // The answer is the full option list; agents that answer nothing send `config_option_update`.
+            if (answer) options = normalizeConfigOptions(answer, logger);
+            await connection.settle(SETTLE_MS);
+            byModel[choice.value] = options;
+          } catch (err) {
+            logger.info(
+              `Probing ${harnessId}: model "${choice.value}" refused: ${errorMessage(err)}`,
+            );
+          }
+        }
+      }
+      return {
+        harnessId,
+        probedAt: (this.options.now?.() ?? new Date()).toISOString(),
+        protocolVersion: connection.protocolVersion,
+        ...(connection.agentInfo ? { agentInfo: connection.agentInfo } : {}),
+        options: defaults,
+        ...(modes ? { modes } : {}),
+        ...(byModel ? { byModel } : {}),
+      };
+    } finally {
+      updates.dispose();
+      await endProbe(connection, sessionId);
+    }
+  }
+
+  private async persist(): Promise<void> {
+    try {
+      await this.options.cache.update(PROBE_CACHE_KEY, Object.fromEntries(this.results));
+    } catch (err) {
+      this.options.logger.warn(`Saving harness probe results failed: ${errorMessage(err)}`);
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.emitter.dispose();
+  }
+}
+
+/** Closes the probe session (`session/close`, else `session/delete`), then ends the agent process. */
+async function endProbe(connection: AcpConnection, sessionId: string | undefined): Promise<void> {
+  try {
+    if (sessionId !== undefined && connection.isConnected) {
+      const end = connection.capabilities.closeSession
+        ? connection.closeSession(sessionId)
+        : connection.capabilities.deleteSession
+          ? connection.deleteSession(sessionId)
+          : undefined;
+      if (end) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          end,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
+          }),
+        ]).finally(() => {
+          clearTimeout(timer);
+        });
+      }
+    }
+  } catch {
+    // The process ends below either way.
+  } finally {
+    connection.dispose();
+  }
+}

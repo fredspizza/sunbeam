@@ -195,3 +195,14 @@ textarea:focus {
 .with-button select {
   flex: 1;
 }
+
+/* #212: the note under the settings (loading, unavailable) and its Retry button. */
+.settings-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.button.small {
+  padding: 1px 8px;
+}

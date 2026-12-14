@@ -13,6 +13,7 @@ import {
   type StartPreset,
 } from '../../src/harness/startOptions';
 import { RecordPersistence } from '../../src/model/persistence';
+import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
@@ -351,6 +352,28 @@ suite('session start options (#28): against the mock agent', function () {
     assert.equal(sent(r.sink, 'session/set_config_option'), 2, 'model and fast, not unknown');
     assert.equal(current(r.store, node.id, 'model'), 'sonnet');
     assert.equal(current(r.store, node.id, 'fast'), true);
+  });
+
+  test('New Session settings (#212): chosen first and over the preset, legacy mode after creation, kept on the record', async () => {
+    const r = rig(() => REMOTE);
+    open.push(r);
+    const chosen = [
+      { configId: 'fast', value: false },
+      { configId: LEGACY_MODE_OPTION_ID, value: 'plan' },
+    ];
+    const node = await r.service.startSession(
+      'start-v1-plain',
+      dir,
+      [],
+      {},
+      { presetId: 'rc', configOptions: chosen },
+    );
+    assert.equal(sent(r.sink, 'session/set_config_option'), 2, 'fast, then the preset model');
+    assert.equal(current(r.store, node.id, 'fast'), false, 'the form wins over the preset');
+    assert.equal(current(r.store, node.id, 'model'), 'sonnet', "the preset's other options apply");
+    assert.equal(sent(r.sink, 'session/set_mode'), 1);
+    assert.equal(r.store.getSession(node.id)?.modes?.current, 'plan');
+    assert.deepEqual(r.store.getSession(node.id)?.record.startConfigOptions, chosen);
   });
 
   test('v2: entries carry type id / boolean', async () => {

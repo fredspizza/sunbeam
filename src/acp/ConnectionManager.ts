@@ -22,6 +22,9 @@ export interface ConnectionManagerOptions {
   sinkFactory?: LogSinkFactory | undefined;
 }
 
+/** Pools the protocol logs of a harness's probes (#212) under one key that no session ID can take. */
+const PROBE_LOG_PREFIX = 'harness-probe:';
+
 /** Thrown when launching an agent is attempted in an untrusted workspace. */
 class WorkspaceTrustError extends Error {
   constructor() {
@@ -93,13 +96,15 @@ export class ConnectionManager implements vscode.Disposable {
    * `variant` picks the implementation that created the session (#150); a settings command still wins.
    * `options.skipReadyWait` skips the initial registry/local-CLI wait when the caller already awaited
    * `ensureHarnessReady` (e.g. `SessionService.reconnect` before acquiring a concurrency slot, #182).
+   * `options.probe` (#212): a harness probe never asks the user to sign in, and every probe of a harness logs to one
+   * `ACP: <harness> (probe)` channel.
    */
   async connect(
     harnessId: string,
     sessionCwd: string,
     forSession?: string,
     variant?: LaunchVariant,
-    options?: { skipReadyWait?: boolean },
+    options?: { skipReadyWait?: boolean; probe?: boolean },
   ): Promise<AcpConnection> {
     if (!vscode.workspace.isTrusted) throw new WorkspaceTrustError();
     if (!options?.skipReadyWait) await this.options.registry.ensureReady(harnessId, variant);
@@ -115,7 +120,8 @@ export class ConnectionManager implements vscode.Disposable {
       ++this.logSequence,
       this.sinks.factory,
       () => normalizeLevel(vscode.workspace.getConfiguration('sunbeam').get('log.level')),
-      forSession,
+      options?.probe ? `${PROBE_LOG_PREFIX}${def.id}` : forSession,
+      options?.probe ? 'probe' : undefined,
     );
     this.logs.add(trafficLog);
     const connection = await AcpConnection.start({
@@ -130,7 +136,7 @@ export class ConnectionManager implements vscode.Disposable {
       files: this.options.files,
       broker: () => this.broker,
       logger: this.options.logger,
-      authHandler: this.options.authHandler,
+      authHandler: options?.probe ? undefined : this.options.authHandler,
     });
     this.connections.add(connection);
     connection.onDisconnected((e) => {

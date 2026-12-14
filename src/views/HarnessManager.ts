@@ -29,6 +29,7 @@ import {
 import { type HarnessRegistry } from '../harness/HarnessRegistry';
 import { platformKey } from '../harness/resolve';
 import { type HarnessDefinition } from '../harness/types';
+import { type HarnessProbeResult, type HarnessProbes } from '../model/harnessProbe';
 import { errorMessage, type Logger } from '../util/logger';
 import { type Prompter } from './Prompter';
 
@@ -39,10 +40,19 @@ export interface HarnessManagerDeps {
   prompter(): Prompter;
   extensionUri: vscode.Uri;
   log: Logger;
+  /** #212: the agent name and version the harness probes reported. */
+  probes?: Pick<HarnessProbes, 'get' | 'onDidChange'> | undefined;
   testMode?: boolean | undefined;
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
+
+/** #212: the agent as its probe reported it (`initialize`'s `agentInfo`): title (or name) and version. */
+function agentLabel(info: HarnessProbeResult['agentInfo']): string | undefined {
+  if (!info) return undefined;
+  const name = info.title ?? info.name;
+  return info.version ? `${name} ${info.version}` : name;
+}
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter(isString) : []);
 
 /** A test message without its sequence number (distributes over the union). */
@@ -182,7 +192,7 @@ export class HarnessManager implements vscode.Disposable {
   private lastRendered: RenderedManager | undefined;
   private readonly testMessages = new Map<number, ManagerHostMessage>();
   private testSeq = 0;
-  private readonly disposables: vscode.Disposable[] = [];
+  private readonly disposables: { dispose(): unknown }[] = [];
   /** The user-list changes, one at a time (`mutate`). */
   private writes: Promise<void> = Promise.resolve();
 
@@ -192,6 +202,12 @@ export class HarnessManager implements vscode.Disposable {
         this.postState();
       }),
     );
+    if (deps.probes)
+      this.disposables.push(
+        deps.probes.onDidChange(() => {
+          this.postState();
+        }),
+      );
   }
 
   /** Opens the panel, or reveals it. */
@@ -290,6 +306,7 @@ export class HarnessManager implements vscode.Disposable {
         name: def.displayName,
         source: sourceLabel(def),
         version: def.source === 'local' ? undefined : def.registry?.version,
+        agent: agentLabel(this.deps.probes?.get(def.id).result?.agentInfo),
         launch: this.deps.registry.describe(def),
         launchError: def.launchError,
         disabled: def.disabled === true,
