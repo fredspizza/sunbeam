@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — "Too large to show" only for inline content (chat spec §3; #211)
+
+- Chat spec §3 Inline limit: only cards that would show content inline are flagged (an image inside the session's
+  folders, embedded image data, embedded text); other files are not, whatever their size.
+
 ### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
 
 - Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename and Archive
@@ -530,6 +535,15 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #211 — File cards: "Too large to show" only for inline content ✅
+
+Branch: `fix/211-too-large-flag`. `fileCard` sets `tooLarge` only when the limit withholds something the card would
+show: for a local file, an image (by MIME type or extension) inside the session's folders that is not missing; for
+embedded content, image data, or text that is not an image. A 10 MB PDF, zip or non-image blob is no longer flagged.
+Implementation choices: a large image outside the folders or missing is not flagged either (it would get no thumbnail
+anyway, and its own flag says why); while the stat is pending, the block's declared size still decides. Unit test in
+`test/unit/fileCards.test.ts`.
 
 ## #139 — Temporary sessions: review follow-ups ✅
 
