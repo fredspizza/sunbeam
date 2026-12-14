@@ -365,6 +365,22 @@ export class SessionsPanel implements vscode.Disposable {
     return undefined;
   }
 
+  /**
+   * The session for a command that only applies to the user's own sessions (#139): rename, archive, close and
+   * delete. Their menus hide them on temporary rows, but the palette or a keybinding falls back to the selection,
+   * which can be one; those are refused with a message, so the session changes only through `TemporarySessions`.
+   */
+  private userSession(arg: SessionArg, verb: string): SessionLive | undefined {
+    const session = this.session(arg);
+    if (session && temporaryOf(session.record)) {
+      void vscode.window.showInformationMessage(
+        `Temporary sessions can't be ${verb}. Use Cancel or Delete on its row in the Temporary group.`,
+      );
+      return undefined;
+    }
+    return session;
+  }
+
   private session(arg: SessionArg): SessionLive | undefined {
     const id = this.sessionId(arg);
     const session = id ? this.deps.store.getSession(id) : undefined;
@@ -438,7 +454,7 @@ export class SessionsPanel implements vscode.Disposable {
       vscode.window.setStatusBarMessage('Copied', 2000);
     });
     register('sunbeam.renameSession', async (arg: SessionArg) => {
-      const session = this.session(arg);
+      const session = this.userSession(arg, 'renamed');
       if (!session) return;
       const value = await this.deps.prompter().input({
         title: 'Rename session',
@@ -448,7 +464,7 @@ export class SessionsPanel implements vscode.Disposable {
       if (value !== undefined) sessions.rename(session.id, value);
     });
     register('sunbeam.archiveSession', async (arg: SessionArg) => {
-      const session = this.session(arg);
+      const session = this.userSession(arg, 'archived');
       if (session) await this.archive(session);
     });
     register('sunbeam.newSessionFromSession', async (arg: SessionArg) => {
@@ -533,7 +549,7 @@ export class SessionsPanel implements vscode.Disposable {
       else await this.run('Cancel', () => sessions.cancel(session.id));
     });
     register('sunbeam.closeSession', async (arg: SessionArg) => {
-      const session = this.session(arg);
+      const session = this.userSession(arg, 'closed');
       if (!session) return;
       const active = session.state === 'running' || session.state === 'requires_action';
       if (
@@ -551,7 +567,7 @@ export class SessionsPanel implements vscode.Disposable {
       await this.run('Close session', () => sessions.close(session.id));
     });
     register('sunbeam.deleteSession', async (arg: SessionArg) => {
-      const session = this.session(arg);
+      const session = this.userSession(arg, 'deleted');
       if (!session) return;
       const confirmed = await this.deps
         .prompter()
