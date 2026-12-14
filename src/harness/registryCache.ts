@@ -150,12 +150,27 @@ export class RegistryCache {
     }
   }
 
+  /**
+   * Reads the on-disk cached registry if its URL matches `url`, even when stale (#182). Never hits the network.
+   */
+  async readCached(url: string): Promise<RegistryResult | undefined> {
+    const cached = await this.readCache();
+    if (cached?.meta.url !== url) return undefined;
+    return { doc: cached.doc, fetchedAt: cached.meta.fetchedAt, fromCache: true };
+  }
+
+  /** Drops the in-memory copy so the next read comes from disk (tests simulating a reload). */
+  clearMemory(): void {
+    this.memory = undefined;
+  }
+
   async get(url: string, options: { force?: boolean } = {}): Promise<RegistryResult> {
     const cached = await this.readCache();
+    const matching = cached?.meta.url === url ? cached : undefined;
     const fresh =
-      cached?.meta.url === url && this.now() - cached.meta.fetchedAt < REGISTRY_MAX_AGE_MS;
-    if (cached && fresh && !options.force) {
-      return { doc: cached.doc, fetchedAt: cached.meta.fetchedAt, fromCache: true };
+      matching !== undefined && this.now() - matching.meta.fetchedAt < REGISTRY_MAX_AGE_MS;
+    if (matching && fresh && !options.force) {
+      return { doc: matching.doc, fetchedAt: matching.meta.fetchedAt, fromCache: true };
     }
     try {
       const controller = new AbortController();
@@ -179,7 +194,86 @@ export class RegistryCache {
       return { doc, fetchedAt: meta.fetchedAt, fromCache: false };
     } catch (err) {
       const error = `Could not fetch the ACP Registry: ${err instanceof Error ? err.message : String(err)}`;
-      return { doc: cached?.doc, fetchedAt: cached?.meta.fetchedAt, fromCache: !!cached, error };
+      return {
+        doc: matching?.doc,
+        fetchedAt: matching?.meta.fetchedAt,
+        fromCache: !!matching,
+        error,
+      };
+    }
+  }
+}
+
+/** Races `promise` against a `timeoutMs` bound, clearing the timer as soon as `promise` settles. */
+export function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
+  if (timeoutMs <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    void promise.then(finish, finish);
+  });
+}
+
+/**
+ * Coordinates callers waiting for the ACP Registry's first load (#182): when a newer load supersedes an older
+ * one (e.g. `sunbeam.registryUrl` changed), waiters advance to the new load within the same deadline; `clear`
+ * releases all waiters immediately.
+ */
+export class RegistryLoadGate {
+  private current?: Promise<void> | undefined;
+  private settleCurrent?: (() => void) | undefined;
+
+  /** Starts a new load generation, waking any waiters on a superseded one so they advance to this load. */
+  begin(): () => void {
+    const prevSettle = this.settleCurrent;
+    let settle!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    this.current = promise;
+    this.settleCurrent = settle;
+    prevSettle?.();
+    return () => {
+      if (this.current === promise) {
+        this.current = undefined;
+        this.settleCurrent = undefined;
+      }
+      settle();
+    };
+  }
+
+  /** Clears the active load and releases every waiter (used on test pin or disposal). */
+  clear(): void {
+    const settle = this.settleCurrent;
+    this.current = undefined;
+    this.settleCurrent = undefined;
+    settle?.();
+  }
+
+  /**
+   * Waits up to `timeoutMs` while a load is active and `stillNeeded()` remains true. If the active load is
+   * superseded while waiting, continues waiting on the new load within the same total deadline.
+   */
+  async wait(
+    timeoutMs: number,
+    stillNeeded: () => boolean,
+    now: () => number = Date.now,
+  ): Promise<void> {
+    const deadline = now() + timeoutMs;
+    while (this.current) {
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      const load = this.current;
+      await waitWithTimeout(load, remaining);
+      if (!stillNeeded()) return;
+      // Timed out on the same in-flight load; stop waiting while the background fetch continues.
+      if (this.current === load) break;
     }
   }
 }

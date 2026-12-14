@@ -10,6 +10,8 @@ import {
   parseRegistryDocument,
   REGISTRY_MAX_AGE_MS,
   RegistryCache,
+  RegistryLoadGate,
+  waitWithTimeout,
   type FetchLike,
 } from '../../src/harness/registryCache';
 import {
@@ -17,6 +19,8 @@ import {
   describeLaunch,
   expandLaunch,
   expandTemplate,
+  needsLocalCliDetection,
+  needsRegistryLoad,
   platformKey,
   resolveRegistryLaunch,
   withLaunchVariant,
@@ -213,6 +217,55 @@ suite('harness resolution', () => {
       'a settings command keeps the built-in default env',
     );
     assert.match(defs[1]!.launchError!, /Registry is not available/);
+  });
+
+  test('needsRegistryLoad and needsLocalCliDetection identify harnesses waiting on startup load (#182)', () => {
+    const beforeLoad = buildHarnessDefinitions(
+      undefined,
+      [
+        { id: 'claude-agent', command: '/usr/local/bin/claude' },
+        { id: 'codex', env: { EXTRA: '1' } },
+        { id: 'opencode', registryId: 'opencode' },
+        { id: 'opencode-cmd', registryId: 'opencode', command: '/opt/opencode' },
+        { id: 'custom-ok', command: '/opt/custom' },
+        { id: 'custom-broken' },
+      ],
+      'darwin-aarch64',
+    );
+    const byId = new Map(beforeLoad.map((d) => [d.id, d]));
+
+    assert.equal(needsRegistryLoad(byId.get('claude-agent')!), false, 'settings command override');
+    assert.equal(needsLocalCliDetection(byId.get('claude-agent')!), false);
+    assert.equal(
+      needsRegistryLoad(byId.get('codex')!),
+      true,
+      'partial override still needs registry',
+    );
+    assert.equal(needsLocalCliDetection(byId.get('codex')!), false);
+    assert.equal(needsRegistryLoad(byId.get('opencode')!), true, 'registryId harness');
+    assert.equal(needsRegistryLoad(byId.get('opencode-cmd')!), false, 'registryId + command');
+    assert.equal(needsRegistryLoad(byId.get('custom-ok')!), false, 'custom command');
+    assert.equal(needsRegistryLoad(byId.get('custom-broken')!), false, 'broken custom harness');
+
+    // Built-in with localCli (antigravity): needs local detection unless explicitly requesting registry variant.
+    const agyBefore = byId.get('antigravity')!;
+    assert.equal(needsLocalCliDetection(agyBefore, undefined), true);
+    assert.equal(needsLocalCliDetection(agyBefore, 'local'), true);
+    assert.equal(needsLocalCliDetection(agyBefore, 'registry'), false);
+    assert.equal(needsRegistryLoad(withLaunchVariant(agyBefore, undefined)), true);
+
+    // Once local CLI is detected, local/default launches no longer need the registry, but `'registry'` still does.
+    const agyLocal = buildHarnessDefinitions(undefined, [], 'darwin-aarch64', undefined, {
+      antigravity: '/bin/agy',
+    }).find((d) => d.id === 'antigravity')!;
+    assert.equal(needsRegistryLoad(withLaunchVariant(agyLocal, undefined)), false);
+    assert.equal(needsRegistryLoad(withLaunchVariant(agyLocal, 'local')), false);
+    assert.equal(needsRegistryLoad(withLaunchVariant(agyLocal, 'registry')), true);
+
+    // Once the registry is loaded, built-ins resolve and no longer need a registry wait.
+    const loaded = buildHarnessDefinitions(REGISTRY, [], 'darwin-aarch64');
+    assert.equal(needsRegistryLoad(loaded[0]!), false);
+    assert.equal(needsRegistryLoad(loaded[2]!), false, 'binary install counts as resolved');
   });
 
   test('a registryId entry launches that ACP Registry agent, with overrides (#160)', () => {
@@ -762,6 +815,93 @@ suite('registry cache', () => {
     const result = await cache.get('https://other');
     assert.equal(result.doc, undefined);
     assert.match(result.error!, /no "agents" array/);
+  });
+
+  test('readCached serves stale matching cache without fetching and ignores mismatched URLs (#182)', async () => {
+    await new RegistryCache(dir, fakeFetch(JSON.stringify(REGISTRY)), () => 0).get('https://r1');
+    const fetch = fakeFetch(() => {
+      throw new Error('offline');
+    });
+    const reader = new RegistryCache(dir, fetch, () => REGISTRY_MAX_AGE_MS * 10);
+
+    const hit = await reader.readCached('https://r1');
+    assert.ok(hit);
+    assert.equal(hit.fromCache, true);
+    assert.equal(hit.doc?.agents.length, 3);
+    assert.equal(fetch.calls, 0, 'readCached never hits the network');
+
+    // Different URL: ignored both by readCached and by get() error fallback.
+    assert.equal(await reader.readCached('https://r2'), undefined);
+    const failed = await reader.get('https://r2');
+    assert.equal(failed.doc, undefined);
+    assert.equal(failed.fromCache, false);
+    assert.match(failed.error!, /offline/);
+
+    // clearMemory forces a fresh read from disk.
+    await fs.rm(path.join(dir, 'registry.json'));
+    assert.ok(await reader.readCached('https://r1'), 'still in memory until cleared');
+    reader.clearMemory();
+    assert.equal(await reader.readCached('https://r1'), undefined, 're-read from disk after clear');
+  });
+
+  test('RegistryLoadGate: waits, bounds slow loads, advances on superseded loads, and clears on dispose (#182)', async () => {
+    const gate = new RegistryLoadGate();
+
+    // No active load: returns immediately.
+    await gate.wait(5000, () => true);
+
+    // Finishes early: resolves promptly and clears the long timeout (checked by openHandles).
+    const done1 = gate.begin();
+    let settled = false;
+    const w1 = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        settled = true;
+      });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    done1();
+    await w1;
+    assert.equal(settled, true);
+
+    // Superseded load (e.g. URL changed mid-wait): waiter moves to the newer load within the same deadline;
+    // finishing the older load does not release the waiter or clobber the newer load.
+    const doneOld = gate.begin();
+    let supersededSettled = false;
+    const wSuperseded = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        supersededSettled = true;
+      });
+    const doneNew = gate.begin();
+    doneOld();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(supersededSettled, false, 'still waiting on the superseding load');
+    doneNew();
+    await wSuperseded;
+    assert.equal(supersededSettled, true);
+
+    // Bounded wait: times out without cancelling the active load.
+    const doneSlow = gate.begin();
+    const t0 = Date.now();
+    await gate.wait(60, () => true);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed >= 45 && elapsed < 500, `bounded wait took ${elapsed}ms`);
+
+    // clear() (e.g. dispose / test pin) releases waiters immediately.
+    let cleared = false;
+    const wClear = gate
+      .wait(60_000, () => true)
+      .then(() => {
+        cleared = true;
+      });
+    gate.clear();
+    await wClear;
+    assert.equal(cleared, true);
+    doneSlow();
+
+    // waitWithTimeout <= 0 resolves immediately without arming a timer.
+    await waitWithTimeout(new Promise<void>(() => undefined), 0);
   });
 });
 

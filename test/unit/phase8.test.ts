@@ -449,6 +449,7 @@ function window(
   concurrency = 3,
   log?: { sinks: SessionLogSinks; level: TrafficLevel },
   variantScenarios: VariantScenarios = {},
+  ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
 ): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -483,7 +484,11 @@ function window(
     ),
     transcripts: new TranscriptCache(cacheDir, logger, 1),
     connections: {
-      connect: async (harnessId, cwd, forSession, variant) => {
+      ...(ensureHarnessReady ? { ensureHarnessReady } : {}),
+      connect: async (harnessId, cwd, forSession, variant, options) => {
+        if (!options?.skipReadyWait && ensureHarnessReady) {
+          await ensureHarnessReady(harnessId, variant);
+        }
         rig.launches++;
         const scenarios = variantScenarios[harnessId];
         const launchVariant = scenarios ? (variant ?? rig.preferred) : undefined;
@@ -558,8 +563,9 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     concurrency?: number,
     log?: { sinks: SessionLogSinks; level: TrafficLevel },
     variantScenarios?: VariantScenarios,
+    ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
   ) => {
-    const r = window(kv, cacheDir, concurrency, log, variantScenarios);
+    const r = window(kv, cacheDir, concurrency, log, variantScenarios, ensureHarnessReady);
     rigs.push(r);
     return r;
   };
@@ -945,5 +951,51 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.equal(await after.service.reconnect(s.id), 'resumed');
     assert.equal(after.store.getSession(s.id)?.record.reconnectFailed, undefined);
     assert.equal(after.store.getSession(s.id)?.issue, undefined);
+  });
+
+  test('waiting for a slow registry does not occupy reconnect concurrency slots (#182)', async () => {
+    const kv = new Map<string, unknown>();
+    const scenarios: VariantScenarios = {
+      'reg-slow': { local: 'reconnect-resume', registry: 'reconnect-resume' },
+    };
+    const before = open(kv, 3, undefined, scenarios);
+    const slow1 = await before.service.startSession('reg-slow', dir);
+    const slow2 = await before.service.startSession('reg-slow', dir);
+    const fast = await before.service.startSession('reconnect-resume', dir);
+    for (const s of [slow1, slow2, fast]) await before.service.prompt(s.id, 'hello');
+    await closeWindow(before);
+
+    let releaseRegistry!: () => void;
+    const registryGate = new Promise<void>((resolve) => {
+      releaseRegistry = resolve;
+    });
+    const waited: string[] = [];
+    // Concurrency = 1: if `slow1` held the slot while waiting on `ensureHarnessReady` — or waited a second time
+    // inside `connect()` without `skipReadyWait` — `fast` would block or `waited` would count duplicates.
+    const after = open(kv, 1, undefined, scenarios, async (harnessId) => {
+      waited.push(harnessId);
+      if (harnessId === 'reg-slow') await registryGate;
+    });
+    await after.service.restore();
+
+    const all = after.service.reconnectAll({ auto: true });
+    await waitFor(
+      () => after.store.getSession(fast.id)?.connected === true,
+      5000,
+      'non-registry session reconnects while registry sessions wait',
+    );
+    assert.equal(after.store.getSession(slow1.id)?.connected, false);
+    assert.equal(after.store.getSession(slow1.id)?.issue?.kind, 'reconnecting');
+    assert.equal(after.store.getSession(slow2.id)?.issue?.kind, 'reconnecting');
+
+    releaseRegistry();
+    assert.deepEqual(await all, ['resumed', 'resumed', 'resumed']);
+    assert.equal(after.store.getSession(slow1.id)?.connected, true);
+    assert.equal(after.store.getSession(slow2.id)?.connected, true);
+    assert.deepEqual(
+      waited.sort(),
+      ['reconnect-resume', 'reg-slow', 'reg-slow'],
+      'each session waits once (skipReadyWait prevents a second wait inside connect)',
+    );
   });
 });
