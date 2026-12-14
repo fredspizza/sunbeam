@@ -19,6 +19,19 @@ import {
   temporaryOf,
 } from './types';
 
+/** How long `sunbeam.temporarySessions.keep` must stay unchanged before a lowered cap forgets sessions (#139). */
+const PRUNE_SETTLE_MS = 2000;
+
+/** The largest `sunbeam.temporarySessions.keep` (its `maximum` in `package.json`). */
+const MAX_TEMPORARY_KEEP = 100;
+
+/** Whether a `sunbeam.temporarySessions.keep` value (untrusted: settings are user JSON) can be used (#139). */
+export function isValidTemporaryKeep(keep: unknown): keep is number {
+  return (
+    typeof keep === 'number' && Number.isInteger(keep) && keep >= 0 && keep <= MAX_TEMPORARY_KEEP
+  );
+}
+
 /** Closed temporary sessions kept by default (setting `sunbeam.temporarySessions.keep`). */
 export const DEFAULT_TEMPORARY_KEEP = 10;
 
@@ -56,8 +69,8 @@ export interface TemporarySessionsOptions {
   store: SessionStore;
   sessions: TemporaryHost;
   logger: Logger;
-  /** Closed temporary sessions to keep (older ones are forgotten). */
-  keep?: (() => number) | undefined;
+  /** Closed temporary sessions to keep (older ones are forgotten); untrusted, see `isValidTemporaryKeep`. */
+  keep?: (() => unknown) | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -121,6 +134,8 @@ export function temporaryToForget(sessions: readonly SessionLive[], keep: number
 export class TemporarySessions {
   private readonly runs = new Map<string, Run>();
   private readonly disposables: Disposable[] = [];
+  private pruning: Promise<void> = Promise.resolve();
+  private pruneTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => Date;
 
   constructor(private readonly options: TemporarySessionsOptions) {
@@ -346,9 +361,44 @@ export class TemporarySessions {
     if (this.options.store.getSession(tempId)) await this.options.sessions.forget(tempId);
   }
 
-  /** Forgets the closed temporary sessions beyond the cap. */
-  async prune(): Promise<void> {
+  /**
+   * Forgets the closed temporary sessions beyond the cap: when a run ends, at startup and when the cap changes
+   * (#139). Calls run one after the other, so overlapping ones don't forget the same session twice.
+   */
+  prune(): Promise<void> {
+    // The cap is still changing (#139): the pending `pruneSoon` prunes with the settled value. A run that ends now
+    // must not read a value the user only passed through while typing.
+    if (this.pruneTimer) return this.pruning;
+    this.pruning = this.pruning
+      .then(() => this.pruneNow())
+      .catch((err: unknown) => {
+        // A failure must not stop later prunes (the chain stays resolved).
+        this.options.logger.warn(`Could not prune temporary sessions: ${errorMessage(err)}`);
+      });
+    return this.pruning;
+  }
+
+  /**
+   * Prunes once the cap has stopped changing for `delayMs` (#139): the Settings editor saves a number while it is
+   * typed, so going from 10 to 15 passes through 1, and forgetting can't be undone.
+   */
+  pruneSoon(delayMs = PRUNE_SETTLE_MS): void {
+    if (this.pruneTimer) clearTimeout(this.pruneTimer);
+    this.pruneTimer = setTimeout(() => {
+      this.pruneTimer = undefined;
+      void this.prune();
+    }, delayMs);
+  }
+
+  private async pruneNow(): Promise<void> {
     const keep = this.options.keep?.() ?? DEFAULT_TEMPORARY_KEEP;
+    // Forgetting can't be undone: a malformed cap (a string, NaN, out of range) forgets nothing (#139).
+    if (!isValidTemporaryKeep(keep)) {
+      this.options.logger.warn(
+        `Ignoring sunbeam.temporarySessions.keep = ${JSON.stringify(keep)}: expected an integer from 0 to ${MAX_TEMPORARY_KEEP}; nothing pruned.`,
+      );
+      return;
+    }
     for (const id of temporaryToForget(this.options.store.topLevel(), keep)) {
       try {
         await this.options.sessions.forget(id);
@@ -374,6 +424,8 @@ export class TemporarySessions {
   }
 
   dispose(): void {
+    if (this.pruneTimer) clearTimeout(this.pruneTimer);
+    this.pruneTimer = undefined;
     for (const d of this.disposables) d.dispose();
   }
 }

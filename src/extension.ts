@@ -301,7 +301,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     store,
     sessions,
     logger: log,
-    keep: () => settings().get<number>('temporarySessions.keep', DEFAULT_TEMPORARY_KEEP),
+    // Untrusted (user JSON): `TemporarySessions` checks it before forgetting anything (#139).
+    keep: () => settings().get<unknown>('temporarySessions.keep', DEFAULT_TEMPORARY_KEEP),
   });
   // Delegate sessions (#29): another harness runs a task for a session, started by the delegation MCP tools.
   const delegates = new DelegateSessions({
@@ -313,6 +314,12 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     turnTimeoutMs: () =>
       Math.max(0, settings().get<number>('delegation.turnTimeoutMinutes', 0)) * 60_000,
   });
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      // Debounced: the Settings editor saves the number while it is typed (#139).
+      if (e.affectsConfiguration('sunbeam.temporarySessions.keep')) temps.pruneSoon();
+    }),
+  );
   context.subscriptions.push({
     dispose: () => {
       temps.dispose();
@@ -331,6 +338,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const restoreAndReconnect = async (): Promise<{ reconnected: Promise<ReconnectOutcome[]> }> => {
     await sessionService.restore();
     temps.markInterrupted();
+    // #139: a cap lowered since the last run applies now, not only when the next run ends.
+    void temps.prune();
     if (!settings().get<boolean>('reconnectOnStartup', true))
       return { reconnected: Promise.resolve([]) };
     if (!vscode.workspace.isTrusted) {

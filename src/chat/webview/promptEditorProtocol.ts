@@ -76,7 +76,13 @@ export interface RenderedPromptEditor {
   focused: boolean;
   format: PromptFormatId;
   /** Toolbar buttons in order, with whether they are shown. */
-  toolbar: { action: string; title: string; hidden: boolean; pressed: boolean }[];
+  toolbar: {
+    action: string;
+    title: string;
+    hidden: boolean;
+    pressed: boolean;
+    disabled: boolean;
+  }[];
   /** The preview is shown instead of the editor, and its text. */
   preview: boolean;
   previewText: string;

@@ -341,25 +341,33 @@ export class PromptEditors implements vscode.Disposable {
   /**
    * Improve (#134): runs a transform prompt on the editor's text in a temporary session (the session's own
    * harness with its defaults, or with `runWith` a picked harness and preset), with the editor locked, and
-   * replaces the text with the result as one undoable step. A failure leaves the text as it was.
+   * replaces the text with the result as one undoable step. A failure leaves the text as it was. The editor is
+   * locked before the pickers (#139), so nothing typed after `text` was taken can be replaced.
    */
   private async improve(panel: PromptPanel, text: string, runWith: boolean): Promise<void> {
     const improve = this.deps.improve;
-    if (!improve || panel.improving || !text.trim()) return;
+    // Already running: the webview's lock is that run's, so leave it.
+    if (panel.isImproving()) return;
+    if (!improve || !text.trim()) {
+      // The webview locked itself on the click (#139): release it.
+      panel.post({ type: 'improveState', running: false });
+      return;
+    }
     const { sessionId } = panel;
-    const prompt = await this.pickTransform(improve.prompts(), improve.prompter());
-    if (!prompt) return;
-    const target = runWith
-      ? await improve.runs.pickTarget(sessionId, prompt.name)
-      : improve.runs.defaultTarget(sessionId);
-    if (!target || panel.isDisposed() || panel.isImproving()) return;
     panel.improving = true;
-    panel.post({
-      type: 'improveState',
-      running: true,
-      label: `${prompt.name} with ${target.harnessName}…`,
-    });
+    panel.post({ type: 'improveState', running: true, label: 'Improve…' });
     try {
+      const prompt = await this.pickTransform(improve.prompts(), improve.prompter());
+      if (!prompt) return;
+      const target = runWith
+        ? await improve.runs.pickTarget(sessionId, prompt.name)
+        : improve.runs.defaultTarget(sessionId);
+      if (!target || panel.isDisposed()) return;
+      panel.post({
+        type: 'improveState',
+        running: true,
+        label: `${prompt.name} with ${target.harnessName}…`,
+      });
       const result = await improve.runs.transform(sessionId, prompt, text, target, (runId) => {
         panel.improveRun = runId;
       });

@@ -67,6 +67,15 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
+
+- Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename and Archive
+  refuse temporary sessions, Close cancels a running one and Delete is the row's own Delete; the keep cap also
+  applies at startup and 2 s after the setting last changed.
+- Chat spec §4a Transform: the result runs from the first line that is just `<result>` to the last line that is just
+  `</result>` (else the first `<result>` to the last `</result>`); the prompt editor locks when Improve is clicked,
+  before its QuickPicks.
+
 ### 2026-12-14 — Save as Start Option; Remote Control checkbox (spec 07 §1, overview §5, §9; #222)
 
 - Spec 07 §1: field 2b (Remote Control checkbox) and the **Save as Start Option…** button; §1a prefills the
@@ -521,6 +530,43 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #139 — Temporary sessions: review follow-ups ✅
+
+Branch: `fix/139-temporary-review-followups`. Decisions (user, recorded in #139 on 2026-12-14) for the five P3
+findings from the #134 review:
+
+- **Improve:** the webview locks the editor on the click ("Improve…"), and `PromptEditor.improve` keeps it locked
+  through the prompt and target QuickPicks and the run, unlocking it in `finally` (or at once when it can't improve),
+  so text typed after the input was taken can't be replaced; a cancelled pick runs nothing.
+- **`extractResult`:** markers on their own lines win: the first line that is just `<result>` to the last line that is
+  just `</result>`, so neither a preamble that mentions the tag nor a result that contains the markers breaks it.
+  Without such lines, the first `<result>` to the last `</result>`.
+- **Cap:** `TemporarySessions.prune` also runs after `restore` / `markInterrupted` at startup, and `pruneSoon` runs it
+  2 s after `sunbeam.temporarySessions.keep` last changed (the Settings editor saves the number while it is typed,
+  and forgetting can't be undone). Calls are chained, so overlapping ones don't forget a session twice; a failed
+  prune is logged and doesn't stop later ones.
+- **Palette commands:** Rename and Archive resolve their session through `SessionsPanel.userSession`, which refuses a
+  temporary one with an information message (any argument source). Close on a temporary session cancels a running
+  run (an ended one is already closed); Delete runs `sunbeam.temporary.delete` (its own confirmation).
+- **Elapsed time:** `temporaryDescription` shows `running` instead of the duration while the run is in progress.
+- **Small decisions (Claude):** the lock label while the pickers are open is "Improve…"; Cancel shows then too but has
+  no run to cancel (Escape on the QuickPick does). `ScriptedPrompter.pickWith` may return a promise, so a test can
+  look at the UI while a QuickPick is open.
+- **Review fixes (same PR):** the debounced setting prune, line-anchored result markers, the prune chain's catch,
+  the webview's own lock on the click, and Close / Delete routed to the temporary row's Cancel / Delete. Second round:
+  - A prune while `pruneSoon` waits (e.g. a run that ends while the cap is being typed) is left to that pending
+    prune, so it never reads a value the user only passed through.
+  - The Markdown formatting buttons and Cmd+B / Cmd+I are disabled while Improve has the editor locked, because
+    `runAction` dispatches changes that read-only doesn't stop. Preview and Dictate keep their own rules.
+  - `keep` is untrusted (user JSON): `isValidTemporaryKeep` accepts only integers from 0 to 100. Any other value is
+    logged and nothing is pruned. Before, a string became `NaN` in `temporaryToForget`, which forgot every closed
+    session.
+- **Tests:** unit `temporarySessions.test.ts` (nested markers, a preamble that mentions the tag, the running
+  description, a lowered cap applied by overlapping prunes, a run ending while the cap settles, malformed caps, a
+  failed prune followed by a working one); integration `temporarySessions.test.ts` (the editor is locked during the
+  target pick, with the formatting buttons disabled, and unlocked after a cancel; palette Rename and Archive leave a
+  temporary session alone, Close leaves an ended one, Delete asks the temporary row's question).
 
 ## #222 — Save as Start Option; Remote Control checkbox in New Session ✅
 

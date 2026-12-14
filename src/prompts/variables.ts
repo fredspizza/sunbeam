@@ -114,14 +114,23 @@ export const RESULT_INSTRUCTION = [
 ].join(' ');
 
 /**
- * The text inside the last `<result>…</result>` of an answer (#134), without the line breaks right inside the
- * markers; undefined when the answer has none.
+ * The answer's result (#134), without the line breaks right inside the markers; undefined when it has none. The
+ * markers on their own lines (as `RESULT_INSTRUCTION` asks) win: from the first line that is just `<result>` to the
+ * last line that is just `</result>`, so a preamble that mentions the tag and a result that itself contains the
+ * markers both stay out of / inside it (#139). Without such lines: the first `<result>` to the last `</result>`.
  */
 export function extractResult(answer: string): string | undefined {
-  const start = answer.lastIndexOf('<result>');
+  const open = /^[ \t]*<result>[ \t]*\r?$/m.exec(answer);
+  const closes = [...answer.matchAll(/^[ \t]*<\/result>[ \t]*\r?$/gm)];
+  const close = closes.at(-1);
+  if (open && close && close.index > open.index) {
+    const body = answer.slice(open.index + open[0].length, close.index);
+    return body.replace(/^\n/, '').replace(/\r?\n$/, '');
+  }
+  const start = answer.indexOf('<result>');
   if (start < 0) return undefined;
-  const end = answer.indexOf('</result>', start);
-  if (end < 0) return undefined;
+  const end = answer.lastIndexOf('</result>');
+  if (end < start + '<result>'.length) return undefined;
   return answer
     .slice(start + '<result>'.length, end)
     .replace(/^[ \t]*\r?\n/, '')

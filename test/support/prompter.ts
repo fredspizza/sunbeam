@@ -6,7 +6,9 @@ export class ScriptedPrompter implements Prompter {
   readonly picks: PickItem[][] = [];
   readonly choices: { message: string; detail: string; actions: string[] }[] = [];
   readonly confirms: { message: string; detail: string }[] = [];
-  pickWith: (items: PickItem[]) => PickItem | undefined = () => undefined;
+  /** May answer later (a promise), to look at the UI while the QuickPick is open. */
+  pickWith: (items: PickItem[]) => PickItem | undefined | Promise<PickItem | undefined> = () =>
+    undefined;
   inputValue: string | undefined;
   confirmAnswer = true;
   chooseWith: (message: string, actions: string[]) => string | undefined = (_m, actions) =>

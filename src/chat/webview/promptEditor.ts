@@ -129,6 +129,8 @@ function languageFor(f: PromptFormatId) {
 
 /** Applies a toolbar action to the main selection (Markdown only, not in the preview). */
 function runAction(action: MarkdownAction): boolean {
+  // Improve's lock (#139): a dispatched change bypasses read-only, and the result would replace it. Swallow the key.
+  if (improving) return true;
   if (format !== 'markdown' || previewOn) return false;
   const { state } = view;
   const range = state.selection.main;
@@ -337,12 +339,15 @@ document.body.append(toolbar, editorHost, preview, bottomBar);
 function improve(runWith: boolean): void {
   const text = view.state.doc.toString();
   if (improving || !status.canImprove || !text.trim()) return;
+  // Lock now (#139): keys typed before the host's improveState arrives aren't in `text` and would be replaced.
+  setImproving(true, 'Improve…');
   post({ type: 'improve', text, ...(runWith ? { runWith: true } : {}) });
 }
 
 function setImproving(running: boolean, label: string | undefined): void {
   improving = running ? (label ?? 'Improving…') : '';
   view.dispatch({ effects: lock.reconfigure(lockFor(running)) });
+  updateToolbar();
   progress.replaceChildren(...(running ? [icon('loading~spin'), ` ${improving}`] : []));
   progress.hidden = !running;
   cancelImproveButton.hidden = !running;
@@ -370,12 +375,23 @@ function setFormat(next: PromptFormatId, byUser: boolean): void {
   scheduleReport();
 }
 
+/**
+ * The formatting and dictation buttons work only on the editor, not the preview; formatting also not while Improve
+ * has the editor locked (#139). Preview itself stays enabled, so the preview can always be left.
+ */
+function updateToolbar(): void {
+  for (const b of toolbarButtons) {
+    if (b.action === 'preview') continue;
+    b.button.disabled = previewOn || (b.action !== 'dictate' && improving !== '');
+  }
+}
+
 function setPreview(on: boolean): void {
   previewOn = on && format === 'markdown';
   previewButton.setAttribute('aria-pressed', String(previewOn));
   previewButton.classList.toggle('pressed', previewOn);
   previewButton.title = previewOn ? 'Back to editing' : 'Preview';
-  for (const b of toolbarButtons) if (b.action !== 'preview') b.button.disabled = previewOn;
+  updateToolbar();
   editorHost.hidden = previewOn;
   preview.hidden = !previewOn;
   if (previewOn) {
@@ -449,6 +465,7 @@ function report(): void {
         b.button.hidden === true ||
         (markdownTools.contains(b.button) && markdownTools.hidden === true),
       pressed: b.button.getAttribute('aria-pressed') === 'true',
+      disabled: b.button.disabled,
     })),
     preview: previewOn,
     previewText: previewOn ? preview.textContent : '',

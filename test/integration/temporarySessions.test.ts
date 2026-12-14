@@ -268,6 +268,56 @@ suite('Temporary sessions (integration, #134)', function () {
     api.promptEditors.testKey(origin, 'z', true);
     await waitFor(() => editor()?.text === 'fix login', 5000, 'one undo restores the text');
 
+    // #139: the editor is locked while the pickers are open (nothing typed then can be replaced), and a
+    // cancelled pick unlocks it without a run.
+    let lockedDuringPick = false;
+    prompter.pickWith = async () => {
+      await waitFor(() => editor()?.readOnly === true, 5000, 'locked during the pick');
+      await waitFor(
+        () =>
+          editor()
+            ?.toolbar.filter((b) => b.action !== 'preview' && b.action !== 'dictate')
+            .every((b) => b.disabled) === true,
+        5000,
+        'formatting buttons disabled during the pick',
+      );
+      lockedDuringPick = true;
+      return undefined;
+    };
+    await vscode.commands.executeCommand('sunbeam.promptEditor.improveWith', {
+      webview: 'sunbeam.promptEditor',
+      webviewSection: 'improve',
+      sessionId: origin,
+    });
+    await waitFor(() => lockedDuringPick, 10_000, 'target pick');
+    await waitFor(() => editor()?.readOnly === false, 5000, 'unlocked after cancel');
+    assert.ok(
+      editor()?.toolbar.every((b) => !b.disabled),
+      'formatting buttons enabled again',
+    );
+    assert.equal(editor()?.text, 'fix login');
+    assert.equal(cards(origin).length, 1, 'no run');
+
+    // #139: palette Rename and Archive refuse a temporary session; Close leaves an ended one alone; Delete is the
+    // temporary row's own Delete (declined here).
+    prompter.reset();
+    prompter.inputValue = 'Renamed';
+    prompter.confirmAnswer = false;
+    const title = api.store.getSession(temp.id)?.record.titleOverride;
+    await vscode.commands.executeCommand('sunbeam.renameSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.archiveSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.closeSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.deleteSession', temp.id);
+    const kept = api.store.getSession(temp.id);
+    assert.ok(kept, 'not deleted');
+    assert.equal(kept.record.titleOverride, title, 'not renamed');
+    assert.ok(!kept.record.archived, 'not archived');
+    assert.deepEqual(
+      prompter.confirms.map((c) => c.detail),
+      ['Sunbeam forgets this temporary session and its chat. The card in the original chat stays.'],
+      "Delete asks with the temporary row's question",
+    );
+
     // Run With… a harness whose answer has no marker: the text stays, an error card shows.
     prompter.pickWith = pickTargetThen('mock-temp-no-marker');
     await vscode.commands.executeCommand('sunbeam.promptEditor.improveWith', {
