@@ -1,13 +1,14 @@
 import os from 'node:os';
 import * as vscode from 'vscode';
 import { type HarnessRegistry } from '../harness/HarnessRegistry';
-import { withLaunchVariant } from '../harness/resolve';
+import { launchFingerprint, withLaunchVariant } from '../harness/resolve';
 import { type LaunchSpec, type LaunchVariant } from '../harness/types';
 import { Emitter } from '../util/emitter';
 import { type Logger } from '../util/logger';
 import { AcpConnection, type AuthHandler } from './AcpConnection';
 import { type FileAccess } from './ClientHandlers';
 import { type InteractionBroker } from './InteractionBroker';
+import { ProbeInteractionBroker } from './ProbeInteractionBroker';
 import { normalizeLevel } from './trafficFormat';
 import { SessionLogSinks } from './SessionLogSinks';
 import { TrafficLog, type LogSinkFactory } from './TrafficLog';
@@ -63,8 +64,14 @@ export class ConnectionManager implements vscode.Disposable {
   private readonly changeEmitter = new Emitter<void>();
   readonly onDidChange = this.changeEmitter.event;
 
+  /** #212: probes never ask the user anything. */
+  private readonly probeBroker: ProbeInteractionBroker;
+
   constructor(private readonly options: ConnectionManagerOptions) {
     this.broker = options.broker;
+    this.probeBroker = new ProbeInteractionBroker((message) => {
+      options.logger.info(message);
+    });
   }
 
   /** Replaces how traffic-log channels are created (tests capture the log in memory). */
@@ -98,22 +105,36 @@ export class ConnectionManager implements vscode.Disposable {
    * `variant` picks the implementation that created the session (#150); a settings command still wins.
    * `options.skipReadyWait` skips the initial registry/local-CLI wait when the caller already awaited
    * `ensureHarnessReady` (e.g. `SessionService.reconnect` before acquiring a concurrency slot, #182).
-   * `options.probe` (#212): a harness probe signs in only with a remembered method, never asking, and every probe
-   * of a harness logs to one `ACP: <harness> (probe)` channel.
+   * `options.probe` (#212): a harness probe signs in only with a remembered method, never asking, its permission and
+   * elicitation requests are declined without asking, and every probe of a harness logs to one
+   * `ACP: <harness> (probe)` channel. `options.signal` cancels the start, ending a process that is initializing.
+   * `options.onLaunch` gets the fingerprint (`launchFingerprint`) of the definition the launch uses.
    */
   async connect(
     harnessId: string,
     sessionCwd: string,
     forSession?: string,
     variant?: LaunchVariant,
-    options?: { skipReadyWait?: boolean; probe?: boolean },
+    options?: {
+      skipReadyWait?: boolean;
+      probe?: boolean;
+      signal?: AbortSignal;
+      onLaunch?: (fingerprint: string | undefined) => void;
+    },
   ): Promise<AcpConnection> {
     if (!vscode.workspace.isTrusted) throw new WorkspaceTrustError();
+    const signal = options?.signal;
+    const checkCancelled = () => {
+      if (signal?.aborted) throw new Error('Connection cancelled');
+    };
     if (!options?.skipReadyWait) await this.options.registry.ensureReady(harnessId, variant);
+    checkCancelled();
     const resolved = this.options.registry.get(harnessId);
     if (!resolved) throw new Error(`Unknown harness "${harnessId}"`);
+    options?.onLaunch?.(launchFingerprint(resolved));
     const def = withLaunchVariant(resolved, variant);
     const launch = await this.options.registry.prepareLaunch(def, sessionCwd);
+    checkCancelled();
     const preferV2 =
       vscode.workspace.getConfiguration('sunbeam').get<boolean>('experimental.protocolV2', false) &&
       def.protocolPreference !== 1;
@@ -136,9 +157,10 @@ export class ConnectionManager implements vscode.Disposable {
       clientInfo: this.options.clientInfo,
       trafficLog,
       files: this.options.files,
-      broker: () => this.broker,
+      broker: options?.probe ? () => this.probeBroker : () => this.broker,
       logger: this.options.logger,
       authHandler: options?.probe ? this.options.probeAuthHandler : this.options.authHandler,
+      signal,
     });
     this.connections.add(connection);
     connection.onDisconnected((e) => {

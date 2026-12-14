@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { AcpConnection } from '../../src/acp/AcpConnection';
 import { TrafficLog } from '../../src/acp/TrafficLog';
-import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
+import { LEGACY_MODE_OPTION_ID, recordStartConfig } from '../../src/model/config';
+import { ProbeInteractionBroker } from '../../src/acp/ProbeInteractionBroker';
+import { type SessionRecord } from '../../src/model/types';
 import {
   type HarnessProbeResult,
   HarnessProbes,
@@ -29,13 +31,22 @@ interface ProbeRig {
   sink: MemorySink;
   connections: AcpConnection[];
   connects: number;
+  /** Harness ids in the order their connects were called. */
+  connected: string[];
   fingerprint: { value: string };
 }
 
 function probeRig(
   dir: string,
   scenarios: Record<string, string>,
-  options: { cached?: unknown; timeoutMs?: number; connectDelayMs?: number } = {},
+  options: {
+    cached?: unknown;
+    timeoutMs?: number;
+    connectDelayMs?: number;
+    concurrency?: number;
+    /** The mock agent writes its PID here. */
+    pidFile?: string;
+  } = {},
 ): ProbeRig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 5 });
@@ -50,6 +61,7 @@ function probeRig(
     sink,
     connections: [],
     connects: 0,
+    connected: [],
     fingerprint,
     probes: undefined as unknown as HarnessProbes,
   };
@@ -65,18 +77,27 @@ function probeRig(
     cwd: () => dir,
     fingerprint: () => fingerprint.value,
     timeoutMs: options.timeoutMs,
+    concurrency: options.concurrency,
     connections: {
+      // Like `ConnectionManager.connect`: the launch's fingerprint first, then the (slow) launch, cancellable.
       connect: async (harnessId, cwd, _forSession, _variant, opts) => {
         assert.equal(opts?.probe, true, 'probes connect as probes (no sign-in prompt)');
         r.connects++;
+        r.connected.push(harnessId);
+        opts.onLaunch?.(fingerprint.value);
         if (options.connectDelayMs)
           await new Promise((res) => setTimeout(res, options.connectDelayMs));
+        if (opts.signal?.aborted) throw new Error('Connection cancelled');
         const scenario = scenarios[harnessId];
         if (!scenario) throw new Error(`Unknown harness "${harnessId}"`);
+        const launch = mockLaunch(scenario);
         const c = await AcpConnection.start({
           harnessId,
           harnessName: 'Mock',
-          launch: mockLaunch(scenario),
+          signal: opts.signal,
+          launch: options.pidFile
+            ? { ...launch, env: { ...launch.env, MOCK_AGENT_PID_FILE: options.pidFile } }
+            : launch,
           processCwd: cwd,
           preferV2: false,
           clientInfo: { name: 'test', title: 'Test', version: '0' },
@@ -191,20 +212,71 @@ suite('Harness probes (#212)', function () {
     assert.equal(rig.connects, 5, 'sync while running, launch unchanged: no second probe');
   });
 
-  test('a probe that does not finish in time fails; an agent connecting later is ended at once', async () => {
+  test('a probe that times out before its agent is launched launches nothing', async () => {
     rig = probeRig(dir, { mock: 'basic-v1' }, { timeoutMs: 20, connectDelayMs: 100 });
     await rig.probes.probe('mock');
     assert.match(rig.probes.get('mock').error ?? '', /no answer within/);
-    await waitFor(() => rig!.connections.length === 1, 5000, 'the late connection');
-    await waitFor(
-      () => rig!.connections.every((c) => !c.isConnected),
-      2000,
-      'the late connection was ended',
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal(rig.connections.length, 0, 'the cancelled launch never started an agent');
+    assert.ok(!rig.sink.lines.some((l) => l.includes('session/new')), 'nothing sent');
+  });
+
+  test('an agent that hangs in initialize is killed on timeout', async () => {
+    const pidFile = path.join(dir, 'agent.pid');
+    rig = probeRig(dir, { hang: 'init-hangs' }, { timeoutMs: 1500, pidFile });
+    await rig.probes.probe('hang');
+    assert.match(rig.probes.get('hang').error ?? '', /no answer within/);
+    const pid = Number(await fs.readFile(pidFile, 'utf8'));
+    assert.ok(pid > 0, 'the agent was spawned');
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await waitFor(() => !alive(), 5000, 'the initializing agent process ended');
+  });
+
+  test('disabling a harness: queued probes never launch, running ones record nothing', async () => {
+    rig = probeRig(
+      dir,
+      { a: 'basic-v1', b: 'basic-v1', c: 'basic-v1' },
+      { concurrency: 1, connectDelayMs: 150 },
     );
-    assert.ok(
-      !rig.sink.lines.some((l) => l.includes('session/new')),
-      'nothing sent after the timeout',
-    );
+    const all = rig.probes.sync(['a', 'b', 'c']);
+    await waitFor(() => rig!.connects === 1, 2000, 'a is launching');
+    await rig.probes.sync(['c']);
+    await all;
+    assert.deepEqual(rig.connected, ['a', 'c'], 'b, queued and then disabled, never launched');
+    assert.equal(rig.probes.get('a').result, undefined, 'a was disabled while it ran');
+    assert.equal(rig.probes.get('a').error, undefined);
+    assert.equal(rig.probes.get('b').result, undefined);
+    assert.ok(rig.probes.get('c').result);
+    await rig.probes.probe('b');
+    assert.deepEqual(rig.connected, ['a', 'c'], 'Retry for a disabled harness does nothing');
+  });
+
+  test('a launch change while the agent starts is probed again (the launch used is recorded)', async () => {
+    rig = probeRig(dir, { mock: 'basic-v1' }, { connectDelayMs: 150 });
+    const done = rig.probes.sync(['mock']);
+    await waitFor(() => rig!.connects === 1, 2000, 'launching');
+    rig.fingerprint.value = 'v2';
+    await done;
+    assert.equal(rig.connects, 2, 'probed again with the new launch');
+    await rig.probes.sync(['mock']);
+    assert.equal(rig.connects, 2, 'the new launch counts as probed');
+  });
+
+  test('a harness that failed, disabled and enabled again with the same launch, is probed again', async () => {
+    rig = probeRig(dir, {});
+    await rig.probes.sync(['missing']);
+    assert.ok(rig.probes.get('missing').error);
+    await rig.probes.sync([]);
+    assert.equal(rig.probes.get('missing').error, undefined, 'forgotten');
+    await rig.probes.sync(['missing']);
+    assert.equal(rig.connects, 2);
   });
 
   test("a model switch the agent answers without settings is not recorded with the previous model's", async () => {
@@ -386,5 +458,73 @@ suite('New Session settings fields (#212)', () => {
       chosenOptions({ result: legacy, start: [], edited: new Map([['fast', 'true']]) }),
       [{ configId: 'fast', value: true }],
     );
+  });
+
+  test('a preset value the chosen model does not offer is left out; options the probe never saw pass on', () => {
+    const start = [
+      { configId: 'effort', value: 'max' },
+      { configId: 'unknown', value: 'x' },
+    ];
+    const haiku: HarnessProbeResult = {
+      ...result,
+      byModel: {
+        ...result.byModel,
+        haiku: [
+          select('model', 'model', 'haiku', ['opus', 'sonnet', 'haiku']),
+          select('mode', 'mode', 'ask', ['ask', 'plan']),
+        ],
+      },
+      options: result.options.map((o) =>
+        o.id === 'model' ? select('model', 'model', 'opus', ['opus', 'sonnet', 'haiku']) : o,
+      ),
+    };
+    assert.deepEqual(
+      chosenOptions({ result: haiku, start, edited: new Map([['model', 'haiku']]) }),
+      [
+        { configId: 'model', value: 'haiku' },
+        { configId: 'unknown', value: 'x' },
+      ],
+    );
+    assert.deepEqual(chosenOptions({ result: haiku, start, edited: new Map() }), [
+      { configId: 'effort', value: 'max' },
+      { configId: 'unknown', value: 'x' },
+    ]);
+  });
+});
+
+suite('Harness probe interactions and saved settings (#212)', () => {
+  test('probes decline permission and elicitation requests without asking', async () => {
+    const lines: string[] = [];
+    const broker = new ProbeInteractionBroker((m) => lines.push(m));
+    assert.deepEqual(
+      await broker.requestPermission({
+        sessionId: 's',
+        title: 'Run ls',
+        options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }],
+        raw: {},
+      }),
+      { outcome: 'cancelled' },
+    );
+    assert.deepEqual(await broker.elicit({ message: 'Name?', mode: 'form', raw: {} }), {
+      action: 'decline',
+    });
+    assert.equal(lines.length, 2, 'both recorded');
+  });
+
+  test('the settings a session started with are read back from its record, malformed entries dropped', () => {
+    const record = {
+      startConfigOptions: [
+        { configId: 'model', value: 'sonnet' },
+        { configId: 'fast', value: true },
+        { configId: 1, value: 'x' },
+        { configId: 'n', value: 3 },
+        null,
+      ],
+    } as unknown as SessionRecord;
+    assert.deepEqual(recordStartConfig(record), [
+      { configId: 'model', value: 'sonnet' },
+      { configId: 'fast', value: true },
+    ]);
+    assert.equal(recordStartConfig({} as SessionRecord), undefined);
   });
 });

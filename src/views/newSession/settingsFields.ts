@@ -120,14 +120,30 @@ export function settingsFields(input: SettingsInput): SettingField[] {
   }));
 }
 
+/** Every config id the probe saw with any model; legacy modes also answer to `mode` (the presets' name). */
+function knownIds(result: HarnessProbeResult): Set<string> {
+  const ids = new Set<string>();
+  for (const list of [result.options, ...Object.values(result.byModel ?? {})])
+    for (const o of list) ids.add(o.id);
+  if (result.modes) {
+    ids.add(LEGACY_MODE_OPTION_ID);
+    ids.add('mode');
+  }
+  return ids;
+}
+
 /**
- * What the session starts with: every value that differs from the agent's own, and every value the harness
- * defaults or the preset set (so a value changed back to the agent's own still replaces the preset's), in field
- * order (model first).
+ * The complete config option list the session starts with (it replaces the defaults' and preset's, #212): in field
+ * order (model first) every value that differs from the agent's own, and every value the defaults or preset set
+ * (so a value changed back to the agent's own still replaces the preset's). Then the defaults' and preset's entries
+ * for options the probe never saw (passed on as before). Entries for options the chosen model does not offer (an
+ * effort for a model without one) are left out: agents with initial options may refuse the whole session.
  */
 export function chosenOptions(input: SettingsInput): InitialConfigOption[] {
-  return resolve(input).flatMap(({ option, value, agentValue }) => {
+  const shown = resolve(input).flatMap(({ option, value, agentValue }) => {
     if (value === agentValue && startValue(input.start, option) === undefined) return [];
     return [{ configId: option.id, value: option.type === 'boolean' ? value === 'true' : value }];
   });
+  const known = knownIds(input.result);
+  return [...shown, ...input.start.filter((o) => !known.has(o.configId))];
 }

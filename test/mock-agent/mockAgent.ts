@@ -9,7 +9,7 @@
  * echoed back as `agent_message_chunk` text (`permission:<optionId>`, `read:<content>`, …) so tests can check them.
  * Strings in steps may use `${cwd}` and `${sessionId}`.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -161,6 +161,8 @@ export interface Scenario {
   resumeError?: string | undefined;
   /** Ignores `session/cancel`: a prompt waiting for a cancel never ends (an agent that hangs, #29). */
   ignoreCancel?: boolean | undefined;
+  /** #212: never answers `initialize` (v1): an agent that hangs while starting. */
+  initializeHangs?: boolean | undefined;
 }
 
 const scenarioPath = process.argv[2];
@@ -170,6 +172,9 @@ if (!scenarioPath) {
 }
 const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8')) as Scenario;
 if (scenario.stderr) process.stderr.write(`${scenario.stderr}\n`);
+// #212: tests that must see whether the process ended read its PID from here.
+const pidFile = process.env['MOCK_AGENT_PID_FILE'];
+if (pidFile) writeFileSync(pidFile, String(process.pid));
 
 const sessions = new Map<
   string,
@@ -690,7 +695,8 @@ function afterSetup(
 
 const v1Agent = v1
   .agent({ name: 'mock-agent-v1' })
-  .onRequest(v1.methods.agent.initialize, () => ({
+  .onRequest(v1.methods.agent.initialize, async () => ({
+    ...(scenario.initializeHangs ? await new Promise<never>(() => undefined) : {}),
     protocolVersion: scenario.misreportVersion ? 2 : 1,
     agentInfo: scenario.agentInfo ?? { name: 'mock-agent', title: 'Mock Agent', version: '1.0.0' },
     agentCapabilities: v1Capabilities(),

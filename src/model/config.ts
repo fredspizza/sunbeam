@@ -1,5 +1,10 @@
 import { toText } from '../util/text';
-import { type ConfigCategory, type ConfigOption, type SessionNode } from './types';
+import {
+  type ConfigCategory,
+  type ConfigOption,
+  type SessionNode,
+  type SessionRecord,
+} from './types';
 
 /** Synthetic option ID used when legacy session modes stand in for a `mode` config option. */
 export const LEGACY_MODE_OPTION_ID = '__legacy_mode';
@@ -97,4 +102,19 @@ export function nextMode(node: SessionNode): { optionId: string; value: string }
   const at = choices.findIndex((c) => c.value === toText(currentValue));
   const next = choices[(at + 1) % choices.length];
   return next && { optionId: id, value: next.value };
+}
+
+/** #212: the settings a session was started with from New Session, if well-formed (records come from storage). */
+export function recordStartConfig(
+  record: SessionRecord,
+): { configId: string; value: string | boolean }[] | undefined {
+  const raw: unknown = record.startConfigOptions;
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap((o: unknown) => {
+    if (typeof o !== 'object' || o === null) return [];
+    const { configId, value } = o as Record<string, unknown>;
+    return typeof configId === 'string' && (typeof value === 'string' || typeof value === 'boolean')
+      ? [{ configId, value }]
+      : [];
+  });
 }

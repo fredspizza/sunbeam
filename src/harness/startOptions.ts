@@ -173,17 +173,14 @@ export function resolveStartOptions(
 }
 
 /**
- * #212: the start options with the values chosen in New Session. The chosen ones come first, in their order (model
- * before effort); the defaults' and preset's options for other ids follow.
+ * #212: the start options with the settings chosen in New Session. `chosen` is the complete list of config options
+ * to start with (the form already merged the defaults and preset into it, and dropped what the chosen model does not
+ * offer), so it replaces theirs; `_meta` and startup commands stay. Undefined: the defaults and preset as they are.
  */
 export function withChosenOptions(
   options: StartOptions,
   chosen: readonly InitialConfigOption[] | undefined,
 ): StartOptions {
-  if (!chosen?.length) return options;
-  const ids = new Set(chosen.map((o) => o.configId));
-  return {
-    ...options,
-    configOptions: [...chosen, ...options.configOptions.filter((o) => !ids.has(o.configId))],
-  };
+  if (chosen === undefined) return options;
+  return { ...options, configOptions: [...chosen] };
 }

@@ -63,6 +63,11 @@ export interface AcpConnectionOptions {
   broker: () => InteractionBroker;
   logger: Logger;
   authHandler?: AuthHandler | undefined;
+  /**
+   * #212: ends the start (and the agent process, also while it initializes) when aborted; `start` then rejects.
+   * A connection that started is not affected.
+   */
+  signal?: AbortSignal | undefined;
 }
 
 interface SessionEntry extends SessionRoots {
@@ -116,18 +121,33 @@ export class AcpConnection {
 
   /** Spawns the agent and initializes it (negotiating v2 → v1 when requested). */
   static async start(options: AcpConnectionOptions): Promise<AcpConnection> {
+    const { signal } = options;
+    if (signal?.aborted) throw new Error('Connection cancelled');
     const c = new AcpConnection(options);
+    // Aborting kills the process, so an `initialize` that never answers ends too (the early-exit race rejects).
+    const abort = () => {
+      c.dispose();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       await c.connect(options.preferV2 ? 2 : 1);
+      if (signal?.aborted) throw new Error('Connection cancelled');
     } catch (err) {
-      c.options.trafficLog.note(`Connection failed: ${errorMessage(err)}`, 'error');
+      c.options.trafficLog.note(
+        `Connection failed: ${signal?.aborted ? 'cancelled' : errorMessage(err)}`,
+        'error',
+      );
       c.dispose();
-      throw err;
+      throw signal?.aborted ? new Error('Connection cancelled') : err;
+    } finally {
+      signal?.removeEventListener('abort', abort);
     }
     return c;
   }
 
   private async connect(version: ProtocolVersion): Promise<void> {
+    // Disposed while starting (cancelled, #212): never spawn again (e.g. the v2 → v1 retry).
+    if (this.disposed) throw new Error('Connection cancelled');
     const log = this.options.trafficLog;
     const { launch, processCwd } = this.options;
     log.note(

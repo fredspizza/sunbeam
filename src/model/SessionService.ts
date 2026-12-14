@@ -29,7 +29,7 @@ import {
 import { type McpServerSpec, type SessionRoots } from '../acp/types';
 import { filterBySupport, type SkippedMcpServer } from '../mcp/mcpServers';
 import { type ResolvedMcpServers } from '../mcp/resolveMcpServers';
-import { LEGACY_MODE_OPTION_ID } from './config';
+import { LEGACY_MODE_OPTION_ID, recordStartConfig } from './config';
 import {
   cacheSnapshot,
   DEFAULT_TRANSCRIPT_CACHE_ITEMS,
@@ -144,19 +144,6 @@ interface ConnectionProvider {
 }
 
 type LaunchVariant = NonNullable<SessionRecord['launchVariant']>;
-
-/** #212: the settings chosen in New Session, if well-formed (records come from storage). */
-function startConfigOf(record: SessionRecord): InitialConfigOption[] | undefined {
-  const raw: unknown = record.startConfigOptions;
-  if (!Array.isArray(raw)) return undefined;
-  return raw.filter(
-    (o): o is InitialConfigOption =>
-      typeof o === 'object' &&
-      o !== null &&
-      typeof (o as InitialConfigOption).configId === 'string' &&
-      ['string', 'boolean'].includes(typeof (o as InitialConfigOption).value),
-  );
-}
 
 /** #150: the recorded implementation of a record, if well-formed (records come from storage). */
 function launchVariantOf(record: SessionRecord): LaunchVariant | undefined {
@@ -481,8 +468,13 @@ export class SessionService {
       start.configOptions,
     );
     // #212: a legacy mode chosen in New Session is no config option: it is set once the session exists.
+    // A chosen legacy mode is the final word on the mode: a preset's `mode` (the same setting under the presets'
+    // name) is neither sent in `session/new` nor applied before it.
     const legacyMode = opts.configOptions.filter((o) => o.configId === LEGACY_MODE_OPTION_ID);
-    const initialOptions = opts.configOptions.filter((o) => o.configId !== LEGACY_MODE_OPTION_ID);
+    const initialOptions = opts.configOptions.filter(
+      (o) =>
+        o.configId !== LEGACY_MODE_OPTION_ID && !(legacyMode.length > 0 && o.configId === 'mode'),
+    );
     const instructions = this.agentInstructionsFor(harnessId, connection);
     // The built-in MCP server learns the session's id once `session/new` answers.
     const created: { id?: string } = {};
@@ -1113,7 +1105,7 @@ export class SessionService {
           presetId: old.startPresetId,
           title: old.titleOverride,
           delegate: delegateOf(old),
-          configOptions: startConfigOf(old),
+          configOptions: recordStartConfig(old),
         },
       );
     } catch (err) {

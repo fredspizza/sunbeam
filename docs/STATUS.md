@@ -524,10 +524,10 @@ speed / model config / other options and the agent's name and version in Manage 
   other; legacy modes stand in for a missing mode option) and `chosenOptions` the plan's `configOptions`.
   `NewSessionFormModel` keeps the user's choices, cleared when the harness or preset changes; the view has
   `settings` and `settingsNote`. The form re-renders when a probe starts or ends.
-- **Session start (`SessionService`):** `startSession(…, { configOptions })` puts the chosen options first and
-  drops the preset's entries for the same ids (`withChosenOptions`). A legacy mode is never sent in `session/new`;
-  it is set with `session/set_mode` after creation. The choice is kept on the record (`startConfigOptions`) for the
-  #152 fresh start.
+- **Session start (`SessionService`):** `startSession(…, { configOptions })`: the form's list is complete and
+  replaces the defaults' and preset's config options (`withChosenOptions`; `_meta` and commands stay). A legacy mode
+  is never sent in `session/new` (nor a preset `mode` next to it); it is set with `session/set_mode` after creation.
+  The choice is kept on the record (`startConfigOptions`) for the #152 fresh start.
 - **Manage Harnesses:** the row shows `· <agent title> <version>` from the last probe.
 - Own decisions:
   - Probe sessions get no MCP servers and no agent instructions (fast, no side effects).
@@ -545,6 +545,23 @@ speed / model config / other options and the agent's name and version in Manage 
   - A model is recorded only when the agent reported options for it (their model value is the chosen one); else the
     form uses the default options for it.
   - Cached results are validated in depth (options, choices, per-model lists, modes, agent info).
+- Review fixes, second round (PR #214):
+  - Cancellation reaches the launch: `ConnectionManager.connect(…, { signal })` and `AcpConnection.start` end the
+    agent process when aborted, also while it initializes (a timed-out probe no longer leaks an agent stuck in
+    `initialize`); a disposed connection never spawns again (v2 → v1 retry).
+  - `sync` records the enabled harnesses: a queued probe of a harness disabled meanwhile never launches, a running
+    one is aborted and records nothing, and Retry for a disabled harness does nothing.
+  - The fingerprint recorded is the one of the definition the launch used (`onLaunch`, read by `connect` before it
+    prepares the launch); a change during the launch is probed again when the probe ends.
+  - Everything about a removed harness is forgotten (also errors and fingerprints of harnesses that never succeeded),
+    so enabling it again probes it.
+  - Probes have their own broker (`ProbeInteractionBroker`): permission requests are cancelled and elicitations
+    declined, logged, never shown.
+  - The form's config list is complete: values the chosen model does not offer are left out (they could make an agent
+    with initial options refuse the session); preset entries for options the probe never saw pass on. A chosen
+    legacy mode drops the preset's `mode`.
+  - "New session from this one" falls back to the record's `startConfigOptions` (`recordStartConfig`) for sessions
+    restored disconnected, overlaid with live values.
 - **Tests:** unit tests in `test/unit/harnessProbe.test.ts` (per-model options, close and process end, cache,
   failures, sign-in, fingerprint sync, Retry while running, timeout; fields and chosen options),
   `newSessionForm.test.ts` (settings, preset prefill, notes, replaced session) and `startOptions.test.ts` (chosen over

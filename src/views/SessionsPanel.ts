@@ -13,7 +13,13 @@ import { type WorktreeService } from '../git/WorktreeService';
 import { type HarnessRegistry, showLaunchError } from '../harness/HarnessRegistry';
 import { type HarnessProbes } from '../model/harnessProbe';
 import { type KeyValueStore } from '../model/persistence';
-import { getConfig, getOtherConfig, LEGACY_MODE_OPTION_ID, type ConfigView } from '../model/config';
+import {
+  getConfig,
+  getOtherConfig,
+  LEGACY_MODE_OPTION_ID,
+  recordStartConfig,
+  type ConfigView,
+} from '../model/config';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
 import { turnActive } from '../model/stateDeriver';
@@ -94,16 +100,21 @@ export interface SessionsPanelDeps {
   delegates?: { cancel(id: string): Promise<void> } | undefined;
 }
 
-/** #212: a session's select and boolean settings (and legacy mode) as config id → value. */
+/**
+ * #212: a session's settings as config id → value: what it was started with (persisted, so a session restored
+ * disconnected after a reload still has them), overlaid with the live select and boolean values and legacy mode.
+ */
 function currentSettings(session: SessionLive): { configId: string; value: string | boolean }[] {
-  const out: { configId: string; value: string | boolean }[] = session.configOptions.flatMap((o) =>
-    (o.type === 'select' && typeof o.currentValue === 'string') ||
-    (o.type === 'boolean' && typeof o.currentValue === 'boolean')
-      ? [{ configId: o.id, value: o.currentValue }]
-      : [],
-  );
-  if (session.modes) out.push({ configId: LEGACY_MODE_OPTION_ID, value: session.modes.current });
-  return out;
+  const values = new Map<string, string | boolean>();
+  for (const o of recordStartConfig(session.record) ?? []) values.set(o.configId, o.value);
+  for (const o of session.configOptions)
+    if (
+      (o.type === 'select' && typeof o.currentValue === 'string') ||
+      (o.type === 'boolean' && typeof o.currentValue === 'boolean')
+    )
+      values.set(o.id, o.currentValue);
+  if (session.modes) values.set(LEGACY_MODE_OPTION_ID, session.modes.current);
+  return [...values].map(([configId, value]) => ({ configId, value }));
 }
 
 /** A command argument: a tree element (menus), a session id (internal calls) or nothing (palette, keys). */

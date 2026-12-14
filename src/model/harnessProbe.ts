@@ -61,7 +61,14 @@ interface ProbeConnector {
     sessionCwd: string,
     forSession?: string,
     variant?: undefined,
-    options?: { skipReadyWait?: boolean; probe?: boolean },
+    options?: {
+      skipReadyWait?: boolean;
+      probe?: boolean;
+      /** Ends the start, and the agent process even while it initializes. */
+      signal?: AbortSignal;
+      /** The fingerprint of the definition the launch uses (`launchFingerprint`). */
+      onLaunch?: (fingerprint: string | undefined) => void;
+    },
   ): Promise<AcpConnection>;
 }
 
@@ -165,22 +172,24 @@ function readCache(raw: unknown): Map<string, HarnessProbeResult> {
 
 class TimeoutError extends Error {}
 
-/** What a probe's task gets from `withTimeout`. */
-interface ProbeRun {
-  /** The agent is connected (ended at once when the probe already timed out). */
-  onConnected(connection: AcpConnection): void;
-  /** The probe timed out or the service was disposed: stop before the next request. */
-  cancelled(): boolean;
+/** A running probe of a harness. */
+interface RunningProbe {
+  /** Asked for again while it ran (Retry): run once more when it ends. */
+  again: boolean;
+  done: Promise<void>;
+  /** Ends the current attempt (timeout, the harness was disabled or removed, dispose). */
+  controller?: AbortController | undefined;
 }
 
 /** Runs and caches harness probes. */
 export class HarnessProbes {
   private readonly results: Map<string, HarnessProbeResult>;
   private readonly errors = new Map<string, string>();
-  /** Running probes, with whether another one was asked for meanwhile. */
-  private readonly running = new Map<string, { again: boolean; done: Promise<void> }>();
-  /** The fingerprint each harness was last probed with. */
+  private readonly running = new Map<string, RunningProbe>();
+  /** The launch fingerprint each harness was last probed with (as the launch used it). */
   private readonly probedWith = new Map<string, string | undefined>();
+  /** The harnesses that may be probed (the last `sync`); undefined until the first one: any harness. */
+  private enabled: Set<string> | undefined;
   private readonly limiter: Limiter;
   private readonly emitter = new Emitter<string>();
   /** Fires with the harness id when its probe state changed. */
@@ -190,6 +199,11 @@ export class HarnessProbes {
   /** A method, not a field read: the flag changes while a probe awaits (no narrowing). */
   private isStopped(): boolean {
     return this.disposed;
+  }
+
+  /** Whether `harnessId` may be probed now (enabled at the last `sync`, service not disposed). */
+  private allowed(harnessId: string): boolean {
+    return !this.isStopped() && (this.enabled === undefined || this.enabled.has(harnessId));
   }
 
   constructor(private readonly options: HarnessProbesOptions) {
@@ -207,19 +221,27 @@ export class HarnessProbes {
   }
 
   /**
-   * Probes the harnesses whose launch changed since their last probe (all of them the first time), and drops the
-   * cached results of harnesses no longer listed.
+   * `harnessIds` are the enabled harnesses. Probes those whose launch changed since their last probe (all of them
+   * the first time). Everything about the others is forgotten (cached result, error, fingerprint) and their running
+   * or queued probes end without launching or recording anything.
    */
   sync(harnessIds: readonly string[]): Promise<void> {
     const wanted = new Set(harnessIds);
+    this.enabled = wanted;
     let dropped = false;
-    for (const id of [...this.results.keys()])
-      if (!wanted.has(id)) {
-        this.results.delete(id);
-        this.errors.delete(id);
-        this.probedWith.delete(id);
-        dropped = true;
-      }
+    const tracked = new Set([
+      ...this.results.keys(),
+      ...this.errors.keys(),
+      ...this.probedWith.keys(),
+      ...this.running.keys(),
+    ]);
+    for (const id of tracked) {
+      if (wanted.has(id)) continue;
+      if (this.results.delete(id)) dropped = true;
+      this.errors.delete(id);
+      this.probedWith.delete(id);
+      this.running.get(id)?.controller?.abort();
+    }
     if (dropped) void this.persist();
     return Promise.all(
       harnessIds
@@ -233,21 +255,25 @@ export class HarnessProbes {
     ).then(() => undefined);
   }
 
-  /** Probes the harness now (Retry); a probe already running runs once more when it ends. */
+  /**
+   * Probes the harness now (Retry); a probe already running runs once more when it ends. A harness that is not
+   * enabled is not probed.
+   */
   probe(harnessId: string): Promise<void> {
+    if (!this.allowed(harnessId)) return Promise.resolve();
     const current = this.running.get(harnessId);
     if (current) {
       current.again = true;
       return current.done;
     }
-    const entry = { again: false, done: Promise.resolve() };
-    entry.done = this.run(harnessId, entry);
+    const entry: RunningProbe = { again: false, done: Promise.resolve() };
     this.running.set(harnessId, entry);
+    entry.done = this.run(harnessId, entry);
     this.emitter.fire(harnessId);
     return entry.done;
   }
 
-  private async run(harnessId: string, entry: { again: boolean }): Promise<void> {
+  private async run(harnessId: string, entry: RunningProbe): Promise<void> {
     const { logger } = this.options;
     let used: string | undefined;
     // Set by `probe()` while this one awaits (a function call, so it is not narrowed to the reset value).
@@ -256,14 +282,17 @@ export class HarnessProbes {
       for (;;) {
         entry.again = false;
         await this.limiter.run(async () => {
-          if (this.isStopped()) return;
-          // Updated once connected (the registry may load meanwhile); a probe that fails earlier keeps this one.
+          // Queued behind other probes: the harness may have been disabled meanwhile.
+          if (!this.allowed(harnessId)) return;
+          const controller = new AbortController();
+          entry.controller = controller;
+          // Replaced by the fingerprint of the definition the launch actually used (`onLaunch`).
           used = this.options.fingerprint(harnessId);
           try {
-            const result = await this.withTimeout(harnessId, (run) =>
-              this.gather(harnessId, run, (fp) => (used = fp)),
+            const result = await this.withTimeout(harnessId, controller, (signal) =>
+              this.gather(harnessId, signal, (fp) => (used = fp)),
             );
-            if (this.isStopped()) return;
+            if (!this.allowed(harnessId) || controller.signal.aborted) return;
             this.results.set(harnessId, result);
             this.errors.delete(harnessId);
             logger.info(
@@ -272,14 +301,19 @@ export class HarnessProbes {
             );
             await this.persist();
           } catch (err) {
-            if (this.isStopped()) return;
+            if (!this.allowed(harnessId)) return;
             this.errors.set(harnessId, errorMessage(err));
             logger.info(`Probing ${harnessId} failed: ${errorMessage(err)}`);
+          } finally {
+            entry.controller = undefined;
           }
-          this.probedWith.set(harnessId, used);
+          if (this.allowed(harnessId)) this.probedWith.set(harnessId, used);
         });
-        // A settings change while the probe ran: probe again with the new launch.
-        if (this.isStopped() || !(askedAgain() || this.options.fingerprint(harnessId) !== used))
+        // A launch change while the probe ran (also during the launch itself): probe again with the new launch.
+        if (
+          !this.allowed(harnessId) ||
+          !(askedAgain() || this.options.fingerprint(harnessId) !== used)
+        )
           break;
       }
     } finally {
@@ -289,61 +323,73 @@ export class HarnessProbes {
   }
 
   /**
-   * Runs `task` with the probe timeout. On timeout the agent is ended at once, also when it connects only later, and
-   * the task stops at its next step (`run.cancelled`).
+   * Runs `task` with the probe timeout. On timeout (or another abort of `controller`) the task's `signal` aborts:
+   * `connect` ends the agent process even while it initializes, and the task stops before its next request.
    */
-  private async withTimeout<T>(harnessId: string, task: (run: ProbeRun) => Promise<T>): Promise<T> {
-    let connection: AcpConnection | undefined;
-    let timedOut = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  private async withTimeout<T>(
+    harnessId: string,
+    controller: AbortController,
+    task: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const ms = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        connection?.dispose();
-        reject(new TimeoutError(`no answer within ${Math.round(ms / 1000)} s`));
-      }, ms);
+    const { signal } = controller;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ms);
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => {
+        reject(
+          timedOut
+            ? new TimeoutError(`no answer within ${Math.round(ms / 1000)} s`)
+            : new Error('probe stopped'),
+        );
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
     });
-    const work = task({
-      onConnected: (c) => {
-        connection = c;
-        if (timedOut) c.dispose();
-      },
-      cancelled: () => timedOut || this.isStopped(),
-    });
-    // After a timeout the task still settles (its agent is gone); nobody waits for it.
+    aborted.catch(() => undefined);
+    const work = task(signal);
+    // After an abort the task still settles (its agent is gone); nobody waits for it.
     work.catch(() => undefined);
     try {
-      return await Promise.race([work, timeout]);
+      return await Promise.race([work, aborted]);
     } catch (err) {
       if (err instanceof TimeoutError) this.options.logger.info(`Probing ${harnessId} timed out`);
       throw err;
     } finally {
       clearTimeout(timer);
+      if (onAbort) signal.removeEventListener('abort', onAbort);
     }
   }
 
   /** Starts the agent, opens the probe session, switches through the models, then closes it. */
   private async gather(
     harnessId: string,
-    run: ProbeRun,
+    signal: AbortSignal,
     usedFingerprint: (fp: string | undefined) => void,
   ): Promise<HarnessProbeResult> {
     const { connections, logger } = this.options;
     const cwd = this.options.cwd();
     const connection = await connections.connect(harnessId, cwd, undefined, undefined, {
       probe: true,
+      signal,
+      onLaunch: usedFingerprint,
     });
-    // Read after the launch was prepared (the registry may have loaded while connecting).
-    usedFingerprint(this.options.fingerprint(harnessId));
-    run.onConnected(connection);
+    // An abort from now on ends the agent at once (pending requests fail with it).
+    const end = () => {
+      connection.dispose();
+    };
+    signal.addEventListener('abort', end, { once: true });
     /** Every step checks first: a timed-out or stopped probe sends nothing more. */
     const step = () => {
-      if (run.cancelled()) throw new Error('probe stopped');
+      if (signal.aborted || this.isStopped()) throw new Error('probe stopped');
     };
     try {
       step();
     } catch (err) {
+      signal.removeEventListener('abort', end);
       connection.dispose();
       throw err;
     }
@@ -421,6 +467,7 @@ export class HarnessProbes {
       };
     } finally {
       updates.dispose();
+      signal.removeEventListener('abort', end);
       await endProbe(connection, sessionId);
     }
   }
@@ -435,6 +482,7 @@ export class HarnessProbes {
 
   dispose(): void {
     this.disposed = true;
+    for (const entry of this.running.values()) entry.controller?.abort();
     this.emitter.dispose();
   }
 }
