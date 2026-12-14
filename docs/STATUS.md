@@ -548,12 +548,19 @@ findings from the #134 review:
   no run to cancel (Escape on the QuickPick does). `ScriptedPrompter.pickWith` may return a promise, so a test can
   look at the UI while a QuickPick is open.
 - **Review fixes (same PR):** the debounced setting prune, line-anchored result markers, the prune chain's catch,
-  the webview's own lock on the click, and Close / Delete routed to the temporary row's Cancel / Delete.
+  the webview's own lock on the click, and Close / Delete routed to the temporary row's Cancel / Delete. Second round:
+  - A prune while `pruneSoon` waits (e.g. a run that ends while the cap is being typed) is left to that pending
+    prune, so it never reads a value the user only passed through.
+  - The Markdown formatting buttons and Cmd+B / Cmd+I are disabled while Improve has the editor locked, because
+    `runAction` dispatches changes that read-only doesn't stop. Preview and Dictate keep their own rules.
+  - `keep` is untrusted (user JSON): `isValidTemporaryKeep` accepts only integers from 0 to 100. Any other value is
+    logged and nothing is pruned. Before, a string became `NaN` in `temporaryToForget`, which forgot every closed
+    session.
 - **Tests:** unit `temporarySessions.test.ts` (nested markers, a preamble that mentions the tag, the running
-  description, a lowered cap applied by overlapping prunes, a cap that passes through a lower value while it changes,
-  a failed prune followed by a working one); integration `temporarySessions.test.ts` (the editor is locked during the
-  target pick and unlocked after a cancel; palette Rename and Archive leave a temporary session alone, Close leaves an
-  ended one, Delete asks the temporary row's question).
+  description, a lowered cap applied by overlapping prunes, a run ending while the cap settles, malformed caps, a
+  failed prune followed by a working one); integration `temporarySessions.test.ts` (the editor is locked during the
+  target pick, with the formatting buttons disabled, and unlocked after a cancel; palette Rename and Archive leave a
+  temporary session alone, Close leaves an ended one, Delete asks the temporary row's question).
 
 ## #213 — Harness probe checked with real agents ✅
 

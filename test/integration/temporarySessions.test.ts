@@ -273,6 +273,14 @@ suite('Temporary sessions (integration, #134)', function () {
     let lockedDuringPick = false;
     prompter.pickWith = async () => {
       await waitFor(() => editor()?.readOnly === true, 5000, 'locked during the pick');
+      await waitFor(
+        () =>
+          editor()
+            ?.toolbar.filter((b) => b.action !== 'preview' && b.action !== 'dictate')
+            .every((b) => b.disabled) === true,
+        5000,
+        'formatting buttons disabled during the pick',
+      );
       lockedDuringPick = true;
       return undefined;
     };
@@ -283,6 +291,10 @@ suite('Temporary sessions (integration, #134)', function () {
     });
     await waitFor(() => lockedDuringPick, 10_000, 'target pick');
     await waitFor(() => editor()?.readOnly === false, 5000, 'unlocked after cancel');
+    assert.ok(
+      editor()?.toolbar.every((b) => !b.disabled),
+      'formatting buttons enabled again',
+    );
     assert.equal(editor()?.text, 'fix login');
     assert.equal(cards(origin).length, 1, 'no run');
 

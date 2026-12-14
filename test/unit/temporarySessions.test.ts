@@ -9,7 +9,12 @@ import { TrafficLog } from '../../src/acp/TrafficLog';
 import { RecordPersistence, TranscriptCache } from '../../src/model/persistence';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
-import { lastReply, TemporarySessions, temporaryToForget } from '../../src/model/TemporarySessions';
+import {
+  isValidTemporaryKeep,
+  lastReply,
+  TemporarySessions,
+  temporaryToForget,
+} from '../../src/model/TemporarySessions';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
 import { transcriptForPrompt } from '../../src/model/transcriptText';
 import {
@@ -188,7 +193,7 @@ interface TempRig {
 function tempRig(
   kv: Map<string, unknown>,
   cacheDir: string,
-  keep: number | (() => number) = 10,
+  keep: number | (() => unknown) = 10,
 ): TempRig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -460,8 +465,30 @@ suite('Temporary sessions: runs (#134, mock agent)', function () {
     assert.ok(r.store.getSession(origin.id), 'normal sessions are never pruned');
   });
 
-  test('a cap that is still changing applies only once it settles; a failed prune does not stop later ones (#139)', async () => {
-    let keep: () => number = () => 3;
+  test('a cap that is still changing applies only once it settles, also for a run that ends meanwhile (#139)', async () => {
+    let keep: () => unknown = () => 3;
+    r = tempRig(kv, path.join(dir, '.cache'), () => keep());
+    const origin = await r.service.startSession('temp-no-marker', dir);
+    const run = () => r!.temps.start(request(origin.id, 'temp-review', 'review')).done;
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await run()).tempId!);
+    const { store } = r;
+    const kept = () => ids.map((id) => store.getSession(id) !== undefined);
+
+    // The Settings editor passes through 1 while the cap is typed: a run that ends meanwhile doesn't prune with it.
+    keep = () => 1;
+    r.temps.pruneSoon(10_000);
+    ids.push((await run()).tempId!);
+    assert.deepEqual(kept(), [true, true, true, true], 'the run end waited for the cap to settle');
+    // The next change restarts the wait; only the settled value counts.
+    keep = () => 3;
+    r.temps.pruneSoon(50);
+    await new Promise((res) => setTimeout(res, 150));
+    assert.deepEqual(kept(), [false, true, true, true], 'the settled cap applies');
+  });
+
+  test('a malformed cap forgets nothing; a failed prune does not stop later ones (#139)', async () => {
+    let keep: () => unknown = () => 3;
     r = tempRig(kv, path.join(dir, '.cache'), () => keep());
     const origin = await r.service.startSession('temp-no-marker', dir);
     const ids: string[] = [];
@@ -470,13 +497,13 @@ suite('Temporary sessions: runs (#134, mock agent)', function () {
     const { store } = r;
     const kept = () => ids.map((id) => store.getSession(id) !== undefined);
 
-    // Typing 10 → 15 in the Settings editor passes through 1: only the settled value counts.
-    keep = () => 1;
-    r.temps.pruneSoon(50);
-    keep = () => 3;
-    r.temps.pruneSoon(50);
-    await new Promise((res) => setTimeout(res, 150));
-    assert.deepEqual(kept(), [true, true, true], 'the passing value forgot nothing');
+    for (const bad of ['invalid', Number.NaN, -1, 1.5, 101, null]) {
+      keep = () => bad;
+      await r.temps.prune();
+    }
+    assert.deepEqual(kept(), [true, true, true], 'nothing forgotten');
+    assert.equal(isValidTemporaryKeep(0), true);
+    assert.equal(isValidTemporaryKeep(100), true);
 
     keep = () => {
       throw new Error('boom');
