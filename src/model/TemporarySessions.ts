@@ -22,6 +22,16 @@ import {
 /** How long `sunbeam.temporarySessions.keep` must stay unchanged before a lowered cap forgets sessions (#139). */
 const PRUNE_SETTLE_MS = 2000;
 
+/** The largest `sunbeam.temporarySessions.keep` (its `maximum` in `package.json`). */
+const MAX_TEMPORARY_KEEP = 100;
+
+/** Whether a `sunbeam.temporarySessions.keep` value (untrusted: settings are user JSON) can be used (#139). */
+export function isValidTemporaryKeep(keep: unknown): keep is number {
+  return (
+    typeof keep === 'number' && Number.isInteger(keep) && keep >= 0 && keep <= MAX_TEMPORARY_KEEP
+  );
+}
+
 /** Closed temporary sessions kept by default (setting `sunbeam.temporarySessions.keep`). */
 export const DEFAULT_TEMPORARY_KEEP = 10;
 
@@ -59,8 +69,8 @@ export interface TemporarySessionsOptions {
   store: SessionStore;
   sessions: TemporaryHost;
   logger: Logger;
-  /** Closed temporary sessions to keep (older ones are forgotten). */
-  keep?: (() => number) | undefined;
+  /** Closed temporary sessions to keep (older ones are forgotten); untrusted, see `isValidTemporaryKeep`. */
+  keep?: (() => unknown) | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -356,6 +366,9 @@ export class TemporarySessions {
    * (#139). Calls run one after the other, so overlapping ones don't forget the same session twice.
    */
   prune(): Promise<void> {
+    // The cap is still changing (#139): the pending `pruneSoon` prunes with the settled value. A run that ends now
+    // must not read a value the user only passed through while typing.
+    if (this.pruneTimer) return this.pruning;
     this.pruning = this.pruning
       .then(() => this.pruneNow())
       .catch((err: unknown) => {
@@ -379,6 +392,13 @@ export class TemporarySessions {
 
   private async pruneNow(): Promise<void> {
     const keep = this.options.keep?.() ?? DEFAULT_TEMPORARY_KEEP;
+    // Forgetting can't be undone: a malformed cap (a string, NaN, out of range) forgets nothing (#139).
+    if (!isValidTemporaryKeep(keep)) {
+      this.options.logger.warn(
+        `Ignoring sunbeam.temporarySessions.keep = ${JSON.stringify(keep)}: expected an integer from 0 to ${MAX_TEMPORARY_KEEP}; nothing pruned.`,
+      );
+      return;
+    }
     for (const id of temporaryToForget(this.options.store.topLevel(), keep)) {
       try {
         await this.options.sessions.forget(id);

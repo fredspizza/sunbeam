@@ -301,7 +301,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     store,
     sessions,
     logger: log,
-    keep: () => settings().get<number>('temporarySessions.keep', DEFAULT_TEMPORARY_KEEP),
+    // Untrusted (user JSON): `TemporarySessions` checks it before forgetting anything (#139).
+    keep: () => settings().get<unknown>('temporarySessions.keep', DEFAULT_TEMPORARY_KEEP),
   });
   // Delegate sessions (#29): another harness runs a task for a session, started by the delegation MCP tools.
   const delegates = new DelegateSessions({
