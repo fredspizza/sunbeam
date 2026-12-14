@@ -11,11 +11,22 @@ import { ScriptedPrompter } from '../support/prompter';
 const EXTENSION_ID = 'soliscode.sunbeam';
 const HARNESS = 'mock-prompts';
 const BUILTIN_NAMES = [
+  'Code review',
+  'Debug',
+  'Deep research',
+  'Grill me',
+  'Init',
+  'Learn',
+  'Recap',
   'Review branch',
   'Review commit',
   'Review file',
   'Review project',
   'Review uncommitted changes',
+  'Security review',
+  'Simplify',
+  'Ultra review',
+  'Verify',
 ];
 
 /**
@@ -93,14 +104,16 @@ suite('Prompt Library (integration, #131)', function () {
     await type('//');
     await waitFor(() => popup()?.kind === 'prompt', 5000, 'prompt list');
     assert.deepEqual(popup()!.items, BUILTIN_NAMES);
-    assert.match(popup()!.details, /Review all of the branch's changes/);
+    assert.match(popup()!.details, /Review the current changes for correctness bugs/);
     assert.match(popup()!.details, /From: Built-in/);
     await type('  //rev');
     await waitFor(() => popup()?.highlighted[0] === 'Rev', 5000, 'after spaces');
-    assert.deepEqual(popup()!.items, BUILTIN_NAMES);
+    for (const name of BUILTIN_NAMES.filter((n) => n.startsWith('Review')))
+      assert.ok(popup()!.items.includes(name), name);
     await type('//file');
-    await waitFor(() => popup()?.items.join() === 'Review file', 5000, 'by name');
-    assert.deepEqual(popup()!.highlighted, ['file']);
+    // A name match ranks first; Init (#223) matches by its description ("instructions file").
+    await waitFor(() => popup()?.items[0] === 'Review file', 5000, 'by name');
+    assert.deepEqual(popup()!.highlighted, ['file', '']);
     await type('see //file');
     await waitFor(() => popup() === undefined, 5000, 'no list after other text');
     await type('//zzz');
@@ -338,7 +351,8 @@ suite('Prompt Library (integration, #131)', function () {
       5000,
       'repository prompt listed',
     );
-    assert.deepEqual(popup()!.items, ['Review branch']);
+    // Ultra review (#223) also mentions the branch; the repository prompt replaced the built-in's entry.
+    assert.deepEqual(popup()!.items, ['Review branch', 'Ultra review']);
     assert.match(popup()!.details, /Repository/);
     await type('');
 
@@ -369,5 +383,24 @@ suite('Prompt Library (integration, #131)', function () {
     }
     await library.clearUserLibrary();
     assert.deepEqual(back, [], 'deleted prompts that came back');
+  });
+
+  test('a picked prompt is sent as resolved, even when it starts with a slash command (#223 review)', async () => {
+    const id = await api.promptLibrary.save(undefined, {
+      name: 'Literal debug',
+      description: '',
+      body: '/debug exactly as written',
+      overrides: {},
+    });
+    try {
+      const before = userPrompts().length;
+      await type('//literal debug');
+      await waitFor(() => popup()?.items[0] === 'Literal debug', 5000, 'match');
+      api.chat.testKey(sessionId, 'Enter');
+      await idle(before + 1);
+      assert.equal(userPrompts()[before], '/debug exactly as written');
+    } finally {
+      await api.promptLibrary.delete(id);
+    }
   });
 });

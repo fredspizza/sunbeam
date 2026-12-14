@@ -72,6 +72,11 @@ above are deliberate policy, not suppressions.
 - Chat spec §3 Inline limit: only cards that would show content inline are flagged (an image inside the session's
   folders, embedded image data, embedded text); other files are not, whatever their size.
 
+### 2026-12-14 — Slash commands and the Prompt Library (chat spec §4a; #223)
+
+- Chat spec §4a: built-in ids follow the slash command names; new optional built-ins for commands not every
+  harness runs; the `{{parameters}}` variable; the slash-command fallback and its setting.
+
 ### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
 
 - Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename and Archive
@@ -544,6 +549,71 @@ embedded content, image data, or text that is not an image. A 10 MB PDF, zip or 
 Implementation choices: a large image outside the folders or missing is not flagged either (it would get no thumbnail
 anyway, and its own flag says why); while the stat is pending, the block's declared size still decides. Unit test in
 `test/unit/fileCards.test.ts`.
+
+## #223 — Prompt Library: slash-command prompts and fallback ✅
+
+Branch: `feature/223-slash-command-prompts`. Decisions (user, recorded in #223 on 2026-12-14): rename built-in ids
+to the command names and match by id or name slug; the fallback setting on by default; a `{{parameters}}` variable
+(not `{{input}}`, which marks a transform and would hide the prompt from `//`), appended when unused; the issue's
+candidate list of new prompts, all optional.
+
+- **Ids (`src/prompts/builtins.ts`):** `review-uncommitted` → `review` (Codex `/review`); the other review ids
+  already matched. `RENAMED_BUILTIN_IDS` maps old ids: `parseUserLibrary` reads them as the new ones, and
+  `storedUserLibrary` writes the old ones back, so extension state keeps `review-uncommitted`. Display names are
+  unchanged, so the view, its search and the Review actions (`REVIEW_PROMPT_IDS`) behave as before.
+- **New built-ins (optional):** `code-review`, `ultrareview`, `security-review` (review turns: `{{findings}}`),
+  `simplify`, `verify`, `debug`, `init` (writes `AGENTS.md`; a `claude-agent` override writes `CLAUDE.md`), `recap`
+  (`{{transcript}}`), `deep-research`, `grill-me`, `learn`. Checked against the probe data in #223 (Claude Agent
+  0.117.1, codex-acp 2.14.1, agy 1.5.29); no new probes were run for this change.
+- **Fallback (`src/prompts/slashFallback.ts`, pure):** `parseSlashCommand` (names of word characters, `.`, `:`, `-`,
+  so paths and `//` are not commands), `commandSlug` / `nameSlug`, `fallbackPrompt` (skips advertised commands,
+  ignoring case, and transforms; built-in id first, then a name slug: repository, user, built-in) and
+  `withParameters`. `ChatPanel.submit` (composer Send and Steer, prompt editor Send) asks `slashFallback` in
+  `extension.ts`, which reads `sunbeam.prompts.slashCommandFallback` and resolves the prompt with `PromptRunner`
+  (`parameters` in `PromptUseContext`). A cancelled question (commit pick, file dialog) sends nothing and puts the
+  command back into an empty composer. The fallback is logged at info level.
+- **Small decisions (Claude):**
+  - An empty `{{parameters}}` collapses the run of blank lines it leaves, so `//Debug` reads cleanly.
+  - Only the chat panel path uses the fallback; MCP `continue` / delegation prompts and startup commands are sent as
+    given (they target the agent, not the user's typing).
+  - Until the agent's first `available_commands_update` arrives, no command counts as advertised, so a command typed
+    in that window may get the library prompt even where the agent would run it.
+  - Settings Sync with an older Sunbeam: the renamed built-in stays stored under its old id, which every version
+    knows, so an older Sunbeam neither drops the edit nor deletes it everywhere when it writes the library.
+- **Review fixes (same PR):**
+  - The renamed built-in is stored under its old id (see Ids); before, a Settings Sync round trip through an older
+    Sunbeam could delete the user's edit.
+  - The user's own prompt with an optional built-in's name replaces that built-in, as a repository prompt does
+    (`shadowedBy`, `builtinId`; "User (replaces a built-in)", "replaced by your prompt"), so users whose prompts
+    predate the new built-ins (Debug, Init, …) can still save them and reach them with `/debug`. `nameError` lets
+    the user's own prompts take an optional built-in's name, never a required one's.
+  - `ChatPanel.submit` takes the attachments before the fallback, gives them back with the command when its question
+    is cancelled, and starts sends in the order they were made (`sendOrder`; only the fallback and the start of the
+    send are chained, not the turn). The prompt editor's Send without a chat tab uses the fallback too.
+  - Empty `{{parameters}}`: `dropEmptyParameterLines` removes lines holding only the placeholder (with the blank
+    lines after them) from the body before the other variables are filled in; values such as `{{selection}}` and
+    `{{transcript}}` keep their blank lines.
+  - A unit test checks that every `RENAMED_BUILTIN_IDS` target is a built-in.
+  - Second round:
+    - A cancelled question gives the command and its attachments back through `restoreInput` (above a draft typed
+      meanwhile, images checked again) instead of `setInput(…, onlyIfEmpty)`, which dropped the command but kept the
+      chips for an unrelated draft.
+    - `/clear`, `/reset` and `/new` never fall back to a prompt of that name: Sunbeam starts a new session for them
+      (#178).
+    - One send chain per session in `ChatPanels` (`sendInOrder`), used by the chat tab and by sends without one, so
+      a send from a tab opened while a fallback question is open still goes second.
+    - `{{transcript}}` is quoted without the findings format (`withoutFindingsFormat`): a quoted review prompt made
+      Recap's prompt look like a review (`isReviewPrompt`), with finding cards on its answer.
+    - A prompt picked with `//` is sent as resolved (`submit(…, { fallback: false })`): one whose text starts with
+      `/debug` is not replaced by another prompt.
+- **Tests:** unit `slashFallback.test.ts` (parsing, slugs, id and name matching, priorities, advertised commands,
+  transforms and deleted built-ins, parameters, the built-ins' presence in `//`, the id migration);
+  `promptLibrary.test.ts` narrowed to the review and transform built-ins. Integration `review.test.ts`: against the
+  Codex-like mock (advertises `review`, `review-branch`, `review-commit`) `/review` runs natively, `/grill-me …` and
+  `/review-file …` send the library prompts with their parameters, and with the setting off `/learn …` is sent as
+  typed; against a mock without commands, a message sent while `/review-commit` asks for the commit goes after it
+  and the chip goes with the command, a cancelled question gives back the command and chip, and the prompt
+  editor's Send without a chat tab uses the fallback.
 
 ## #139 — Temporary sessions: review follow-ups ✅
 

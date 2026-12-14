@@ -69,11 +69,11 @@ suite('Prompt Library: built-ins (#131)', () => {
     const required = BUILTIN_PROMPTS.filter((p) => p.required).map((p) => p.id);
     assert.deepEqual(required.sort(), Object.values(REVIEW_PROMPT_IDS).sort());
     assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'review-project' && !p.required));
-    for (const p of BUILTIN_PROMPTS)
-      assert.ok(
-        usedVariables(p.body).includes(p.id === 'improve-prompt' ? 'input' : 'findings'),
-        p.id,
-      );
+    // The review prompts are review turns, Improve prompt a transform (the #223 command prompts: slashFallback).
+    for (const id of [...Object.values(REVIEW_PROMPT_IDS), 'review-project', 'improve-prompt']) {
+      const p = BUILTIN_PROMPTS.find((b) => b.id === id)!;
+      assert.ok(usedVariables(p.body).includes(id === 'improve-prompt' ? 'input' : 'findings'), id);
+    }
   });
 
   test('every built-in appears unedited in an empty library', () => {

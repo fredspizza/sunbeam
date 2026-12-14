@@ -397,6 +397,124 @@ suite('Code review (integration, #82)', function () {
     await api.sessions.close(id);
   });
 
+  test('slash-command fallback: unadvertised commands send the library prompt (#223)', async () => {
+    const id = await start('mock-review-codex'); // Advertises review, review-branch, review-commit.
+    api.chat.open(id);
+    // Advertised: runs natively, as typed.
+    api.chat.sendPrompt(id, '/review');
+    await agentDone(id, 1);
+    // Not advertised: the Prompt Library's Grill me, its parameters filled in.
+    api.chat.sendPrompt(id, '/grill-me the cache plan');
+    await agentDone(id, 2);
+    // Not advertised and no {{parameters}} in the body: appended after it. {{file}} is the active editor's.
+    await vscode.window.showTextDocument(vscode.Uri.file(path.join(repo, 'math.ts')));
+    api.chat.sendPrompt(id, '/review-file only the loop');
+    await agentDone(id, 3);
+    await config().update('prompts.slashCommandFallback', false, vscode.ConfigurationTarget.Global);
+    try {
+      api.chat.sendPrompt(id, '/learn caching');
+      await agentDone(id, 4);
+    } finally {
+      await config().update(
+        'prompts.slashCommandFallback',
+        undefined,
+        vscode.ConfigurationTarget.Global,
+      );
+    }
+    const sent = userPrompts(id);
+    assert.equal(sent[0], '/review');
+    assert.ok(sent[1]?.startsWith('Grill me about this plan'), sent[1]);
+    assert.ok(sent[1]?.includes('\n\nthe cache plan\n\n'), sent[1]);
+    assert.ok(sent[2]?.startsWith('Review the file `math.ts`'), sent[2]);
+    assert.ok(sent[2]?.endsWith('\n\nonly the loop'), sent[2]);
+    assert.equal(sent[3], '/learn caching', 'setting off: sent as typed');
+    await api.sessions.close(id);
+  });
+
+  test('slash-command fallback: order, attachments, a cancelled question, no chat tab (#223 review)', async () => {
+    const id = await start('mock-review-plain'); // Advertises no commands.
+    api.chat.open(id);
+    const file = vscode.Uri.file(path.join(repo, 'math.ts')).toString();
+    const rendered = () => api.chat.rendered(id);
+    await waitFor(() => rendered() !== undefined, 10_000, 'chat rendered');
+    // The commit question is open while a second message is sent: the command still goes first, with the chip.
+    let answer = (): void => undefined;
+    prompter.pickWith = (items) =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(items.find((i) => i.value === featureCommit));
+        };
+      });
+    api.chat.attach(id, { uri: file, name: 'math.ts' });
+    await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => rendered()?.attachments.length === 0, 5000, 'chip taken at once');
+    api.chat.sendPrompt(id, 'second');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(userPrompts(id).length, 0, 'the second message waits for the command');
+    answer();
+    await agentDone(id, 2);
+    const messages = api.store
+      .getSession(id)!
+      .transcript.flatMap((t) => (t.kind === 'message' && t.role === 'user' ? [t] : []));
+    assert.ok(messages[0]?.text.startsWith('Review commit `'), messages[0]?.text);
+    assert.equal(messages[0]?.attachments?.length, 1, 'the chip went with the command');
+    const second = messages[1];
+    assert.ok(second);
+    assert.equal(second.text, 'second');
+    assert.equal((second.attachments ?? []).length, 0, 'no chip');
+
+    // A cancelled question sends nothing and gives back the command and its chip, above a draft typed meanwhile.
+    let cancel = (): void => undefined;
+    prompter.pickWith = () =>
+      new Promise((resolve) => {
+        cancel = () => {
+          resolve(undefined);
+        };
+      });
+    api.chat.attach(id, { uri: file, name: 'math.ts' });
+    await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown again');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => prompter.picks.length > 0, 5000, 'commit question open');
+    api.chat.testInput(id, 'another draft');
+    await waitFor(() => rendered()?.input === 'another draft', 5000, 'draft typed');
+    cancel();
+    await waitFor(
+      () =>
+        (rendered()?.input ?? '').includes('/review-commit') &&
+        (rendered()?.input ?? '').includes('another draft') &&
+        rendered()?.attachments.length === 1,
+      5000,
+      'command and chip given back, draft kept',
+    );
+    assert.equal(userPrompts(id).length, 2, 'nothing sent');
+    // Closing the tab below drops the draft and its chip with it.
+
+    // Without a chat tab (the prompt editor's Send) the fallback applies too, and sends keep their order across
+    // the tab being opened while its question is open.
+    prompter.pickWith = (items) =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(items.find((i) => i.value === featureCommit));
+        };
+      });
+    const picksBefore = prompter.picks.length;
+    api.chat.panelFor(id)?.dispose();
+    await waitFor(() => api.chat.panelFor(id) === undefined, 5000, 'chat closed');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => prompter.picks.length > picksBefore, 5000, 'commit question open');
+    api.chat.open(id);
+    await waitFor(() => rendered() !== undefined, 10_000, 'chat reopened');
+    api.chat.sendPrompt(id, '/grill-me the plan');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(userPrompts(id).length, 2, 'the chat send waits for the earlier one');
+    answer();
+    await agentDone(id, 4);
+    assert.ok(userPrompts(id)[2]?.startsWith('Review commit `'), userPrompts(id)[2]);
+    assert.ok(userPrompts(id)[3]?.startsWith('Grill me about this plan'), userPrompts(id)[3]);
+    await api.sessions.close(id);
+  });
+
   test('Review Commit… with a typed SHA; a disconnected session is refused', async () => {
     const id = await start('mock-review-plain');
     prompter.pickWith = (items) => items.find((i) => i.value === 'enter-sha');

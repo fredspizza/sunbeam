@@ -15,6 +15,7 @@ import {
   promptForBuiltin,
   resetBuiltin,
   saveUserPrompt,
+  storedUserLibrary,
   type UserLibraryState,
   type WorkspacePromptFile,
   workspacePromptId,
@@ -157,7 +158,10 @@ export class PromptLibrary implements vscode.Disposable {
 
   private async writeUser(state: UserLibraryState): Promise<void> {
     const empty = state.prompts.length === 0 && state.deletedBuiltins.length === 0;
-    await this.deps.globalState.update(USER_LIBRARY_KEY, empty ? undefined : state);
+    await this.deps.globalState.update(
+      USER_LIBRARY_KEY,
+      empty ? undefined : storedUserLibrary(state),
+    );
     this.refresh();
   }
 

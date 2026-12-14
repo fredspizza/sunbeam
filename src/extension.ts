@@ -53,6 +53,7 @@ import { PromptRunner } from './chat/promptRunner';
 import { PromptLibrary, USER_LIBRARY_KEY } from './prompts/PromptLibrary';
 import { composerPrompts } from './prompts/presentation';
 import { transformPrompts } from './prompts/libraryModel';
+import { fallbackPrompt } from './prompts/slashFallback';
 import { PromptLibraryEditors } from './views/PromptLibraryEditors';
 import { HarnessManager } from './views/HarnessManager';
 import { QuotaView } from './views/QuotaView';
@@ -466,6 +467,22 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     usePrompt: async (id, promptId) => {
       const prompt = promptLibrary.get(promptId);
       return prompt ? promptRunner.resolve(id, prompt) : undefined;
+    },
+    slashFallback: async (id, text) => {
+      const session = store.getSession(id);
+      const enabled = vscode.workspace
+        .getConfiguration('sunbeam')
+        .get<boolean>('prompts.slashCommandFallback', true);
+      if (!session || !enabled) return undefined;
+      const match = fallbackPrompt(promptLibrary.current(), session.commands, text);
+      if (!match) return undefined;
+      log.info(
+        `Slash command fallback: ${text.trim().split(/\s/)[0] ?? ''} → "${match.prompt.name}"`,
+      );
+      const resolved = await promptRunner.resolve(id, match.prompt, {
+        parameters: match.parameters,
+      });
+      return resolved === undefined ? 'cancelled' : { text: resolved };
     },
     cancelTemporary: (runId) => temps.cancel(runId),
     testMode: context.extensionMode === vscode.ExtensionMode.Test,
