@@ -85,6 +85,11 @@ export interface HarnessDefinition {
   /** Named start options offered in New Session (#28): built-in ones, then the settings' (same id replaces). */
   startPresets?: StartPreset[] | undefined;
   /**
+   * #222: the command that starts Remote Control (continue the session from another device), offered as a checkbox
+   * in New Session. Undefined: the harness has none.
+   */
+  remoteControlCommand?: string | undefined;
+  /**
    * Overrides `sunbeam.agentInstructions` for this harness (#55); `""` turns them off. Undefined: use the
    * global setting.
    */
@@ -117,6 +122,8 @@ export interface HarnessSetting {
   startOptions?: unknown;
   /** Raw (validated by `parseStartPresets`). */
   presets?: unknown;
+  /** Raw: a string (#222); `""` turns a built-in's Remote Control checkbox off. */
+  remoteControlCommand?: unknown;
   /** Raw: a string, else ignored with a warning (#55). */
   agentInstructions?: unknown;
   /** Raw: an object of MCP servers by name (#66), parsed when a session starts. */

@@ -6,8 +6,10 @@ import { AcpConnection } from '../../src/acp/AcpConnection';
 import { TrafficLog } from '../../src/acp/TrafficLog';
 import { buildHarnessDefinitions } from '../../src/harness/resolve';
 import {
+  hasRemoteControl,
   parseStartOptions,
   parseStartPresets,
+  recordRemoteControl,
   resolveStartOptions,
   type StartOptions,
   type StartPreset,
@@ -117,7 +119,7 @@ suite('session start options (#28): settings and merging', () => {
     });
   });
 
-  test('harness definitions: built-in Remote Control preset; settings presets replace by id', () => {
+  test('harness definitions: Claude Agent has a Remote Control command; settings presets replace by id', () => {
     const warnings: string[] = [];
     const defs = buildHarnessDefinitions(
       undefined,
@@ -130,7 +132,9 @@ suite('session start options (#28): settings and merging', () => {
         {
           id: 'codex',
           presets: [{ id: 'remote-control', label: 'Mine', startupCommands: ['/x'] }],
+          remoteControlCommand: ' /rc ',
         },
+        { id: 'antigravity', remoteControlCommand: 5 },
         { id: 'custom', command: 'agent', startOptions: { meta: 'bad' }, presets: {} },
       ],
       undefined,
@@ -139,18 +143,87 @@ suite('session start options (#28): settings and merging', () => {
     const claude = defs.find((d) => d.id === 'claude-agent');
     assert.deepEqual(
       claude?.startPresets?.map((p) => p.id),
-      ['remote-control', 'plan'],
+      ['plan'],
+      '#222: no built-in Remote Control preset',
     );
-    assert.deepEqual(claude.startPresets[0]?.startupCommands, [
-      { text: '/remote-control', rerunOnReconnect: true },
-    ]);
+    assert.equal(claude.remoteControlCommand, '/remote-control');
+    assert.equal(defs.find((d) => d.id === 'codex')?.remoteControlCommand, '/rc', 'from settings');
     assert.deepEqual(claude.startDefaults?.configOptions, [{ configId: 'mode', value: 'default' }]);
     assert.equal(defs.find((d) => d.id === 'codex')?.startPresets?.[0]?.label, 'Mine');
     assert.deepEqual(defs.find((d) => d.id === 'custom')?.startPresets, []);
     assert.deepEqual(
-      warnings.map((w) => /harnesses\["custom"\]\.(\w+)/.exec(w)?.[1]),
-      ['startOptions', 'presets'],
+      warnings.map((w) => /harnesses\["([\w-]+)"\]\.(\w+)/.exec(w)?.slice(1).join('.')),
+      ['antigravity.remoteControlCommand', 'custom.startOptions', 'custom.presets'],
     );
+    const off = buildHarnessDefinitions(
+      undefined,
+      [{ id: 'claude-agent', remoteControlCommand: '' }],
+      undefined,
+      () => undefined,
+    );
+    assert.equal(off.find((d) => d.id === 'claude-agent')?.remoteControlCommand, undefined);
+  });
+
+  test('#222 Remote Control: the checkbox adds or removes the command over the preset', () => {
+    const harness = {
+      remoteControlCommand: '/remote-control',
+      startDefaults: {
+        configOptions: [],
+        startupCommands: [{ text: '/hello', rerunOnReconnect: false }],
+      },
+      startPresets: [
+        {
+          id: 'named',
+          label: 'Named',
+          configOptions: [],
+          startupCommands: [{ text: '/remote-control laptop', rerunOnReconnect: false }],
+        },
+      ],
+    };
+    const texts = (presetId: string | undefined, rc?: boolean) =>
+      resolveStartOptions(harness, presetId, rc).startupCommands;
+    assert.deepEqual(texts(undefined), [{ text: '/hello', rerunOnReconnect: false }]);
+    assert.deepEqual(texts(undefined, true), [
+      { text: '/hello', rerunOnReconnect: false },
+      { text: '/remote-control', rerunOnReconnect: true },
+    ]);
+    // The preset's own form (with a name) is kept, and runs again after reconnects.
+    assert.deepEqual(texts('named', true), [
+      { text: '/hello', rerunOnReconnect: false },
+      { text: '/remote-control laptop', rerunOnReconnect: true },
+    ]);
+    assert.deepEqual(texts('named', false), [{ text: '/hello', rerunOnReconnect: false }]);
+    assert.deepEqual(texts('named'), [
+      { text: '/hello', rerunOnReconnect: false },
+      { text: '/remote-control laptop', rerunOnReconnect: false },
+    ]);
+    // A session started with the former built-in preset keeps Remote Control; a preset of that id wins.
+    assert.ok(hasRemoteControl(resolveStartOptions(harness, 'remote-control'), '/remote-control'));
+    assert.ok(
+      !hasRemoteControl(resolveStartOptions(harness, 'remote-control', false), '/remote-control'),
+    );
+    assert.ok(
+      !hasRemoteControl(
+        resolveStartOptions(
+          {
+            ...harness,
+            startPresets: [
+              { id: 'remote-control', label: 'Mine', configOptions: [], startupCommands: [] },
+            ],
+          },
+          'remote-control',
+        ),
+        '/remote-control',
+      ),
+    );
+    // A harness without the command ignores the checkbox.
+    assert.deepEqual(resolveStartOptions({}, undefined, true).startupCommands, []);
+    assert.equal(recordRemoteControl({ startPresetId: 'remote-control' }), true);
+    assert.equal(
+      recordRemoteControl({ startPresetId: 'remote-control', startRemoteControl: false }),
+      false,
+    );
+    assert.equal(recordRemoteControl({ startPresetId: 'plan' }), undefined);
   });
 
   test('Start Options step: defaults first, then presets, with what each does', () => {
@@ -199,7 +272,7 @@ interface Rig {
 
 /** The harness id is the mock scenario name; `options` are its start options for every preset id. */
 function rig(
-  options: (presetId: string | undefined) => StartOptions,
+  options: (presetId: string | undefined, remoteControl?: boolean) => StartOptions,
   kv = new Map<string, unknown>(),
 ): Rig {
   const logger = new MemoryLogger();
@@ -228,7 +301,7 @@ function rig(
       },
       1,
     ),
-    startOptions: (_harnessId, presetId) => options(presetId),
+    startOptions: (_harnessId, presetId, remoteControl) => options(presetId, remoteControl),
     connections: {
       connect: async (harnessId, cwd, forSession) => {
         const c = await AcpConnection.start({
@@ -452,5 +525,36 @@ suite('session start options (#28): against the mock agent', function () {
     );
     const prompt = sentParams(second.sink, 'session/prompt');
     assert.deepEqual(prompt?.['prompt'], [{ type: 'text', text: '/remote-control' }]);
+  });
+
+  test('#222 Remote Control checkbox: kept on the record, runs at start and again after a reconnect', async () => {
+    const harness = { remoteControlCommand: '/remote-control' };
+    const options = (presetId: string | undefined, rc?: boolean) =>
+      resolveStartOptions(harness, presetId, rc);
+    const kv = new Map<string, unknown>();
+    const first = rig(options, kv);
+    open.push(first);
+    const node = await first.service.startSession('start-v1', dir, [], {}, { remoteControl: true });
+    assert.equal(first.store.getSession(node.id)?.record.startRemoteControl, true);
+    await first.service.runStartup(node.id, { initialPrompt: 'go' });
+    assert.deepEqual(userMessages(first.store, node.id), ['/remote-control', 'go']);
+    await first.service.dispose();
+    for (const c of first.connections) await c.shutdown();
+    open.splice(open.indexOf(first), 1);
+
+    const second = rig(options, kv);
+    open.push(second);
+    await second.service.restore();
+    assert.equal(await second.service.reconnect(node.id), 'resumed');
+    await waitFor(
+      () =>
+        sent(second.sink, 'session/prompt') === 1 &&
+        !second.store.getSession(node.id)?.promptInFlight,
+      10_000,
+      'the re-run command',
+    );
+    assert.deepEqual(sentParams(second.sink, 'session/prompt')?.['prompt'], [
+      { type: 'text', text: '/remote-control' },
+    ]);
   });
 });

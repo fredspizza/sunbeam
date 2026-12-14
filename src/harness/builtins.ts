@@ -20,6 +20,8 @@ export interface BuiltinHarness {
   registryIds: string[];
   /** Start presets offered in New Session (#28); settings presets with the same id replace them. */
   presets?: readonly StartPreset[];
+  /** #222: the command that starts Remote Control (the New Session checkbox). */
+  remoteControlCommand?: string;
   /** Default environment for the agent process: over the registry env, under the settings env. */
   env?: Readonly<Record<string, string>>;
   /** Launched instead of the registry distribution when installed (`sunbeam.harnesses` commands still win). */
@@ -36,17 +38,10 @@ export const BUILTIN_HARNESSES: readonly BuiltinHarness[] = [
     // Claude Code ≥ 2.1.337 turns its TodoWrite/Task tools off for models it does not list (the Claude 5
     // family), so the agent never sends checklist plan updates. This opts back in (#53).
     env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
-    presets: [
-      {
-        // Claude Agent ACP (≥ 0.115) serves `/remote-control [name]` itself and answers with the session URL.
-        // Remote Control ends with the agent process, so it is started again after a reconnect.
-        id: 'remote-control',
-        label: 'Remote Control',
-        description: 'Continue the session from claude.ai or the Claude app (/remote-control)',
-        configOptions: [],
-        startupCommands: [{ text: '/remote-control', rerunOnReconnect: true }],
-      },
-    ],
+    // Claude Agent ACP (≥ 0.115) serves `/remote-control [name]` itself and answers with the session URL. Remote
+    // Control ends with the agent process, so it is started again after a reconnect. #222: a New Session checkbox
+    // (it replaced the built-in "Remote Control" preset).
+    remoteControlCommand: '/remote-control',
   },
   { id: 'codex', displayName: 'Codex', icon: 'hubot', registryIds: ['codex-acp'] },
   // Replaced Gemini CLI on 2026-12-08 (user decision, overview D3). The registry has only an older binary

@@ -340,6 +340,141 @@ suite('New Session form model (#32)', () => {
   });
 });
 
+suite('New Session: Remote Control and Save as Start Option (#222)', () => {
+  const select = (id: string, category: 'model' | 'mode', current: string, values: string[]) => ({
+    id,
+    name: id,
+    category,
+    type: 'select' as const,
+    currentValue: current,
+    choices: values.map((value) => ({ value, name: value })),
+    grouped: false,
+  });
+  const result: HarnessProbeResult = {
+    harnessId: 'claude',
+    probedAt: '2026-12-14T00:00:00.000Z',
+    protocolVersion: 1,
+    options: [
+      select('model', 'model', 'opus', ['opus', 'sonnet']),
+      select('mode', 'mode', 'default', ['default', 'plan']),
+    ],
+  };
+  const rcContext: FormContext = {
+    ...context,
+    recentHarnesses: ['claude'],
+    harnesses: [
+      {
+        id: 'claude',
+        displayName: 'Claude Agent',
+        remoteControlCommand: '/remote-control',
+        startPresets: [
+          {
+            id: 'plan-rc',
+            label: 'Plan remotely',
+            configOptions: [{ configId: 'mode', value: 'plan' }],
+            meta: { a: 1 },
+            startupCommands: [
+              { text: '/hello', rerunOnReconnect: false },
+              { text: '/remote-control', rerunOnReconnect: true },
+            ],
+          },
+        ],
+      },
+      context.harnesses[1]!,
+    ],
+  };
+  const probe = (state: HarnessProbeState) => lookups({ probe: () => state });
+
+  test('the checkbox shows for harnesses with a command, follows the preset, goes into the plan', async () => {
+    const m = new NewSessionFormModel(rcContext, probe({ running: false, result }));
+    await m.init();
+    assert.equal(m.view().fields.remoteControl.visible, true);
+    assert.equal(m.view().fields.remoteControl.value, 'false');
+    assert.equal(m.toPlan().remoteControl, false);
+    await m.change('remoteControl', 'true');
+    assert.equal(m.toPlan().remoteControl, true);
+    await m.change('preset', 'plan-rc');
+    assert.equal(m.view().fields.remoteControl.value, 'true', 'the preset has it');
+    await m.change('remoteControl', 'false');
+    assert.equal(m.toPlan().remoteControl, false, 'cleared over the preset');
+    await m.change('harness', 'codex');
+    assert.equal(m.view().fields.remoteControl.visible, false, 'Codex has no command');
+    assert.equal(m.toPlan().remoteControl, undefined);
+  });
+
+  test('a replaced session started with the former built-in preset keeps Remote Control', async () => {
+    const m = new NewSessionFormModel(rcContext, probe({ running: false, result }), {
+      harnessId: 'claude',
+      presetId: 'remote-control',
+      remoteControl: true,
+      folder: '/repo',
+    });
+    await m.init();
+    assert.equal(m.view().fields.preset.value, '', 'the preset is gone: defaults');
+    assert.equal(m.view().fields.remoteControl.value, 'true');
+  });
+
+  test('the draft pins every shown setting, keeps the preset extras, follows the checkbox', async () => {
+    const m = new NewSessionFormModel(rcContext, probe({ running: false, result }));
+    await m.init();
+    let draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.deepEqual(draft.spec, {
+      configOptions: [
+        { configId: 'model', value: 'opus' },
+        { configId: 'mode', value: 'default' },
+      ],
+      startupCommands: [],
+    });
+    assert.equal(m.view().saveStartOption.enabled, true);
+
+    await m.change('preset', 'plan-rc');
+    m.changeSetting('model', 'sonnet');
+    await m.change('remoteControl', 'false');
+    draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.equal(draft.base?.id, 'plan-rc');
+    assert.deepEqual(draft.spec, {
+      configOptions: [
+        { configId: 'model', value: 'sonnet' },
+        { configId: 'mode', value: 'plan' },
+      ],
+      meta: { a: 1 },
+      startupCommands: [{ text: '/hello', rerunOnReconnect: false }],
+    });
+    await m.change('remoteControl', 'true');
+    draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.deepEqual(draft.spec.startupCommands, [
+      { text: '/hello', rerunOnReconnect: false },
+      { text: '/remote-control', rerunOnReconnect: true },
+    ]);
+  });
+
+  test('without probe data the button is disabled and says why; a saved preset is chosen', async () => {
+    const state: { s: HarnessProbeState } = { s: { running: true } };
+    const m = new NewSessionFormModel(rcContext, lookups({ probe: () => state.s }));
+    await m.init();
+    assert.deepEqual(m.view().saveStartOption, {
+      enabled: false,
+      reason: 'The settings of Claude Agent are not loaded yet, so there is nothing to save.',
+    });
+    state.s = { running: false, result };
+    m.changeSetting('model', 'sonnet');
+    await m.change('remoteControl', 'true');
+    m.presetSaved('plan-rc');
+    const v = m.view();
+    assert.equal(v.fields.preset.value, 'plan-rc');
+    assert.deepEqual(
+      v.settings.map((f) => f.value),
+      ['opus', 'plan'],
+      'the edits made way for the preset',
+    );
+    m.presetSaved('unknown');
+    assert.equal(m.view().fields.preset.value, 'plan-rc', 'an unknown id changes nothing');
+  });
+});
+
 suite('replacing a session (#33)', () => {
   const old: SessionRecord = {
     id: 'old',

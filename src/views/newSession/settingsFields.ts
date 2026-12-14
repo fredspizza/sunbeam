@@ -147,3 +147,18 @@ export function chosenOptions(input: SettingsInput): InitialConfigOption[] {
   const known = knownIds(input.result);
   return [...shown, ...input.start.filter((o) => !known.has(o.configId))];
 }
+
+/**
+ * #222: the config options of a saved start option: every shown setting as chosen (model first), pinned even where
+ * it is the agent's own value, so the start option does not change with the agent's defaults. Then the defaults'
+ * and preset's entries for options the probe never saw (passed on as before).
+ */
+export function pinnedOptions(input: SettingsInput): InitialConfigOption[] {
+  const shown = resolve(input).flatMap(({ option, value }) =>
+    value === ''
+      ? []
+      : [{ configId: option.id, value: option.type === 'boolean' ? value === 'true' : value }],
+  );
+  const known = knownIds(input.result);
+  return [...shown, ...input.start.filter((o) => !known.has(o.configId))];
+}

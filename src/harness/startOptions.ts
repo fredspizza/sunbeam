@@ -147,19 +147,86 @@ function mergeMeta(
 }
 
 /**
+ * #222: the id of the built-in Remote Control preset that the checkbox replaced. Sessions started with it (and no
+ * preset of that id now) still get Remote Control.
+ */
+const LEGACY_REMOTE_CONTROL_PRESET = 'remote-control';
+
+/**
+ * #222: the Remote Control checkbox of a session's record: as chosen, or on for a session started with the former
+ * built-in preset; undefined: as the preset has it.
+ */
+export function recordRemoteControl(record: {
+  startPresetId?: string | undefined;
+  startRemoteControl?: boolean | undefined;
+}): boolean | undefined {
+  return (
+    record.startRemoteControl ??
+    (record.startPresetId === LEGACY_REMOTE_CONTROL_PRESET ? true : undefined)
+  );
+}
+
+/** #222: `text` is the Remote Control command, with or without an argument (`/remote-control my-name`). */
+function isRemoteControlCommand(text: string, command: string): boolean {
+  return text === command || text.startsWith(`${command} `);
+}
+
+/** #222: the start options run the Remote Control command. */
+export function hasRemoteControl(options: StartOptionsSpec, command: string): boolean {
+  return options.startupCommands.some((c) => isRemoteControlCommand(c.text, command));
+}
+
+/**
+ * #222: the start options with Remote Control on or off. On: the command is added (sent again after every
+ * reconnect) unless one is there already, which then runs again after reconnects too. Off: every form of it is
+ * removed.
+ */
+export function withRemoteControl(
+  options: StartOptions,
+  command: string,
+  on: boolean,
+): StartOptions {
+  const others = options.startupCommands.filter((c) => !isRemoteControlCommand(c.text, command));
+  const own = options.startupCommands.filter((c) => isRemoteControlCommand(c.text, command));
+  return {
+    ...options,
+    startupCommands: on
+      ? [
+          ...others,
+          ...(own.length
+            ? own.map((c) => ({ ...c, rerunOnReconnect: true }))
+            : [{ text: command, rerunOnReconnect: true }]),
+        ]
+      : others,
+  };
+}
+
+/**
  * The start options of a session: harness defaults, then the preset (its config options win per `configId`, its
  * `_meta` is merged over the defaults', its commands run after the defaults'). An unknown preset id means the
- * defaults only.
+ * defaults only. `remoteControl` (#222, the New Session checkbox) turns the harness's Remote Control command on or
+ * off; undefined leaves the defaults' and preset's commands as they are.
  */
 export function resolveStartOptions(
   harness: {
     startDefaults?: StartOptionsSpec | undefined;
     startPresets?: readonly StartPreset[] | undefined;
+    remoteControlCommand?: string | undefined;
   },
   presetId: string | undefined,
+  remoteControl?: boolean,
 ): StartOptions {
-  const defaults = harness.startDefaults ?? EMPTY;
   const preset = presetId ? harness.startPresets?.find((p) => p.id === presetId) : undefined;
+  const command = harness.remoteControlCommand;
+  const merged = mergeStart(harness.startDefaults ?? EMPTY, preset);
+  if (!command) return merged;
+  // A session started with the former built-in preset keeps Remote Control.
+  const on =
+    remoteControl ?? (!preset && presetId === LEGACY_REMOTE_CONTROL_PRESET ? true : undefined);
+  return on === undefined ? merged : withRemoteControl(merged, command, on);
+}
+
+function mergeStart(defaults: StartOptionsSpec, preset: StartPreset | undefined): StartOptions {
   if (!preset) return defaults;
   const config = new Map(defaults.configOptions.map((o) => [o.configId, o.value]));
   // An overridden option keeps its place; new ones follow (order matters: model before effort).

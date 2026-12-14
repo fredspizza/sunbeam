@@ -104,14 +104,24 @@ function findRegistryAgent(
   return undefined;
 }
 
-/** Start defaults and presets of a settings entry, over what the harness already has (#28). */
+type StartFields = 'startDefaults' | 'startPresets' | 'remoteControlCommand';
+
+/**
+ * Start defaults, presets (#28) and the Remote Control command (#222) of a settings entry, over what the harness
+ * already has. `remoteControlCommand: ""` turns a built-in's command off.
+ */
 function startSettings(
-  def: Pick<HarnessDefinition, 'startDefaults' | 'startPresets'>,
+  def: Pick<HarnessDefinition, StartFields>,
   s: HarnessSetting,
   warn: (message: string) => void,
-): Pick<HarnessDefinition, 'startDefaults' | 'startPresets'> {
+): Pick<HarnessDefinition, StartFields> {
   const at = `sunbeam.harnesses["${s.id}"]`;
+  let remoteControlCommand = def.remoteControlCommand;
+  const rc = s.remoteControlCommand;
+  if (typeof rc === 'string') remoteControlCommand = rc.trim() || undefined;
+  else if (rc !== undefined) warn(`${at}.remoteControlCommand: expected a string; ignored.`);
   return {
+    remoteControlCommand,
     startDefaults:
       parseStartOptions(s.startOptions, `${at}.startOptions`, warn) ?? def.startDefaults,
     startPresets: mergePresets(
@@ -307,6 +317,7 @@ export function buildHarnessDefinitions(
       source: 'registry',
       builtin: true,
       startPresets: [...(b.presets ?? [])],
+      ...(b.remoteControlCommand ? { remoteControlCommand: b.remoteControlCommand } : {}),
     };
     if (agent) def = { ...def, ...fromRegistry(agent, platform, b.env) };
     else def.launchError = notInRegistry(b.displayName, registry);

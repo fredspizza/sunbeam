@@ -11,6 +11,7 @@ import {
 import { searchEmptyItem, searchPickItems } from './sessionSearch';
 import { type WorktreeService } from '../git/WorktreeService';
 import { type HarnessRegistry, showLaunchError } from '../harness/HarnessRegistry';
+import { recordRemoteControl } from '../harness/startOptions';
 import { type HarnessProbes } from '../model/harnessProbe';
 import { type KeyValueStore } from '../model/persistence';
 import {
@@ -703,6 +704,7 @@ export class SessionsPanel implements vscode.Disposable {
     await this.newSessionForms.open((plan) => this.submitPlan(plan), {
       harnessId: session.record.harnessId,
       presetId: session.record.startPresetId,
+      remoteControl: recordRemoteControl(session.record),
       folder: session.record.cwd,
       // #212: the form starts with the settings the session had.
       settings: currentSettings(session),
@@ -766,6 +768,7 @@ export class SessionsPanel implements vscode.Disposable {
         () =>
           sessions.startSession(plan.harnessId, cwd, [], origin, {
             presetId: plan.presetId,
+            remoteControl: plan.remoteControl,
             title: plan.title,
             configOptions: plan.configOptions,
           }),
@@ -876,6 +879,7 @@ export class SessionsPanel implements vscode.Disposable {
             inherited,
             {
               presetId: record.startPresetId,
+              remoteControl: record.startRemoteControl,
               title: sessionTitle(old),
             },
           ),

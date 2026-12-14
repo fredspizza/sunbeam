@@ -44,6 +44,7 @@ interface FieldUi {
 const LABELS: Record<FieldName, string> = {
   harness: 'Harness',
   preset: 'Start options',
+  remoteControl: 'Remote Control',
   folder: 'Folder',
   isolation: 'Isolation',
   branch: 'New branch',
@@ -62,6 +63,16 @@ const form = h('form', { class: 'form', novalidate: true });
 const formError = h('div', { class: 'form-error', role: 'alert', hidden: true });
 const cancel = h('button', { type: 'button', class: 'button secondary' }, 'Cancel');
 const create = h('button', { type: 'submit', class: 'button primary' }, 'Create');
+// #222: saves the harness settings (and Remote Control) as a start option.
+const saveStartOption = h(
+  'button',
+  { type: 'button', class: 'button secondary save-start-option' },
+  icon('save'),
+  ' Save as Start Option…',
+);
+saveStartOption.addEventListener('click', () => {
+  post({ type: 'saveStartOption' });
+});
 const browse = h(
   'button',
   { type: 'button', class: 'button secondary', title: 'Browse for a folder' },
@@ -167,6 +178,17 @@ function fieldRow(field: FieldName): FieldUi {
       input.append(text);
       break;
     }
+    case 'remoteControl': {
+      // #222: a checkbox; the host gets `true` / `false`.
+      const box = h('input', { id, type: 'checkbox', 'aria-describedby': described });
+      box.addEventListener('change', () => {
+        emit(field, box.checked ? 'true' : 'false');
+      });
+      control = box;
+      label.removeAttribute('for');
+      input.append(h('label', { class: 'checkbox' }, box, ' Start Remote Control'));
+      break;
+    }
     case 'prompt': {
       const area = h('textarea', {
         id,
@@ -210,7 +232,10 @@ const settingsNote = h(
   h('div', { class: 'input hint muted settings-note' }, settingsNoteText, ' ', retryProbe),
 );
 settingsNote.hidden = true;
-fields.get('preset')?.row.after(settingsBox, settingsNote);
+const remoteControlRow = fields.get('remoteControl')?.row;
+fields
+  .get('preset')
+  ?.row.after(settingsBox, settingsNote, ...(remoteControlRow ? [remoteControlRow] : []));
 /** The settings last built (ids, labels, choices), to rebuild the rows only when they change. */
 let settingsKey = '';
 const settingSelects = new Map<string, HTMLSelectElement>();
@@ -264,12 +289,17 @@ function renderSettings(v: FormView): void {
   retryProbe.disabled = v.busy;
 }
 
-form.append(formError, h('div', { class: 'buttons' }, cancel, create));
+form.append(formError, h('div', { class: 'buttons' }, saveStartOption, cancel, create));
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   // Text fields report on change; send the latest values first so Create sees them.
   for (const [field, ui] of fields) {
-    if (ui.control && !(ui.control instanceof HTMLSelectElement) && !ui.row.hidden)
+    if (
+      ui.control &&
+      !(ui.control instanceof HTMLSelectElement) &&
+      !isCheckbox(ui.control) &&
+      !ui.row.hidden
+    )
       emit(field, ui.control.value);
   }
   post({ type: 'create' });
@@ -284,6 +314,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.body.append(h('main', { class: 'page' }, title, replaces, form));
+
+function isCheckbox(el: Control | undefined): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'checkbox';
+}
 
 function renderChoices(ui: FieldUi, field: FieldName, f: FieldView): void {
   const list: Choice[] = f.choices ?? [];
@@ -340,7 +374,8 @@ function render(v: FormView): void {
     // may select another one without a change event, even while it has focus (#160 review).
     const typing =
       !(ui.control instanceof HTMLSelectElement) && document.activeElement === ui.control;
-    if (ui.control && !typing && ui.control.value !== f.value) ui.control.value = f.value;
+    if (isCheckbox(ui.control)) ui.control.checked = f.value === 'true';
+    else if (ui.control && !typing && ui.control.value !== f.value) ui.control.value = f.value;
     if (ui.radios)
       for (const radio of ui.radios.querySelectorAll('input'))
         radio.checked = radio.value === f.value;
@@ -359,6 +394,10 @@ function render(v: FormView): void {
   create.textContent = v.busy ? 'Creating…' : 'Create';
   browse.disabled = v.busy;
   manageHarnesses.disabled = v.busy;
+  saveStartOption.disabled = v.busy || !v.saveStartOption.enabled;
+  saveStartOption.title = v.saveStartOption.enabled
+    ? 'Save the settings above as a start option of this harness'
+    : (v.saveStartOption.reason ?? '');
   reportRendered();
 }
 
@@ -370,7 +409,9 @@ function reportRendered(): void {
     const checked = ui.radios?.querySelector<HTMLInputElement>('input:checked');
     out[field] = {
       visible: !ui.row.hidden,
-      value: ui.control?.value ?? checked?.value ?? '',
+      value: isCheckbox(ui.control)
+        ? String(ui.control.checked)
+        : (ui.control?.value ?? checked?.value ?? ''),
       error: ui.error.hidden ? '' : ui.error.textContent,
       choices: (JSON.parse(ui.choices || '[]') as Choice[]).map((c) => c.value),
     };
@@ -391,6 +432,7 @@ function reportRendered(): void {
     settingsNote: settingsNote.hidden ? '' : settingsNoteText.textContent,
     replaces: replaces.hidden ? '' : replaces.textContent,
     busy: create.disabled,
+    canSaveStartOption: !saveStartOption.disabled,
     formError: formError.hidden ? '' : formError.textContent,
   });
 }
@@ -410,6 +452,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       if (radio) {
         radio.checked = true;
         radio.dispatchEvent(new Event('change'));
+      } else if (isCheckbox(ui?.control)) {
+        ui.control.checked = msg.value === 'true';
+        ui.control.dispatchEvent(new Event('change'));
       } else if (ui?.control) {
         ui.control.value = msg.value;
         ui.control.dispatchEvent(new Event('change'));
@@ -427,7 +472,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     case 'testClick':
       if (!view?.testMode) return;
       if (msg.action === 'create') form.requestSubmit();
-      else ({ cancel, browse, manageHarnesses, retryProbe })[msg.action].click();
+      else ({ cancel, browse, manageHarnesses, retryProbe, saveStartOption })[msg.action].click();
       return;
   }
 });

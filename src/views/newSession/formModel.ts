@@ -6,10 +6,12 @@ import path from 'node:path';
 import { type RepoInfo } from '../../git/WorktreeService';
 import { branchNameProblem, defaultBranchName } from '../../git/worktrees';
 import {
+  hasRemoteControl,
   type InitialConfigOption,
   resolveStartOptions,
   type StartOptionsSpec,
   type StartPreset,
+  withRemoteControl,
 } from '../../harness/startOptions';
 import { type HarnessProbeState } from '../../model/harnessProbe';
 import {
@@ -22,7 +24,7 @@ import {
   sourceItems,
 } from '../newSessionPresentation';
 import { type PickItem } from '../sessionPresentation';
-import { chosenOptions, settingsFields, type SettingsInput } from './settingsFields';
+import { chosenOptions, pinnedOptions, settingsFields, type SettingsInput } from './settingsFields';
 import {
   type Choice,
   type FieldName,
@@ -49,6 +51,8 @@ export interface NewSessionPlan {
   presetId?: string | undefined;
   /** #212: the settings chosen in the form (model first); they win over the preset's. */
   configOptions?: InitialConfigOption[] | undefined;
+  /** #222: the Remote Control checkbox; undefined when the harness has no Remote Control command. */
+  remoteControl?: boolean | undefined;
   /** "New session from this one" (#33): the session the new one replaces. */
   replaces?: string | undefined;
 }
@@ -59,6 +63,20 @@ export interface FormHarness {
   launchError?: string | undefined;
   startDefaults?: StartOptionsSpec | undefined;
   startPresets?: readonly StartPreset[] | undefined;
+  /** #222: offered as the Remote Control checkbox. */
+  remoteControlCommand?: string | undefined;
+}
+
+/**
+ * #222: what Save as Start Option saves: every shown setting pinned (model first), the Remote Control checkbox, and
+ * the base preset's `_meta` and other startup commands.
+ */
+export interface StartOptionDraft {
+  harnessId: string;
+  harnessName: string;
+  /** The preset the form started from; undefined: the harness defaults. */
+  base?: StartPreset | undefined;
+  spec: StartOptionsSpec;
 }
 
 /** Everything the form offers, read once when it opens. */
@@ -79,6 +97,8 @@ export interface FormPrefill {
   replaces?: { sessionId: string; title: string } | undefined;
   /** #212: the replaced session's settings (config id → value), chosen in the form where still offered. */
   settings?: readonly InitialConfigOption[] | undefined;
+  /** #222: the replaced session's Remote Control checkbox; undefined: as the preset has it. */
+  remoteControl?: boolean | undefined;
   /** #158: a title and first prompt proposed by an agent through the Sunbeam MCP server. */
   title?: string | undefined;
   prompt?: string | undefined;
@@ -129,6 +149,8 @@ export class NewSessionFormModel {
   private titleEdited = false;
   /** #212: settings the user chose (config id → value); cleared when the harness or the preset changes. */
   private settings = new Map<string, string>();
+  /** #222: the Remote Control checkbox as the user set it; undefined: as the defaults and preset have it. */
+  private remoteControl: boolean | undefined;
   private repo: RepoInfo | undefined;
   /** Which folder `repo` belongs to (a lookup for an older folder is dropped). */
   private repoFolder: string | undefined;
@@ -167,8 +189,10 @@ export class NewSessionFormModel {
       this.titleEdited = true;
     }
     if (this.prefill?.prompt) this.prompt = this.prefill.prompt;
-    if (fromPrefill)
+    if (fromPrefill) {
       for (const o of this.prefill?.settings ?? []) this.settings.set(o.configId, String(o.value));
+      this.remoteControl = this.prefill?.remoteControl;
+    }
     await this.folderChanged();
     this.deriveTitle();
   }
@@ -207,6 +231,8 @@ export class NewSessionFormModel {
         return this.harness;
       case 'preset':
         return this.preset;
+      case 'remoteControl':
+        return this.remoteControlOn() ? 'true' : 'false';
       case 'folder':
         return this.folder;
       case 'isolation':
@@ -235,6 +261,7 @@ export class NewSessionFormModel {
         // Presets and settings belong to a harness.
         this.preset = DEFAULTS_PRESET;
         this.settings.clear();
+        this.remoteControl = undefined;
         if (!this.branchEdited) {
           this.branch = this.defaultBranch();
           this.deriveLocation();
@@ -244,8 +271,12 @@ export class NewSessionFormModel {
         return;
       case 'preset':
         this.preset = value;
-        // The preset fills the settings in again (#212).
+        // The preset fills the settings (#212) and the Remote Control checkbox (#222) in again.
         this.settings.clear();
+        this.remoteControl = undefined;
+        return;
+      case 'remoteControl':
+        this.remoteControl = value === 'true';
         return;
       case 'folder':
         this.folder = value;
@@ -292,16 +323,78 @@ export class NewSessionFormModel {
     this.settings.set(configId, value);
   }
 
+  /** The chosen preset's id; undefined: the harness defaults only. */
+  private presetId(): string | undefined {
+    return this.preset && this.preset !== DEFAULTS_PRESET ? this.preset : undefined;
+  }
+
+  /** #222: the Remote Control checkbox: as the user set it, else as the defaults and preset have it. */
+  private remoteControlOn(): boolean {
+    const harness = this.harnessDef();
+    const command = harness?.remoteControlCommand;
+    if (!harness || !command) return false;
+    return (
+      this.remoteControl ?? hasRemoteControl(resolveStartOptions(harness, this.presetId()), command)
+    );
+  }
+
+  /**
+   * #222: what Save as Start Option would save, or why it cannot (no settings from the harness probe yet: there is
+   * nothing reliable to pin).
+   */
+  startOptionDraft(): StartOptionDraft | { unavailable: string } {
+    const harness = this.harnessDef();
+    if (!harness) return { unavailable: 'Choose a harness first.' };
+    const input = this.settingsInput();
+    if (!input)
+      return {
+        unavailable: `The settings of ${harness.displayName} are not loaded yet, so there is nothing to save.`,
+      };
+    const base = harness.startPresets?.find((p) => p.id === this.presetId());
+    const command = harness.remoteControlCommand;
+    let startupCommands = [...(base?.startupCommands ?? [])];
+    if (command) {
+      const on = this.remoteControlOn();
+      startupCommands = withRemoteControl(
+        { configOptions: [], startupCommands },
+        command,
+        on,
+      ).startupCommands;
+      // The defaults run it already: a second copy in the preset would send it twice.
+      if (on && harness.startDefaults && hasRemoteControl(harness.startDefaults, command))
+        startupCommands = withRemoteControl(
+          { configOptions: [], startupCommands },
+          command,
+          false,
+        ).startupCommands;
+    }
+    return {
+      harnessId: harness.id,
+      harnessName: harness.displayName,
+      ...(base ? { base } : {}),
+      spec: {
+        configOptions: pinnedOptions(input),
+        ...(base?.meta ? { meta: base.meta } : {}),
+        startupCommands,
+      },
+    };
+  }
+
+  /** #222: a start option was saved: choose it, so its values fill the form in. */
+  presetSaved(id: string): void {
+    if (!this.harnessDef()?.startPresets?.some((p) => p.id === id)) return;
+    this.preset = id;
+    this.settings.clear();
+    this.remoteControl = undefined;
+  }
+
   /** #212: the settings input for the chosen harness, when its probe has data. */
   private settingsInput(): SettingsInput | undefined {
     const harness = this.harnessDef();
     if (!harness) return undefined;
     const result = this.lookups.probe(harness.id).result;
     if (!result) return undefined;
-    const start = resolveStartOptions(
-      harness,
-      this.preset && this.preset !== DEFAULTS_PRESET ? this.preset : undefined,
-    ).configOptions;
+    const start = resolveStartOptions(harness, this.presetId()).configOptions;
     return { result, start, edited: this.settings };
   }
 
@@ -453,8 +546,9 @@ export class NewSessionFormModel {
           : undefined,
       prompt: this.prompt.trim(),
       title: this.title.trim() || this.defaultTitle(),
-      presetId: this.preset && this.preset !== DEFAULTS_PRESET ? this.preset : undefined,
+      presetId: this.presetId(),
       ...(input ? { configOptions: chosenOptions(input) } : {}),
+      ...(harness?.remoteControlCommand ? { remoteControl: this.remoteControlOn() } : {}),
       replaces: this.prefill?.replaces?.sessionId,
     };
   }
@@ -471,6 +565,8 @@ export class NewSessionFormModel {
     const presetChoices = harness ? choices(presetItems(harness, this.preset || undefined)) : [];
     const input = this.settingsInput();
     const note = this.settingsNote();
+    const draft = this.startOptionDraft();
+    const command = harness?.remoteControlCommand;
     return {
       title: this.prefill?.replaces
         ? `New Session from "${this.prefill.replaces.title}"`
@@ -480,6 +576,8 @@ export class NewSessionFormModel {
       ...(this.formError ? { formError: this.formError } : {}),
       settings: input ? settingsFields(input) : [],
       ...(note ? { settingsNote: note } : {}),
+      saveStartOption:
+        'unavailable' in draft ? { enabled: false, reason: draft.unavailable } : { enabled: true },
       fields: {
         harness: field('harness', {
           visible: true,
@@ -495,6 +593,13 @@ export class NewSessionFormModel {
               hint: presetChoices.find((c) => c.value === this.preset)?.description,
             })
           : hidden(this.preset),
+        remoteControl: command
+          ? field('remoteControl', {
+              visible: true,
+              value: this.remoteControlOn() ? 'true' : 'false',
+              hint: `Continue the session from another device (${command}). Started again after every reconnect.`,
+            })
+          : hidden('false'),
         folder: field('folder', {
           visible: true,
           value: this.folder,
