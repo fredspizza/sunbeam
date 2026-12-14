@@ -368,10 +368,11 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     log,
     extensionUri: context.extensionUri,
     harnessDisplayName: (id) => registry.get(id)?.displayName,
-    tabIcon: async (id) => {
+    tabIcon: async (id, options) => {
       // The default icon is themed too: it is drawn in `currentColor`, which is black in a tab icon.
       const files =
-        (await icons.forHarness(registry.get(id))) ?? (await icons.forSource(fallbackIcon));
+        (await icons.forHarness(registry.get(id), options)) ??
+        (await icons.forSource(fallbackIcon, options));
       return files && { light: vscode.Uri.file(files.light), dark: vscode.Uri.file(files.dark) };
     },
     onDidChangeHarnesses: registry.onDidChange,

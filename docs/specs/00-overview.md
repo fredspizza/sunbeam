@@ -362,7 +362,8 @@ action.
 
 ### 6.3 Chat view (editor tab per session; WebviewPanel)
 
-- Title = session title; icon = harness icon; one panel per session id; reused if open.
+- Title = session title; icon = harness icon (dimmed and crossed out with a diagonal slash while the session is
+  archived, including on its subagent tabs, #200); one panel per session id; reused if open.
 - Renders: user messages, agent messages (markdown, sanitized), collapsible thoughts, tool calls
   (title, kind icon, status, collapsible content incl. diffs and terminal output), plan snapshots,
   `session_message` (parent↔child) as distinct "message from \<title>" items, notices/compaction.

@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-12 — Crossed-out tab icon for archived sessions (overview §6.3; #200)
+
+- §6.3: an archived session's chat tab (and any open subagent tabs of it) shows a dimmed, diagonally crossed-out
+  variant of its harness icon; the tab title and prompt editor tab are unchanged.
+
 ### 2026-12-12 — Answered permissions behave like tool calls (chat spec §2, §5; #162)
 
 - §2: answered permission cards have the tool-call card style; hidden tool calls fold answered permission requests
@@ -467,6 +472,24 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #200 — Crossed-out harness icon on archived chat tabs ✅
+
+Branch: `feature/200-archived-tab-icon`. Decisions by the user on 2026-12-12; recorded on #200.
+
+- **Archived icon variants (`src/harness/harnessIcons.ts`):** `HarnessIconCache.forHarness` and `forSource` accept
+  `{ archived: true }` and generate cached `<key>-archived-light.svg` / `<key>-archived-dark.svg` files. Each wraps
+  the harness icon (nested `<svg>` with a synthesized `viewBox` when needed, or a `data:image/png;base64,…` `<image>`
+  for PNGs) in a 16×16 SVG dimmed to 55% opacity with a masked diagonal slash matching `src/chat/webview/customIcons.ts`
+  and themed to light/dark icon foregrounds. Derived offline from the cached base icon when already on disk; `prune`
+  and `keepAlive` include the archived files under the same key.
+- **Tab updates (`src/chat/ChatPanels.ts`, `src/extension.ts`):** `tabIcon` passes `{ archived: root.record.archived }`
+  for both sessions and subagents (`store.rootOf`), and `onDidChangeSession` refreshes the icon across
+  `store.subtree(c.sessionId)` on `record` changes (skipping unrelated record updates via a per-tab key). Tab titles
+  and the prompt editor tab stay unchanged.
+- **Tests:** unit tests in `test/unit/harnessIcons.test.ts` (SVG/PNG generation, `viewBox` synthesis, fixed-color
+  SVGs, offline derivation, `prune`, `keepAlive`); integration test in `test/integration/chat.test.ts` (archive,
+  unarchive, open subagent tab, serializer restore while archived, unchanged titles).
 
 ## #162 — Answered permissions behave like tool calls ✅
 
