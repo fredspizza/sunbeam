@@ -303,8 +303,15 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const outside = !isWithinRoots(source.path, ctx.roots);
       const stat = ctx.facts?.stat(source.path);
       const bytes = stat?.bytes ?? source.bytes;
-      const tooLarge = bytes !== undefined && base64Length(bytes) > ctx.limitBytes;
       const type = imageType(source.name, source.mimeType);
+      // Flagged only when a thumbnail is what the limit withholds (#211): an image inside the folders that is not
+      // known to be gone. Other files are never shown inline, whatever their size.
+      const tooLarge =
+        type !== undefined &&
+        !outside &&
+        stat !== null &&
+        bytes !== undefined &&
+        base64Length(bytes) > ctx.limitBytes;
       // Thumbnails only for files inside the session's folders, within the limit (#187).
       const key =
         type && stat && !outside && !tooLarge
@@ -327,10 +334,11 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
     case 'embedded': {
       const { bytes, data, text } = source;
       const unavailable = data === undefined && text === undefined;
-      const tooLarge =
-        (data !== undefined && data.length > ctx.limitBytes) ||
-        (text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes);
       const type = imageType(source.name, source.mimeType);
+      // Flagged only for what would be shown inline (#211): image data, or text that is not an image.
+      const tooLarge = type
+        ? data !== undefined && data.length > ctx.limitBytes
+        : text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes;
       let image: ImageView | undefined;
       if (type) {
         // Image blocks are keyed as they are (#59); a blob resource that is an image gets its own block.

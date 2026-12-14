@@ -187,6 +187,41 @@ suite('File cards (#187)', () => {
     assert.equal(longCard.markdown, true);
   });
 
+  test('"Too large to show" only for content that would be shown inline (#211)', () => {
+    const ctx = (f: FileFacts) => ({ roots: ['/repo'], limitBytes: 1000, facts: f });
+    const link = (uri: string, name: string) => fileSource({ type: 'resource_link', uri, name })!;
+    const pdf = link('file:///repo/doc.pdf', 'doc.pdf');
+    const png = link('file:///repo/shot.png', 'shot.png');
+    const outPng = link('file:///tmp/shot.png', 'shot.png');
+    const sizes = { '/repo/doc.pdf': 10_000_000, '/repo/shot.png': 10_000_000 };
+    assert.equal(fileCard(ctx(facts(sizes)), pdf, 0).tooLarge, undefined, 'a large PDF');
+    assert.equal(fileCard(ctx(facts(sizes)), png, 0).tooLarge, true, 'a large PNG');
+    // A large PNG outside the folders or gone would show no thumbnail anyway.
+    const outCard = fileCard(ctx(facts({ '/tmp/shot.png': 10_000_000 })), outPng, 0);
+    assert.equal(outCard.tooLarge, undefined);
+    assert.equal(outCard.outside, true);
+    const goneSource = fileSource({
+      type: 'resource_link',
+      uri: 'file:///repo/shot.png',
+      name: 'shot.png',
+      size: 10_000_000,
+    })!;
+    const gone = fileCard(ctx(facts({ '/repo/shot.png': null })), goneSource, 0);
+    assert.equal(gone.tooLarge, undefined);
+    assert.equal(gone.missing, true);
+    // Embedded: a large blob that is not an image is never inlined; a large image blob is flagged.
+    const blob = 'A'.repeat(2000);
+    const zip = fileSource({
+      type: 'resource',
+      resource: { uri: 'file:///a.zip', mimeType: 'application/zip', blob },
+    })!;
+    assert.equal(fileCard(ctx(facts({})), zip, 0).tooLarge, undefined, 'a large zip blob');
+    const image = fileSource({ type: 'image', mimeType: 'image/png', data: blob })!;
+    const imageCard = fileCard(ctx(facts({})), image, 0);
+    assert.equal(imageCard.tooLarge, true, 'a large embedded image');
+    assert.equal(imageCard.image?.key, undefined);
+  });
+
   test('chat items: tool call cards, send_file items, image keys, and the source behind a card', () => {
     const store = newStore();
     const images = new ImageRegistry();
