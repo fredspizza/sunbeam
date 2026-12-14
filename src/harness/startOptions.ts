@@ -153,16 +153,28 @@ function mergeMeta(
 const LEGACY_REMOTE_CONTROL_PRESET = 'remote-control';
 
 /**
- * #222: the Remote Control checkbox of a session's record: as chosen, or on for a session started with the former
- * built-in preset; undefined: as the preset has it.
+ * #222: the record's Remote Control choice. Records come from storage (untrusted): anything but a boolean is no
+ * choice.
  */
-export function recordRemoteControl(record: {
-  startPresetId?: string | undefined;
-  startRemoteControl?: boolean | undefined;
-}): boolean | undefined {
+export function storedRemoteControl(record: { startRemoteControl?: unknown }): boolean | undefined {
+  return typeof record.startRemoteControl === 'boolean' ? record.startRemoteControl : undefined;
+}
+
+/**
+ * #222: the Remote Control checkbox of a session's record: as chosen, or on for a session started with the former
+ * built-in preset when no preset of that id exists now (as `resolveStartOptions` decides); undefined: as the preset
+ * has it.
+ */
+export function recordRemoteControl(
+  record: { startPresetId?: string | undefined; startRemoteControl?: unknown },
+  presets: readonly StartPreset[] = [],
+): boolean | undefined {
   return (
-    record.startRemoteControl ??
-    (record.startPresetId === LEGACY_REMOTE_CONTROL_PRESET ? true : undefined)
+    storedRemoteControl(record) ??
+    (record.startPresetId === LEGACY_REMOTE_CONTROL_PRESET &&
+    !presets.some((p) => p.id === LEGACY_REMOTE_CONTROL_PRESET)
+      ? true
+      : undefined)
   );
 }
 
@@ -177,27 +189,22 @@ export function hasRemoteControl(options: StartOptionsSpec, command: string): bo
 }
 
 /**
- * #222: the start options with Remote Control on or off. On: the command is added (sent again after every
- * reconnect) unless one is there already, which then runs again after reconnects too. Off: every form of it is
- * removed.
+ * #222: the start options with Remote Control on or off. On: the command is added at the end (sent again after every
+ * reconnect) unless one is there already, which then stays as it is (place, argument, `rerunOnReconnect`). Off:
+ * every form of it is removed.
  */
 export function withRemoteControl(
   options: StartOptions,
   command: string,
   on: boolean,
 ): StartOptions {
-  const others = options.startupCommands.filter((c) => !isRemoteControlCommand(c.text, command));
-  const own = options.startupCommands.filter((c) => isRemoteControlCommand(c.text, command));
+  const present = hasRemoteControl(options, command);
+  if (on === present) return options;
   return {
     ...options,
     startupCommands: on
-      ? [
-          ...others,
-          ...(own.length
-            ? own.map((c) => ({ ...c, rerunOnReconnect: true }))
-            : [{ text: command, rerunOnReconnect: true }]),
-        ]
-      : others,
+      ? [...options.startupCommands, { text: command, rerunOnReconnect: true }]
+      : options.startupCommands.filter((c) => !isRemoteControlCommand(c.text, command)),
   };
 }
 

@@ -14,7 +14,12 @@
  */
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import { idIndexes, isRecord, PRESET_ID as ID } from '../../harness/presetSettings';
+import {
+  idIndexes,
+  isRecord,
+  PRESET_ID as ID,
+  serializedSettingsWrite as serialized,
+} from '../../harness/presetSettings';
 import { parseStartPresets, type StartPreset } from '../../harness/startOptions';
 import { parseMcpServers, type McpServerEntry } from '../mcpServers';
 import { json, toolError } from '../toolResults';
@@ -48,17 +53,6 @@ const changedMeanwhile = (what: string) =>
 
 const scopeLabel = (scope: SettingsScope) =>
   scope === 'user' ? 'User settings' : 'Workspace settings';
-
-/**
- * Settings writes from every session run one at a time (module-wide: each request builds its own server), so a
- * re-read and its write are never interleaved with another's.
- */
-let writes: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writes.then(fn, fn);
-  writes = run.catch(() => undefined);
-  return run;
-}
 
 /** Values joined as the user would type them, quoted where needed. */
 const quoted = (values: readonly string[]) =>

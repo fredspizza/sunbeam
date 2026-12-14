@@ -14,6 +14,11 @@ suite('start presets in user settings (#222)', () => {
     assert.equal(presetIdFromLabel('v1.2_fast'), 'v1.2_fast');
     assert.equal(presetIdFromLabel('***'), 'start-option');
     assert.equal(presetIdFromLabel('x'.repeat(80)).length, 64);
+    // Unique against the ids in use: labels without Latin letters or digits no longer collide.
+    assert.equal(presetIdFromLabel('計画', new Set(['start-option'])), 'start-option-2');
+    assert.equal(presetIdFromLabel('Plan', new Set(['plan', 'plan-2', 'other'])), 'plan-3');
+    const long = presetIdFromLabel('y'.repeat(80), new Set(['y'.repeat(64)]));
+    assert.equal(long, `${'y'.repeat(62)}-2`);
   });
 
   test('the raw form reads back as the same preset', () => {

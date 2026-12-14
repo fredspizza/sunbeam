@@ -11,6 +11,7 @@ import {
   parseStartPresets,
   recordRemoteControl,
   resolveStartOptions,
+  storedRemoteControl,
   type StartOptions,
   type StartPreset,
 } from '../../src/harness/startOptions';
@@ -176,7 +177,10 @@ suite('session start options (#28): settings and merging', () => {
           id: 'named',
           label: 'Named',
           configOptions: [],
-          startupCommands: [{ text: '/remote-control laptop', rerunOnReconnect: false }],
+          startupCommands: [
+            { text: '/remote-control laptop', rerunOnReconnect: false },
+            { text: '/after', rerunOnReconnect: false },
+          ],
         },
       ],
     };
@@ -187,15 +191,17 @@ suite('session start options (#28): settings and merging', () => {
       { text: '/hello', rerunOnReconnect: false },
       { text: '/remote-control', rerunOnReconnect: true },
     ]);
-    // The preset's own form (with a name) is kept, and runs again after reconnects.
-    assert.deepEqual(texts('named', true), [
-      { text: '/hello', rerunOnReconnect: false },
-      { text: '/remote-control laptop', rerunOnReconnect: true },
-    ]);
-    assert.deepEqual(texts('named', false), [{ text: '/hello', rerunOnReconnect: false }]);
-    assert.deepEqual(texts('named'), [
+    // Ticked over a preset that has it: the preset's own form stays as it is (place, name, run once).
+    const named = [
       { text: '/hello', rerunOnReconnect: false },
       { text: '/remote-control laptop', rerunOnReconnect: false },
+      { text: '/after', rerunOnReconnect: false },
+    ];
+    assert.deepEqual(texts('named', true), named);
+    assert.deepEqual(texts('named'), named);
+    assert.deepEqual(texts('named', false), [
+      { text: '/hello', rerunOnReconnect: false },
+      { text: '/after', rerunOnReconnect: false },
     ]);
     // A session started with the former built-in preset keeps Remote Control; a preset of that id wins.
     assert.ok(hasRemoteControl(resolveStartOptions(harness, 'remote-control'), '/remote-control'));
@@ -224,6 +230,17 @@ suite('session start options (#28): settings and merging', () => {
       false,
     );
     assert.equal(recordRemoteControl({ startPresetId: 'plan' }), undefined);
+    // A preset of the former id now exists (the user's own): it decides, as when the session starts.
+    assert.equal(
+      recordRemoteControl({ startPresetId: 'remote-control' }, [
+        { id: 'remote-control', label: 'Mine', configOptions: [], startupCommands: [] },
+      ]),
+      undefined,
+    );
+    // Stored records are untrusted: only a boolean is a choice.
+    assert.equal(storedRemoteControl({ startRemoteControl: 'false' }), undefined);
+    assert.equal(recordRemoteControl({ startRemoteControl: 'false' }), undefined);
+    assert.equal(storedRemoteControl({ startRemoteControl: false }), false);
   });
 
   test('Start Options step: defaults first, then presets, with what each does', () => {

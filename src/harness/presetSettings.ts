@@ -1,7 +1,7 @@
 /**
  * Start presets in the user's `sunbeam.harnesses` list (#222): the raw form of a preset, ids, and putting one into
  * a harness entry. Used by New Session's Save as Start Option and by the Sunbeam MCP server's `set_start_preset`
- * (#158). Pure: no VS Code API.
+ * (#158). No VS Code API.
  */
 import { type StartOptionsSpec } from './startOptions';
 
@@ -9,6 +9,17 @@ type Raw = Record<string, unknown>;
 
 export function isRecord(v: unknown): v is Raw {
   return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Settings writes of `sunbeam.harnesses` and `sunbeam.mcpServers` run one at a time (module-wide: the MCP tools of
+ * every session and the New Session form), so a re-read and its write are never interleaved with another's.
+ */
+let writes: Promise<unknown> = Promise.resolve();
+export function serializedSettingsWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writes.then(fn, fn);
+  writes = run.catch(() => undefined);
+  return run;
 }
 
 /** Ids of new harnesses and presets. */
@@ -21,8 +32,21 @@ export function idIndexes(list: readonly unknown[], id: string): number[] {
   );
 }
 
-/** A preset id from a label: `Opus, high effort` → `opus-high-effort`. */
-export function presetIdFromLabel(label: string): string {
+/**
+ * A preset id from a label (`Opus, high effort` → `opus-high-effort`) that is not in `taken`: `-2`, `-3`, … is
+ * appended when it is (labels without Latin letters or digits all start from `start-option`).
+ */
+export function presetIdFromLabel(label: string, taken: ReadonlySet<string> = new Set()): string {
+  const base = slugOf(label);
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`;
+    const id = `${base.slice(0, 64 - suffix.length)}${suffix}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+function slugOf(label: string): string {
   const slug = label
     .toLowerCase()
     .normalize('NFKD')

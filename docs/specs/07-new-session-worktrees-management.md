@@ -32,10 +32,12 @@ and a form shows them all at once. This is the one exception to "webviews only f
    one" starts with the replaced session's settings (the ones it started with, overlaid with its live values).
 2b. Remote Control (#222), only for harnesses with a `remoteControlCommand` (built in: Claude Agent,
    `/remote-control`; settings can add or clear one): a checkbox, ticked when the defaults or the chosen preset run
-   the command, else clear; choosing a harness or preset sets it again. Ticked, the session runs the command
-   before the initial prompt and again after every reconnect; cleared, the preset's form of the command is left
-   out. The choice is kept on the record (`startRemoteControl`). It replaced the built-in "Remote Control" preset;
-   sessions started with that preset keep Remote Control.
+   the command, else clear; choosing a harness or preset sets it again. Ticked where the defaults and preset do
+   not run it, the command is added after their commands and runs again after every reconnect; where they do, their
+   command stays as it is (place, argument, reconnect behavior). Cleared, every form of the command is left out. The
+   choice is kept on the record (`startRemoteControl`). It replaced the built-in "Remote Control" preset; sessions
+   started with that preset keep Remote Control unless a preset of that id exists now. A saved start option cannot
+   turn off a command the harness defaults run: the hint says so, and saving with the box cleared warns.
 3. Folder: workspace folders, recent session cwds, a typed path, or "Browse…".
 4. Isolation (only if the folder is in a git repo):
    - **Current branch** — work in the folder as is.

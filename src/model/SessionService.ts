@@ -24,6 +24,7 @@ import { normalizeConfigOptions } from './adapters/common';
 import {
   type InitialConfigOption,
   type StartOptions,
+  storedRemoteControl,
   withChosenOptions,
 } from '../harness/startOptions';
 import { type McpServerSpec, type SessionRoots } from '../acp/types';
@@ -694,7 +695,7 @@ export class SessionService {
     const { startupCommands } = this.startOptionsFor(
       node.record.harnessId,
       node.record.startPresetId,
-      node.record.startRemoteControl,
+      storedRemoteControl(node.record),
     );
     const commands = options.reconnect
       ? startupCommands.filter((c) => c.rerunOnReconnect)
@@ -997,7 +998,7 @@ export class SessionService {
     const { meta } = this.startOptionsFor(
       harnessId,
       node.record.startPresetId,
-      node.record.startRemoteControl,
+      storedRemoteControl(node.record),
     );
     // ACP: send the same system prompt again on load/resume (Claude Agent keeps the one recorded with the
     // conversation until the next compaction).
@@ -1127,7 +1128,7 @@ export class SessionService {
         // A delegate (#29) stays one, under the same caller.
         {
           presetId: old.startPresetId,
-          remoteControl: old.startRemoteControl,
+          remoteControl: storedRemoteControl(old),
           title: old.titleOverride,
           delegate: delegateOf(old),
           configOptions: recordStartConfig(old),

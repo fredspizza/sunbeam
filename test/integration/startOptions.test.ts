@@ -120,9 +120,27 @@ suite('Session start options (#28, integration)', function () {
     const pinned = Object.fromEntries(r.settings.map((x) => [x.configId, x.value]));
 
     prompter.reset();
-    prompter.inputValue = 'Saved RC';
+    // While the name is asked, the harness list changes elsewhere (Manage Harnesses, an agent, another window):
+    // saving keeps that change (review of #222).
+    const input = prompter.input.bind(prompter);
+    prompter.input = async () => {
+      const list = config().inspect<unknown[]>('harnesses')?.globalValue ?? [];
+      await config().update(
+        'harnesses',
+        [...list, { id: 'mock-meanwhile', command: 'none' }],
+        vscode.ConfigurationTarget.Global,
+      );
+      return 'Saved RC';
+    };
     form.click('saveStartOption');
     r = await form.until((f) => f.fields.preset.value === 'saved-rc', 'the saved option chosen');
+    prompter.input = input;
+    assert.ok(
+      config()
+        .inspect<{ id: string }[]>('harnesses')
+        ?.globalValue?.some((h) => h.id === 'mock-meanwhile'),
+      'the change made meanwhile is kept',
+    );
     const saved = userPresets().find((p) => p['id'] === 'saved-rc');
     assert.ok(saved, 'written to User settings');
     assert.equal(saved['label'], 'Saved RC');

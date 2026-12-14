@@ -76,6 +76,8 @@ export interface StartOptionDraft {
   harnessName: string;
   /** The preset the form started from; undefined: the harness defaults. */
   base?: StartPreset | undefined;
+  /** Something the saved start option cannot express (Remote Control off over the harness defaults). */
+  warning?: string | undefined;
   spec: StartOptionsSpec;
 }
 
@@ -353,25 +355,28 @@ export class NewSessionFormModel {
     const base = harness.startPresets?.find((p) => p.id === this.presetId());
     const command = harness.remoteControlCommand;
     let startupCommands = [...(base?.startupCommands ?? [])];
+    let warning: string | undefined;
     if (command) {
       const on = this.remoteControlOn();
+      // The defaults run it already: a second copy in the preset would send it twice, and a preset cannot take
+      // the defaults' command away (its commands only add to them).
+      const fromDefaults =
+        !!harness.startDefaults && hasRemoteControl(harness.startDefaults, command);
       startupCommands = withRemoteControl(
         { configOptions: [], startupCommands },
         command,
-        on,
+        on && !fromDefaults,
       ).startupCommands;
-      // The defaults run it already: a second copy in the preset would send it twice.
-      if (on && harness.startDefaults && hasRemoteControl(harness.startDefaults, command))
-        startupCommands = withRemoteControl(
-          { configOptions: [], startupCommands },
-          command,
-          false,
-        ).startupCommands;
+      if (!on && fromDefaults)
+        warning =
+          `The harness defaults of ${harness.displayName} run ${command}, so sessions started with this start ` +
+          'option still get Remote Control unless you clear the Remote Control box in New Session.';
     }
     return {
       harnessId: harness.id,
       harnessName: harness.displayName,
       ...(base ? { base } : {}),
+      ...(warning ? { warning } : {}),
       spec: {
         configOptions: pinnedOptions(input),
         ...(base?.meta ? { meta: base.meta } : {}),
@@ -597,7 +602,7 @@ export class NewSessionFormModel {
           ? field('remoteControl', {
               visible: true,
               value: this.remoteControlOn() ? 'true' : 'false',
-              hint: `Continue the session from another device (${command}). Started again after every reconnect.`,
+              hint: remoteControlHint(command, harness),
             })
           : hidden('false'),
         folder: field('folder', {
@@ -644,4 +649,12 @@ export class NewSessionFormModel {
       },
     };
   }
+}
+
+/** #222: what the Remote Control checkbox does; notes when the harness defaults run the command. */
+function remoteControlHint(command: string, harness: FormHarness): string {
+  const hint = `Continue the session from another device (${command}). Added here, it runs again after every reconnect.`;
+  return harness.startDefaults && hasRemoteControl(harness.startDefaults, command)
+    ? `${hint} The harness defaults run it; a saved start option cannot turn it off.`
+    : hint;
 }

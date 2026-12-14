@@ -551,6 +551,18 @@ is disabled without probe data; no "save as harness default".
   `presetSettings.test.ts`. Integration test in `test/integration/startOptions.test.ts`: save with Remote Control,
   update it (Remote Control off), and start a session from it.
 - Not verified with the real Claude Agent (as for #28: #9).
+- Review fixes (branch review):
+  - Saving re-reads `sunbeam.harnesses` after the questions, inside the write queue the MCP configuration tools use
+    (`serializedSettingsWrite`, moved to `presetSettings.ts`), and puts only this preset into the current list.
+    Changes made meanwhile (Manage Harnesses, an agent, another window) are kept; when this very preset changed
+    meanwhile, nothing is written. Workspace and workspace-folder harness lists are both refused.
+  - A save that changes nothing writes nothing and says so (no wait for a registry change that never comes); a
+    failed write is reported to the user.
+  - The checkbox no longer moves or changes a command the preset already has; it only adds the command (at the end,
+    re-run on reconnect) or removes it.
+  - `startRemoteControl` from storage counts only as a boolean (`storedRemoteControl`); the legacy `remote-control`
+    prefill applies only when no preset of that id exists, as at session start.
+  - New ids are unique among the harness's presets (`-2`, `-3`, …); only the same name replaces a start option.
 
 ## #212 — Harness probe at startup; Model / Effort / Mode in New Session ✅
 

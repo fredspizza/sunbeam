@@ -451,6 +451,33 @@ suite('New Session: Remote Control and Save as Start Option (#222)', () => {
     ]);
   });
 
+  test('Remote Control from the harness defaults: never doubled in the draft, a warning when cleared', async () => {
+    const withDefaults: FormContext = {
+      ...rcContext,
+      harnesses: [
+        {
+          ...rcContext.harnesses[0]!,
+          startDefaults: {
+            configOptions: [],
+            startupCommands: [{ text: '/remote-control', rerunOnReconnect: true }],
+          },
+        },
+      ],
+    };
+    const m = new NewSessionFormModel(withDefaults, probe({ running: false, result }));
+    await m.init();
+    assert.equal(m.view().fields.remoteControl.value, 'true');
+    assert.match(m.view().fields.remoteControl.hint ?? '', /cannot turn it off/);
+    let draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.deepEqual(draft.spec.startupCommands, [], 'the defaults run it already');
+    assert.equal(draft.warning, undefined);
+    await m.change('remoteControl', 'false');
+    draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.match(draft.warning ?? '', /harness defaults of Claude Agent run \/remote-control/);
+  });
+
   test('without probe data the button is disabled and says why; a saved preset is chosen', async () => {
     const state: { s: HarnessProbeState } = { s: { running: true } };
     const m = new NewSessionFormModel(rcContext, lookups({ probe: () => state.s }));
