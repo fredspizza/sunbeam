@@ -114,14 +114,15 @@ export const RESULT_INSTRUCTION = [
 ].join(' ');
 
 /**
- * The text inside the last `<result>…</result>` of an answer (#134), without the line breaks right inside the
- * markers; undefined when the answer has none.
+ * The text between the first `<result>` and the last `</result>` of an answer (#134), without the line breaks right
+ * inside the markers; undefined when the answer has none. The outermost pair, so a result that itself mentions the
+ * markers stays whole (#139).
  */
 export function extractResult(answer: string): string | undefined {
-  const start = answer.lastIndexOf('<result>');
+  const start = answer.indexOf('<result>');
   if (start < 0) return undefined;
-  const end = answer.indexOf('</result>', start);
-  if (end < 0) return undefined;
+  const end = answer.lastIndexOf('</result>');
+  if (end < start + '<result>'.length) return undefined;
   return answer
     .slice(start + '<result>'.length, end)
     .replace(/^[ \t]*\r?\n/, '')
