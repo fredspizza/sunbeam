@@ -3,6 +3,8 @@
  * and service, the chat tabs, the link service and the Sessions panel. Every view change goes through the same
  * objects the panels use; nothing here talks to an ACP connection.
  */
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { type HarnessRegistry } from '../../harness/HarnessRegistry';
 import {
   type BranchGraphOutcome,
@@ -149,6 +151,15 @@ export class VscodeUiControl implements UiControlPort {
 
   openFile(file: string, line: number | undefined): Promise<void> {
     return this.d.links.openLocation(file, line);
+  }
+
+  sendFiles(sessionId: string, files: readonly string[], caption: string | undefined): boolean {
+    const blocks = files.map((file) => ({
+      type: 'resource_link',
+      uri: pathToFileURL(file).href,
+      name: path.basename(file),
+    }));
+    return this.d.store.addSentFiles(sessionId, blocks, caption);
   }
 
   openFileDiff(sessionId: string, file: string): Promise<FileDiffOutcome> {

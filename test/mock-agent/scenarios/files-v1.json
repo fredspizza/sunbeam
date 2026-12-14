@@ -1,0 +1,92 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": {
+    "name": "mock-files",
+    "title": "Mock file cards v1",
+    "version": "1.0.0"
+  },
+  "mcp": { "acp": true },
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call-send",
+          "title": "mcp__sunbeam__send_file",
+          "kind": "other",
+          "status": "in_progress"
+        }
+      },
+      { "callSunbeamToolFromPrompt": true },
+      {
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-send",
+          "status": "completed"
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "Report:\n\n" }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "file://${cwd}/files-fixture/report.md",
+            "name": "report.md",
+            "mimeType": "text/markdown"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "\n\nNotes:\n\n" }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource",
+            "resource": {
+              "uri": "file:///virtual/notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\n"
+            }
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "https://example.com/spec.pdf",
+            "name": "spec.pdf"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "file://${cwd}/files-fixture/gone.txt",
+            "name": "gone.txt"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "\n\nAll files sent." }
+        }
+      }
+    ]
+  }
+}

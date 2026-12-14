@@ -6,6 +6,7 @@
  * - Deleting (or resetting) a prompt, and archiving a session that is working, ask the user first.
  * - New sessions open the New Session form prefilled; the user starts them.
  */
+import { promises as fs } from 'node:fs';
 import nodePath from 'node:path';
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
@@ -84,6 +85,18 @@ function proposalResult(proposalId: string, state: ProposalState | undefined) {
       });
     case undefined:
       return toolError(`No pending proposal "${proposalId}" in this session.`);
+  }
+}
+
+/** Files one `send_file` call shows at most (#187). */
+const MAX_SENT_FILES = 20;
+
+/** Whether `file` is an existing regular file (symlinks followed). */
+async function isRegularFile(file: string): Promise<boolean> {
+  try {
+    return (await fs.stat(file)).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -490,6 +503,47 @@ export function registerUiControlTools(server: McpServer, b: UiControlBinding): 
       if (!file) return toolError(`${path} is outside the session's folders.`);
       await port.openFile(file, line);
       return ok(`Opened ${file}.`);
+    },
+  );
+
+  server.registerTool(
+    'send_file',
+    {
+      title: 'Send file to the user',
+      description:
+        "Shows files to the user in this session's chat as file cards they can preview, open, save or reveal " +
+        '(screenshots, rendered previews, reports, generated files). Writing a file to disk does not show it to ' +
+        'the user; call this when they should look at it. Files outside the session folders are shown too, but ' +
+        'the user is asked before they open.',
+      inputSchema: z.object({
+        paths: z
+          .array(z.string())
+          .min(1)
+          .max(MAX_SENT_FILES)
+          .describe('Existing files: absolute, or relative to the session folder.'),
+        caption: z.string().max(2000).optional().describe('A short note shown above the files.'),
+      }),
+      annotations: CHANGE,
+    },
+    async ({ paths, caption }) => {
+      const id = callerId();
+      if (!id) return toolError('This session is still starting; try again in a moment.');
+      const files: string[] = [];
+      const missing: string[] = [];
+      for (const p of paths) {
+        const abs = nodePath.isAbsolute(p)
+          ? nodePath.normalize(p)
+          : nodePath.resolve(b.roots[0] ?? '', p);
+        if (await isRegularFile(abs)) files.push(abs);
+        else missing.push(p);
+      }
+      if (missing.length)
+        return toolError(`Not an existing file: ${missing.join(', ')}. Nothing was sent.`);
+      if (!port.sendFiles(id, files, caption?.trim() || undefined))
+        return toolError(`No session with id "${id}".`);
+      return ok(
+        `Showed ${files.length === 1 ? (files[0] ?? '') : `${String(files.length)} files`} to the user.`,
+      );
     },
   );
 

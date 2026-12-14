@@ -40,6 +40,7 @@ const UI_TOOLS = [
   'propose_prompt',
   'rename_session',
   'reveal_session',
+  'send_file',
   'set_session_group',
   'start_session',
 ];
@@ -168,6 +169,13 @@ class FakePort implements UiControlPort {
   openFile(file: string, line: number | undefined): Promise<void> {
     this.calls.push(`open ${file}${line ? `:${line}` : ''}`);
     return Promise.resolve();
+  }
+  /** Files `send_file` showed (#187), by session. */
+  sent: { sessionId: string; files: readonly string[]; caption: string | undefined }[] = [];
+  sendFiles(sessionId: string, files: readonly string[], caption: string | undefined): boolean {
+    if (!this.sessionList.some((s) => s.id === sessionId)) return false;
+    this.sent.push({ sessionId, files, caption });
+    return true;
   }
   diffOutcome: 'merge-base' | 'agent-text' | 'file' | 'nothing' = 'merge-base';
   openFileDiff(sessionId: string, file: string) {
@@ -532,6 +540,27 @@ suite('built-in MCP (#158): UI control tools', function () {
     assert.equal(busy.isError, true);
     assert.match(text(busy), /already has the New Session form open/);
     assert.equal(port.forms.length, 2);
+  });
+
+  test('send_file (#187): existing files, also outside the folders, with a caption; nothing on errors', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-send-'));
+    try {
+      const shot = path.join(dir, 'shot.png');
+      await fs.writeFile(shot, 'png');
+      const r = await client.call('send_file', { paths: [shot], caption: ' Here it is ' });
+      assert.equal(r.isError, undefined, text(r));
+      assert.deepEqual(port.sent, [{ sessionId: 's1', files: [shot], caption: 'Here it is' }]);
+      for (const paths of [[shot, path.join(dir, 'gone.png')], [dir]]) {
+        const bad = await client.call('send_file', { paths });
+        assert.equal(bad.isError, true);
+        assert.match(text(bad), /Not an existing file/);
+      }
+      assert.equal(port.sent.length, 1, 'a call with a bad path sends nothing');
+      caller = undefined;
+      assert.match(text(await client.call('send_file', { paths: [shot] })), /still starting/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("navigation: only the caller's folders, with its merge-base and branch", async () => {
