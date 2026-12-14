@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Flat session children; Context under Environment (overview §6.1, §6.2; #215, #216)
+
+- §6.1: the Subagents and Delegates category nodes are gone (#215); subagent rows, then delegate rows, are direct
+  children of the session (or subagent) row. The `delegatesNodeDescription` helper was removed with the node.
+- §6.1/§6.2: the `Context` row moved from Settings to the end of Environment (#216); Environment now also shows
+  when there is only a Context row. Rows under Other Settings show the `gear` codicon so they read as nested.
+
 ### 2026-12-14 — Harness probe; settings in New Session (overview §4, §5, §6.5, §8; phase 7 spec §1; #212)
 
 - Overview §8: new **Harness probe** paragraph (when it runs, what it sends, closing, caching, failures). §4: the

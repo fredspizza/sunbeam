@@ -3,7 +3,6 @@ import { type ChangeKey, type SessionStore } from '../model/SessionStore';
 import { delegateOf, type SessionLive, type SessionNode } from '../model/types';
 import {
   delegateContextValue,
-  delegatesNodeDescription,
   delegatesUnder,
   delegateTurnLabel,
   nestedDelegate,
@@ -41,16 +40,12 @@ import {
 } from './sessionFilters';
 
 /**
- * Tree elements. Below the group level `sessionId` names the node the row belongs to: a top-level session or,
- * under Subagents (#103), a subagent.
+ * Tree elements. Below the group level `sessionId` names the node the row belongs to: a top-level session or a
+ * subagent. A row's subagents (#103), then its delegates (#29), are its direct children (#215).
  */
 export type SessionsElement =
   | { type: 'group'; key: string }
   | { type: 'session'; sessionId: string }
-  /** The Subagents node (#103): the node's direct children. */
-  | { type: 'subagents'; sessionId: string }
-  /** The Delegates node (#29): sessions this one started on other harnesses; `sessionId` is the caller's. */
-  | { type: 'delegates'; sessionId: string }
   /** A subagent row; `sessionId` is the subagent's own id. */
   | { type: 'subagent'; sessionId: string };
 
@@ -69,8 +64,8 @@ export const TEMPORARY_GROUP = 'temporary';
 export const COPY_SESSION_ID = 'sunbeam.copySessionId';
 
 /**
- * Top-level sessions with their Subagents and Delegates nodes (overview §6.1, #103, #29; settings are in Session
- * Info, #203). Reads only from `SessionStore`. Elements are
+ * Top-level sessions with their subagent and delegate rows as direct children (overview §6.1, #103, #29, #215;
+ * settings are in Session Info, #203). Reads only from `SessionStore`. Elements are
  * cached so their identity is stable (needed for `reveal` and targeted refreshes); `TreeItem.id`s are stable
  * so expansion state survives refreshes.
  */
@@ -132,7 +127,7 @@ export class SessionsTreeProvider
 
   /**
    * A removed subagent that runs again (#106) reappears; one that left the store is forgotten. Returns the rows
-   * to refresh: the parents of reappearing subagents (their Subagents node may need to come back).
+   * to refresh: the parents of reappearing subagents.
    */
   private restoreActiveSubagents(): SessionsElement[] {
     const parents = new Set<string>();
@@ -255,14 +250,6 @@ export class SessionsTreeProvider
     return this.element(`a:${id}`, () => ({ type: 'subagent', sessionId: id }));
   }
 
-  subagentsElement(id: string): SessionsElement {
-    return this.element(`n:${id}`, () => ({ type: 'subagents', sessionId: id }));
-  }
-
-  delegatesElement(id: string): SessionsElement {
-    return this.element(`d:${id}`, () => ({ type: 'delegates', sessionId: id }));
-  }
-
   /** Top-level sessions after the archived toggle and the filter, in the manual order (#98). */
   visibleSessions(): SessionLive[] {
     const all = this.store
@@ -281,7 +268,7 @@ export class SessionsTreeProvider
     );
   }
 
-  /** A delegate in its caller's Delegates node (#29): the caller's row is shown. */
+  /** A delegate shown under its caller's row (#29, #215): the caller's row is shown. */
   private nested(s: SessionLive): boolean {
     return nestedDelegate(this.store, s, (caller) => this.rowShown(caller));
   }
@@ -339,16 +326,13 @@ export class SessionsTreeProvider
       case 'subagent':
         // Temporary sessions (#134) are single rows.
         if (node.kind === 'session' && isTemporary(node)) return [];
+        // Subagents, then delegates, directly under the row (#215).
         return [
-          ...(this.shownChildren(node.id).length ? [this.subagentsElement(node.id)] : []),
-          ...(node.kind === 'session' && delegatesUnder(this.store, node.id).length
-            ? [this.delegatesElement(node.id)]
+          ...this.shownChildren(node.id).map((c) => this.subagentElement(c.id)),
+          ...(node.kind === 'session'
+            ? delegatesUnder(this.store, node.id).map((d) => this.sessionElement(d.id))
             : []),
         ];
-      case 'subagents':
-        return this.shownChildren(node.id).map((c) => this.subagentElement(c.id));
-      case 'delegates':
-        return delegatesUnder(this.store, node.id).map((d) => this.sessionElement(d.id));
     }
   }
 
@@ -357,15 +341,12 @@ export class SessionsTreeProvider
     if (element.type === 'session') {
       const session = this.store.getSession(element.sessionId);
       const callerId = session && delegateOf(session.record)?.callerId;
-      if (session && callerId && this.nested(session)) return this.delegatesElement(callerId);
+      if (session && callerId && this.nested(session)) return this.sessionElement(callerId);
       const key = session ? this.groupKeyOf(session) : undefined;
       return key ? this.groupElement(key) : undefined;
     }
-    if (element.type === 'subagent') {
-      const node = this.store.get(element.sessionId);
-      return node?.kind === 'subagent' ? this.subagentsElement(node.parentId) : undefined;
-    }
-    return this.nodeElement(element.sessionId);
+    const node = this.store.get(element.sessionId);
+    return node?.kind === 'subagent' ? this.nodeElement(node.parentId) : undefined;
   }
 
   getTreeItem(element: SessionsElement): vscode.TreeItem {
@@ -378,33 +359,7 @@ export class SessionsTreeProvider
         return isTemporary(node) ? this.temporaryItem(node) : this.sessionItem(node);
       case 'subagent':
         return this.subagentItem(node);
-      case 'subagents':
-        return this.subagentsItem(node);
-      case 'delegates':
-        return this.delegatesItem(node);
     }
-  }
-
-  private subagentsItem(node: SessionNode): vscode.TreeItem {
-    const item = new vscode.TreeItem('Subagents', vscode.TreeItemCollapsibleState.Expanded);
-    const count = this.shownChildren(node.id).length;
-    item.id = `subagents:${node.id}`;
-    item.description = String(count);
-    item.tooltip = `${count} subagent${count === 1 ? '' : 's'}`;
-    item.iconPath = new vscode.ThemeIcon('type-hierarchy-sub');
-    item.contextValue = 'sunbeam.subagents';
-    return item;
-  }
-
-  private delegatesItem(node: SessionNode): vscode.TreeItem {
-    const item = new vscode.TreeItem('Delegates', vscode.TreeItemCollapsibleState.Expanded);
-    const delegates = delegatesUnder(this.store, node.id);
-    item.id = `delegates:${node.id}`;
-    item.description = delegatesNodeDescription(delegates);
-    item.tooltip = `${delegates.length} delegate session${delegates.length === 1 ? '' : 's'}: tasks this session handed to other agents`;
-    item.iconPath = new vscode.ThemeIcon('git-pull-request-go-to-changes');
-    item.contextValue = 'sunbeam.delegates';
-    return item;
   }
 
   /** Mirrors a session row (#103); a click opens its chat and points the Info Panel at it. */

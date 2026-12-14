@@ -1,7 +1,7 @@
 /**
- * Delegate sessions in the Sessions panel (#29): a delegate is a session of its own, shown in a Delegates node under
- * the session that started it (its caller). A delegate whose caller is no longer in the store, or whose caller's row
- * is hidden, shows at the root like any session. VS Code-free.
+ * Delegate sessions in the Sessions panel (#29): a delegate is a session of its own, shown as a direct child of the
+ * row of the session that started it (its caller), after its subagent rows (#215). A delegate whose caller is no
+ * longer in the store, or whose caller's row is hidden, shows at the root like any session. VS Code-free.
  */
 import { type SessionStore } from '../model/SessionStore';
 import { delegateOf, type DelegateTurnState, type SessionLive } from '../model/types';
@@ -53,10 +53,4 @@ const TURN_LABELS: Record<DelegateTurnState, string> = {
 export function delegateTurnLabel(session: SessionLive): string {
   const state = delegateOf(session.record)?.turn?.state;
   return state ? TURN_LABELS[state] : 'starting';
-}
-
-/** The Delegates node's description: the count, and how many are working. */
-export function delegatesNodeDescription(delegates: readonly SessionLive[]): string {
-  const working = delegates.filter((d) => delegateOf(d.record)?.turn?.state === 'running').length;
-  return working ? `${delegates.length} · ${working} working` : String(delegates.length);
 }

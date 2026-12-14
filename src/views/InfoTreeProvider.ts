@@ -42,7 +42,7 @@ export type InfoElement =
       role: 'cwd' | 'additional';
       exists: boolean;
     }
-  /** A Settings row (#203): Model, Mode, Context or Other Settings. */
+  /** A Settings row (#203): Model, Mode or Other Settings; or the Context row, last under Environment (#216). */
   | { type: 'field'; nodeId: string; field: Exclude<FieldKind, 'cwd'> }
   | { type: 'otherOption'; nodeId: string; optionId: string }
   /** The Agent Instructions row under Other Settings (#55). */
@@ -228,21 +228,35 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     return node.kind === 'subagent' || delegateOf(node.record) !== undefined || isTemporary(node);
   }
 
-  /** Settings rows (#203): Model, Mode, Context, Other Settings; the working directory is under Environment. */
-  private settings(node: SessionNode): FieldRow[] {
+  /** Every field row of the node (#203); the working directory's is replaced by the Environment rows. */
+  private fields(node: SessionNode): FieldRow[] {
     return fieldRows(node, this.locale, undefined, this.readOnly(node)).filter(
       (r) => r.field !== 'cwd',
     );
   }
 
+  /** Settings rows (#203): Model, Mode, Other Settings; Context is under Environment (#216). */
+  private settings(node: SessionNode): FieldRow[] {
+    return this.fields(node).filter((r) => r.field !== 'usage');
+  }
+
+  /** The Context row (#216), once the agent reported usage. */
+  private hasContext(node: SessionNode): boolean {
+    return this.fields(node).some((r) => r.field === 'usage');
+  }
+
   /**
    * Environment rows (#203): the branch (when the folder exists and is in a git repository), the working
-   * directory, then each additional directory. Subagents show the effective (inherited) ones (#103).
+   * directory, then each additional directory, then Context (#216). Subagents show the effective (inherited)
+   * directories (#103).
    */
   private async environment(node: SessionNode): Promise<InfoElement[]> {
     const nodeId = node.id;
+    const context: InfoElement[] = this.hasContext(node)
+      ? [{ type: 'field', nodeId, field: 'usage' }]
+      : [];
     const roots = this.store.effectiveRoots(nodeId);
-    if (!roots?.cwd) return [];
+    if (!roots?.cwd) return context;
     const exists = await isDirectory(roots.cwd);
     const branch =
       exists && (await this.safely('branch', () => this.git.branchInfo(nodeId))) !== undefined;
@@ -260,6 +274,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       ...(branch ? [{ type: 'branch' as const, nodeId }] : []),
       { type: 'directory', nodeId, path: roots.cwd, role: 'cwd', exists },
       ...additional,
+      ...context,
     ];
   }
 
@@ -283,9 +298,11 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     const sections: InfoElement[] = [];
     this.shownRoots = { nodeId, key: this.rootsKey(nodeId) };
     const cwd = this.store.effectiveRoots(nodeId)?.cwd;
-    // Environment whenever there is a working directory (#203); a missing folder is flagged on its row.
-    if (cwd) {
+    // Environment whenever there is a working directory (#203) or Context (#216); a missing folder is flagged on
+    // its row.
+    if (cwd || this.hasContext(node)) {
       const branch =
+        !!cwd &&
         (await isDirectory(cwd)) &&
         (await this.safely('branch', () => this.git.branchInfo(nodeId))) !== undefined;
       sections.push({ type: 'section', nodeId, section: 'environment', branch });
@@ -491,7 +508,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
   }
 
   private fieldItem(node: SessionNode, field: Exclude<FieldKind, 'cwd'>): vscode.TreeItem {
-    const row = this.settings(node).find((r) => r.field === field);
+    const row = this.fields(node).find((r) => r.field === field);
     if (!row) return new vscode.TreeItem('(not available)');
     const item = new vscode.TreeItem(
       row.label,
@@ -499,7 +516,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         ? vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None,
     );
-    item.id = `${node.id}/settings/${field}`;
+    item.id = field === 'usage' ? `${node.id}/environment/context` : `${node.id}/settings/${field}`;
     if (row.description !== undefined) item.description = row.description;
     item.tooltip = row.tooltip;
     item.contextValue = row.contextValue;
@@ -524,6 +541,8 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     item.id = `${node.id}/settings/other/${optionId}`;
     item.description = view.currentLabel;
     item.tooltip = view.option.description ?? view.option.name;
+    // An icon like the Settings rows', so the label reads as nested under Other Settings (#216).
+    item.iconPath = new vscode.ThemeIcon('gear');
     if (this.readOnly(node)) {
       item.contextValue = 'sunbeam.readOnlyField.otherOption';
     } else {
@@ -538,6 +557,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     if (!row) return new vscode.TreeItem('(not available)');
     const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
     item.id = `${node.id}/settings/instructions`;
+    item.iconPath = new vscode.ThemeIcon('gear');
     item.description = row.description;
     item.tooltip = row.tooltip;
     // Read-only Settings (delegate and temporary sessions, #203): no link to the editable setting.
