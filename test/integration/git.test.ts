@@ -150,12 +150,24 @@ suite('Git integration and links (integration, temp repositories)', function () 
       [['x.txt', 'M']],
       'a deleted untracked file leaves the list immediately',
     );
+    // A push changes only refs: the views hear of it from Sunbeam's ref watcher, which does not depend on the
+    // window's focus the way the Git extension's refresh does (#170).
+    let refreshed = false;
+    const sub = api.store.onDidChangeSession((c) => {
+      if (c.sessionId === S2 && c.keys.includes('branch')) refreshed = true;
+    });
     git(onBase, 'push', '-q', 'origin', 'main');
-    await until(
-      () => api.git.branchChanges(S2),
-      (c) => c?.length === 0,
-      'an empty list after push',
-    );
+    // At once: the upstream commit comes from git, not from the Git extension's cached state (#170).
+    assert.deepEqual(await api.git.branchChanges(S2), [], 'an empty list right after push');
+    try {
+      await until(
+        () => Promise.resolve(refreshed),
+        (r) => r,
+        'a git change event after push',
+      );
+    } finally {
+      sub.dispose();
+    }
     assert.deepEqual(await api.git.mergeBase(S2), {
       sha: second,
       source: 'upstream',
