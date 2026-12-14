@@ -271,14 +271,14 @@ Context row: Claude Agent sends `usage_update` only for the parent session.
 
 **Settings rows** (Session Info's Settings section, §6.2, #203; the same info stays on the session row):
 
-- In this order (#36): `Model`, `Mode`, `Other settings` (config options, then an `Agent Instructions`
-  row: On / Not supported by agent / Off, the text in the tooltip, click opens the setting; #55). No Session ID row
+- In this order (#36, #218): `Model`, `Mode`, one row per further config option, then an `Agent Instructions`
+  row (On / Not supported by agent / Off, the text in the tooltip, click opens the setting; #55). No Session ID row
   (Copy Session ID is in the context menu). The working directory and the `Context` row are in the Environment
   section (#216).
 - #98: the first three show an icon and their value instead of their name: codicons `hubot` +
-  `Model (Effort)` (the same robot for every agent, #99), `play` + mode, `pie-chart` + context. Other Settings
-  (`settings-gear`) keeps its name: every row has a codicon so all rows line up (#100). The name stays in the
-  tooltip and the accessibility label.
+  `Model (Effort)` (the same robot for every agent, #99), `play` + mode, `pie-chart` + context. The option rows and
+  Agent Instructions show `gear` + their name, the value as description: every row has a codicon so all rows line
+  up (#100). The name stays in the tooltip and the accessibility label.
 - `Model` and `Mode` — one row each, shown only if the agent exposes that category (or
   legacy modes for Mode). Model shows the model in use: a `default` choice whose description names a
   model (Claude Agent) shows that name. Click → QuickPick to change it
@@ -287,9 +287,8 @@ Context row: Claude Agent sends `usage_update` only for the parent session.
   The effort has no row of its own (#98): the Model row's context menu has Change Effort….
 - `Context` row: `53k / 200k (27%)` + cost `$0.045` if reported; tooltip shows raw numbers.
   Unknown cost shows `—`, never `$0`.
-- `Model config` and `Speed` options (no row of their own for now) and `other`-category options are shown
-  under an `Other settings` child node. Its rows (and Agent Instructions) show the `gear` codicon so they read as
-  nested below the Settings rows, which have icons too (#216).
+- `Model config` and `Speed` options, then `other`-category options, each have a row of their own after Mode
+  (#218; there is no `Other settings` row any more). Click → the option's Change QuickPick.
 
 **Interaction:** single click on a session = select (drives Session Info Panel) and open or reveal the chat with the
 focus kept in the panel, without expanding the row (#98; VS Code expands only on the expand arrow for rows with a

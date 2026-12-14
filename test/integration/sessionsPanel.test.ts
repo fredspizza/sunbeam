@@ -146,19 +146,24 @@ suite('Sessions panel (integration)', () => {
     const fields = await fieldItems(id);
     assert.deepEqual(
       fields.map((f) => f.label),
-      ['Opus (High)', 'Default', 'Other Settings'],
-      '#36, #98, #203, #216: values with icons; the working directory and Context are under Environment',
+      ['Opus (High)', 'Default', 'Fast mode', 'Agent Instructions'],
+      '#36, #98, #203, #216, #218: values with icons, then the further options (no Other Settings row); the ' +
+        'working directory and Context are under Environment',
     );
     assert.deepEqual(
       fields.map((f) =>
         f.iconPath instanceof vscode.ThemeIcon ? f.iconPath.id : typeof f.iconPath,
       ),
-      ['hubot', 'play', 'settings-gear'],
+      ['hubot', 'play', 'gear', 'gear'],
       'codicons on every row, so all sessions line up (#100); robot for every agent (#99)',
     );
     assert.deepEqual(
       fields.map((f) => f.id),
-      ['model', 'mode', 'other'].map((k) => `${id}/settings/${k}`),
+      [
+        ...['model', 'mode'].map((k) => `${id}/settings/${k}`),
+        `${id}/settings/other/fast`,
+        `${id}/settings/instructions`,
+      ],
       'stable ids, so expansion survives refreshes',
     );
     assert.deepEqual(
@@ -173,21 +178,12 @@ suite('Sessions panel (integration)', () => {
     assert.equal(context?.label, '54k / 200k (27%) · —', 'Context, last under Environment (#216)');
     assert.equal(iconId(context), 'pie-chart');
     assert.equal(context.id, `${id}/environment/context`);
-    const options = await infoRows(api.infoPanel.provider, {
-      type: 'field',
-      nodeId: id,
-      field: 'other',
-    });
-    assert.ok(options.length > 0);
-    for (const o of options)
-      assert.equal(iconId(o.item), 'gear', 'nested rows show an icon (#216)');
-    assert.equal(
-      fields[2]?.description,
-      '2',
-      'Speed and Agent Instructions (#55; this mock does not support them) are under Other Settings',
+    assert.deepEqual(
+      fields[2]?.command?.arguments,
+      [id, 'fast'],
+      'an option row opens its Change QuickPick',
     );
-    assert.match(fields[2].tooltip as string, /Agent Instructions: Not supported by agent/);
-    assert.equal(fields[2].accessibilityInformation, undefined, 'named rows need no extra label');
+    assert.equal(fields[3]?.description, 'Not supported by agent', 'Agent Instructions (#55)');
   });
 
   test('changing Model via the QuickPick sends session/set_config_option and the row updates', async () => {

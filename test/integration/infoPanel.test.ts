@@ -751,9 +751,8 @@ suite('Environment directories (integration, #203)', () => {
     store.flush();
     const { provider, dispose } = standalone(store, [id]);
     try {
-      const [other] = await settingsRows(provider, id);
-      assert.equal(other?.item.contextValue, 'sunbeam.readOnlyField.other');
-      const [instructions] = await infoRows(provider, other.element);
+      // A Settings row of its own (#218), not under an Other Settings row.
+      const [instructions] = await settingsRows(provider, id);
       assert.equal(instructions?.item.label, 'Agent Instructions');
       assert.equal(instructions.item.contextValue, 'sunbeam.readOnlyField.agentInstructions');
       assert.equal(instructions.item.command, undefined, 'no link to the editable setting');
