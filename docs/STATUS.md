@@ -522,15 +522,32 @@ session's folders get a card with a marker, no thumbnail, and a confirmation onc
   - Reveal in Explorer outside the workspace folders offers Reveal in File Manager instead (the Explorer cannot show
     the file).
   - The inline limit is in MB, measured as base64 like the #59 image limit (default 5, 0.1–50).
-  - Embedded content opens from `<tmpdir>/sunbeam-files/<hash>/<safe name>`; Save As defaults to the session folder.
+  - Embedded content opens from a private `<tmpdir>/sunbeam-files-XXXXXX/<hash>/<safe name>`; Save As defaults to
+    the session folder.
   - Like other chat links, opening a file uses the active editor group, so it covers the chat tab.
 - Not verified with a real agent: that Claude Agent and Codex title the MCP tool call so that it contains
   `send_file` (the card then goes after it; otherwise at the end of the transcript) → #205.
+- Review fixes (PR #207):
+  - `send_file` cards anchor only to a `send_file` call of the current turn that is pending or in progress and has
+    no files yet, matched by the tool name (`send_file`, `…__send_file`) or title, not a mention in other input.
+    Otherwise they go at the end.
+  - The thumbnail cache is least recently used. Thumbnails a render used in the last 10 s are never dropped. A
+    thumbnail read again after it was dropped re-renders only when its data was gone (`ImageRegistry.register`),
+    which ends the endless reload with more than 64 image cards. Entries are keyed by file, modification time,
+    session folders and limit.
+  - Text-only consumers write files back in (`textWithFileLinks`, `blocksPlainText`): delegate and temporary-run
+    replies (`lastReply`), session messages, compaction summaries. Embedded text resources come back as their text,
+    as before #187.
+  - Embedded content is written to a private `mkdtemp` folder with exclusive creates (`wx`), removed on shutdown,
+    instead of a fixed shared temp path.
+  - Cards split agent Markdown only at block boundaries (`blockBoundary`): after the paragraph or list the offset
+    falls in, and never inside a code fence.
+  - `send_file` refuses relative paths when the session has no folder.
 - **Tests:** unit tests in `test/unit/fileCards.test.ts` (offsets, chunk shifts, links in plain text, sources, card
   flags, chat items, `fileCardSource`, `send_file` placement and replay, message validation, safe names), `send_file`
   in `uiControlMcp.test.ts`, updated `images.test.ts`. Integration test `test/integration/chatFiles.test.ts` with the
   new `files-v1` mock scenario: cards in order, flags and actions, Preview, Open, Copy Path, Save As, and the
-  outside-folders confirmation. `chatImages.test.ts` now expects the agent's image to open from `sunbeam-files`.
+  outside-folders confirmation. `chatImages.test.ts` now expects the agent's image to open from `sunbeam-files-*`.
 
 ## #203 — Session Info: Environment and Settings sections (config moves out of the Sessions panel) ✅
 

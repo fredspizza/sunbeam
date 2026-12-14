@@ -530,10 +530,14 @@ export function registerUiControlTools(server: McpServer, b: UiControlBinding): 
       if (!id) return toolError('This session is still starting; try again in a moment.');
       const files: string[] = [];
       const missing: string[] = [];
+      const cwd = b.roots[0];
       for (const p of paths) {
-        const abs = nodePath.isAbsolute(p)
-          ? nodePath.normalize(p)
-          : nodePath.resolve(b.roots[0] ?? '', p);
+        // Relative paths need the session folder; never the extension host's working directory (#187).
+        if (!nodePath.isAbsolute(p) && !(cwd && nodePath.isAbsolute(cwd)))
+          return toolError(
+            `${p} is relative, and this session has no folder to resolve it against. Use an absolute path.`,
+          );
+        const abs = nodePath.isAbsolute(p) ? nodePath.normalize(p) : nodePath.resolve(cwd ?? '', p);
         if (await isRegularFile(abs)) files.push(abs);
         else missing.push(p);
       }

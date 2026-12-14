@@ -39,7 +39,7 @@ import {
   requestedFindings,
 } from './reviewFindings';
 import { FileExistenceCache, isFileInRoots } from './fileExistence';
-import { DEFAULT_INLINE_LIMIT_MB, FileFactsCache } from './fileCards';
+import { DEFAULT_INLINE_LIMIT_MB, disposeEmbeddedFiles, FileFactsCache } from './fileCards';
 import { runFileAction } from './fileActions';
 import { type Prompter } from '../views/Prompter';
 import { type PromptTarget } from './promptEditor';
@@ -1414,5 +1414,6 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     for (const p of [...this.panels.values()]) p.panel.dispose();
     this.panels.clear();
     for (const d of this.disposables) d.dispose();
+    void disposeEmbeddedFiles();
   }
 }

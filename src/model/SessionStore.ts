@@ -94,6 +94,33 @@ export const DEFAULT_MAX_TERMINAL_OUTPUT = 1024 * 1024;
 
 type SentFilesItem = Extract<TranscriptItem, { kind: 'files' }>;
 
+/** The tool's own name (`send_file`, `mcp__sunbeam__send_file`, …) or its title, not a mention in other text. */
+const SEND_FILE_NAME = /(^|__|[^A-Za-z0-9_])send_file$/;
+const SEND_FILE_TITLE = 'Send file to the user';
+
+/**
+ * The tool call `send_file` items go after (#187): a `send_file` call of the current turn (after the last prompt
+ * or turn end) that is still pending or in progress and has no files yet; the newest one if several. Undefined
+ * when there is none (e.g. its `tool_call` has not arrived yet): the files then go at the end.
+ */
+function sendFileAnchor(node: SessionNode): string | undefined {
+  const used = new Set<string>();
+  for (let i = node.transcript.length - 1; i >= 0; i--) {
+    const t = node.transcript[i];
+    if (!t) continue;
+    if (t.kind === 'turnEnd' || t.kind === 'divider') return undefined;
+    if (t.kind === 'message' && t.role === 'user') return undefined;
+    if (t.kind === 'files' && t.afterToolCallId) used.add(t.afterToolCallId);
+    if (t.kind !== 'toolCall' || used.has(t.toolCallId)) continue;
+    const tc = node.toolCalls.get(t.toolCallId);
+    if (!tc || (tc.status !== undefined && tc.status !== 'pending' && tc.status !== 'in_progress'))
+      continue;
+    const names = [tc.name, tc.title].map((n) => n?.trim() ?? '');
+    if (names.some((n) => SEND_FILE_NAME.test(n) || n === SEND_FILE_TITLE)) return tc.toolCallId;
+  }
+  return undefined;
+}
+
 /** How a reconnect treats the existing transcript: rebuilt from a replay, or kept (resume without replay). */
 export type ReconnectMode = 'replay' | 'keep';
 
@@ -454,20 +481,13 @@ export class SessionStore {
   }
 
   /**
-   * Files an agent sent with `send_file` (#187), shown after the `send_file` tool call in flight (its latest tool
-   * call naming `send_file`), else at the end. Returns false for an unknown node.
+   * Files an agent sent with `send_file` (#187), shown after the `send_file` tool call in flight, else at the end.
+   * Returns false for an unknown node.
    */
   addSentFiles(id: string, files: unknown[], caption?: string): boolean {
     const node = this.nodes.get(id);
     if (!node) return false;
-    let afterToolCallId: string | undefined;
-    for (let i = node.transcript.length - 1; i >= 0 && !afterToolCallId; i--) {
-      const t = node.transcript[i];
-      if (t?.kind !== 'toolCall') continue;
-      const tc = node.toolCalls.get(t.toolCallId);
-      if (tc && `${tc.title ?? ''} ${JSON.stringify(tc.rawInput ?? null)}`.includes('send_file'))
-        afterToolCallId = tc.toolCallId;
-    }
+    const afterToolCallId = sendFileAnchor(node);
     const item: SentFilesItem = {
       kind: 'files',
       files,

@@ -68,6 +68,12 @@ export function shiftFileOffsets(attachments: unknown[], by: number): unknown[] 
   });
 }
 
+/** The text of content blocks with their files written in (`textWithFileLinks`), for text-only consumers. */
+export function blocksPlainText(blocks: unknown): string {
+  const { text, attachments } = blocksText(blocks);
+  return textWithFileLinks(text, attachments);
+}
+
 export function blocksText(blocks: unknown): { text: string; attachments?: unknown[] } {
   const list = Array.isArray(blocks)
     ? blocks
@@ -91,8 +97,9 @@ export function blocksText(blocks: unknown): { text: string; attachments?: unkno
 }
 
 /**
- * A message's text with its file attachments written back in as Markdown links at their offsets (#187), for plain
- * text uses such as `{{transcript}}` and copying.
+ * A message's text with its file attachments written back in at their offsets (#187), as the text used to carry
+ * them: a Markdown link for a resource link, the content of an embedded text resource (else a link). For plain-text
+ * uses: `{{transcript}}`, delegate and temporary-run replies, session messages, compaction summaries.
  */
 export function textWithFileLinks(
   text: string,
@@ -109,8 +116,9 @@ export function textWithFileLinks(
     const res = isRecord(a['resource']) ? a['resource'] : a;
     const uri = str(res['uri']) ?? '';
     const name = str(a['title']) ?? str(a['name']) ?? (uri.split('/').pop() || 'file');
+    const embedded = a['type'] === 'resource' ? str(res['text']) : undefined;
     const cut = Math.min(at, text.length);
-    out += `${text.slice(from, cut)}[${name}](${uri})`;
+    out += `${text.slice(from, cut)}${embedded ?? `[${name}](${uri})`}`;
     from = cut;
   }
   return out + text.slice(from);

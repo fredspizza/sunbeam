@@ -3,7 +3,6 @@
  * Copy Path. Local files outside the session's folders ask once per card before they are opened or revealed;
  * http(s) links open in the browser only on click; embedded content is written to a temporary file to open it.
  */
-import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,11 +10,8 @@ import * as vscode from 'vscode';
 import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
 import { isAllowedPath } from '../util/roots';
-import { embeddedBytes, safeFileName, type FileSource } from './fileCards';
+import { embeddedBytes, safeFileName, writeEmbedded, type FileSource } from './fileCards';
 import { type FileCardAction } from './webview/protocol';
-
-/** Embedded content is written here to open it (one folder per content hash, keeping the file's name). */
-const EMBEDDED_DIR = path.join(os.tmpdir(), 'sunbeam-files');
 
 /** Actions that open or show a local file, so a file outside the session's folders asks first. */
 const OPENING: ReadonlySet<FileCardAction> = new Set([
@@ -162,10 +158,7 @@ async function embeddedAction(
     if (target) await vscode.workspace.fs.writeFile(target, bytes);
     return;
   }
-  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-  const file = path.join(EMBEDDED_DIR, hash, safeFileName(source.name));
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, bytes);
+  const file = await writeEmbedded(bytes, source.name);
   await show(vscode.Uri.file(file), source.name, source.mimeType, action);
 }
 

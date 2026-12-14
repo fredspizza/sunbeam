@@ -5,16 +5,30 @@ import {
   chatItems,
   fileCardSource,
 } from '../../src/chat/chatPresentation';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  disposeEmbeddedFiles,
   embeddedBytes,
   fileCard,
   type FileFacts,
+  FileFactsCache,
   fileSource,
   safeFileName,
+  writeEmbedded,
 } from '../../src/chat/fileCards';
+import { blockBoundary } from '../../src/chat/webview/textSplit';
+import { createV1Adapter } from '../../src/model/adapters/adapters';
+import { lastReply } from '../../src/model/TemporarySessions';
 import { ImageRegistry } from '../../src/chat/imageRegistry';
 import { parseWebviewMessage } from '../../src/chat/webviewMessages';
-import { blocksText, shiftFileOffsets, textWithFileLinks } from '../../src/model/adapters/common';
+import {
+  blocksPlainText,
+  blocksText,
+  shiftFileOffsets,
+  textWithFileLinks,
+} from '../../src/model/adapters/common';
 import { cacheSnapshot } from '../../src/model/persistence';
 import { SessionStore } from '../../src/model/SessionStore';
 import { transcriptForPrompt } from '../../src/model/transcriptText';
@@ -189,7 +203,7 @@ suite('File cards (#187)', () => {
         replace: true,
         patch: {
           title: 'mcp__sunbeam__send_file',
-          status: 'completed',
+          status: 'in_progress',
           content: [
             { type: 'content', content: { type: 'text', text: 'done' } },
             { type: 'content', content: { type: 'image', data: PNG, mimeType: 'image/png' } },
@@ -236,7 +250,7 @@ suite('File cards (#187)', () => {
       type: 'ToolCallUpsert' as const,
       toolCallId: 'c1',
       replace: true,
-      patch: { title: 'send_file', status: 'completed' as const, content: [], locations: [] },
+      patch: { title: 'send_file', status: 'in_progress' as const, content: [], locations: [] },
     };
     store.apply('s', [tool]);
     store.addSentFiles('s', [LINK]);
@@ -248,7 +262,8 @@ suite('File cards (#187)', () => {
     const kinds = store
       .get('s')!
       .transcript.map((t) => (t.kind === 'files' ? `files:${t.caption ?? ''}` : t.kind));
-    assert.deepEqual(kinds, ['message', 'toolCall', 'files:', 'files:second', 'message']);
+    // The second send had no send_file call of its own in flight: it went to the end, and stays there.
+    assert.deepEqual(kinds, ['message', 'toolCall', 'files:', 'message', 'files:second']);
     // The transcript cache keeps them.
     assert.equal(
       cacheSnapshot(store.get('s')!, 10).items.filter((t) => t.kind === 'files').length,
@@ -279,5 +294,161 @@ suite('File cards (#187)', () => {
     assert.equal(safeFileName('a:b?.png'), 'a_b_.png');
     assert.equal(safeFileName('..'), 'file');
     assert.equal(safeFileName('.hidden'), 'hidden');
+  });
+  test('send_file anchors only to a pending send_file call of the current turn, not used yet (review)', () => {
+    const store = newStore();
+    const call = (id: string, title: string, status: 'pending' | 'in_progress' | 'completed') => ({
+      type: 'ToolCallUpsert' as const,
+      toolCallId: id,
+      replace: true,
+      patch: {
+        title,
+        status,
+        content: [],
+        locations: [],
+        ...(title === 'grep' ? { rawInput: { q: 'send_file' } } : {}),
+      },
+    });
+    const kinds = () =>
+      store
+        .get('s')!
+        .transcript.map((t) =>
+          t.kind === 'toolCall'
+            ? t.toolCallId
+            : t.kind === 'files'
+              ? `files>${t.afterToolCallId ?? 'end'}`
+              : t.kind,
+        );
+    // An earlier turn's send_file call.
+    store.apply('s', [
+      { type: 'MessageChunk', role: 'user', messageId: 'u1', text: 'one' },
+      call('old', 'mcp__sunbeam__send_file', 'in_progress'),
+    ]);
+    store.recordTurnEnd('s', 'end_turn');
+    // This turn: a shell call that mentions send_file in its input, no send_file call yet.
+    store.apply('s', [
+      { type: 'MessageChunk', role: 'user', messageId: 'u2', text: 'two' },
+      call('grep', 'grep', 'in_progress'),
+    ]);
+    store.addSentFiles('s', [LINK]);
+    assert.equal(kinds().at(-1), 'files>end', 'not after the old call, nor after a mention');
+    // Now the current call: the files go after it; a second send for the same call does not reuse it.
+    store.apply('s', [call('new', 'Send file to the user', 'in_progress')]);
+    store.addSentFiles('s', [LINK], 'a');
+    store.addSentFiles('s', [LINK], 'b');
+    const k = kinds();
+    assert.equal(k[k.indexOf('new') + 1], 'files>new');
+    assert.equal(k.at(-1), 'files>end');
+    // A completed call is not anchored to.
+    store.apply('s', [call('done', 'send_file', 'completed')]);
+    store.addSentFiles('s', [LINK]);
+    assert.equal(kinds().at(-1), 'files>end');
+  });
+
+  test('text-only consumers keep linked and embedded files (review)', () => {
+    const blocks = [
+      { type: 'text', text: 'See ' },
+      LINK,
+      { type: 'text', text: ' and ' },
+      { type: 'resource', resource: { uri: 'file:///x.txt', text: 'BODY' } },
+    ];
+    assert.equal(blocksPlainText(blocks), 'See [report.md](file:///repo/out/report.md) and BODY');
+    const events = createV1Adapter(new MemoryLogger()).adapt({
+      sessionUpdate: 'agent_message_chunk',
+      content: blocks[1],
+    });
+    const store = newStore();
+    store.apply('s', [
+      { type: 'MessageChunk', role: 'user', messageId: 'u', text: 'go' },
+      ...events,
+      { type: 'MessageChunk', role: 'agent', text: ' done' },
+    ]);
+    assert.equal(
+      lastReply(store.getSession('s')!),
+      '[report.md](file:///repo/out/report.md) done',
+      'delegate and temporary-run replies keep the link',
+    );
+  });
+
+  test('card split points: block boundaries, never inside a fence (review)', () => {
+    assert.equal(blockBoundary('Para.\n\nNext', 7), 7, 'after a blank line stays');
+    assert.equal(
+      blockBoundary('See  and more.\n\nNext', 4),
+      14,
+      'mid-paragraph: end of the paragraph',
+    );
+    const fenced = 'Code:\n\n```ts\nconst a = 1;\n';
+    const text = `${fenced}const b = 2;\n\`\`\`\n\nAfter`;
+    assert.equal(
+      text.slice(0, blockBoundary(text, fenced.length)),
+      `${fenced}const b = 2;\n\`\`\``,
+    );
+    assert.equal(blockBoundary('```\nopen', 4), 8, 'an unclosed fence: the end');
+    assert.equal(blockBoundary('- a\n- b\n\nx', 4), 7, 'not between list items');
+    assert.equal(blockBoundary('abc', 99), 3);
+  });
+
+  test('embedded content goes to a private folder, created exclusively, removed on dispose (review)', async () => {
+    const file = await writeEmbedded(Buffer.from('hi'), '../evil/notes.md');
+    try {
+      assert.equal(path.basename(file), 'notes.md');
+      const dir = path.dirname(path.dirname(file));
+      assert.match(path.basename(dir), /^sunbeam-files-.{6}$/, 'an mkdtemp folder');
+      assert.equal((await fs.stat(dir)).mode & 0o077, 0, 'owner only');
+      assert.equal(
+        await writeEmbedded(Buffer.from('hi'), 'notes.md'),
+        file,
+        'same content: same file',
+      );
+      await disposeEmbeddedFiles();
+      await assert.rejects(fs.stat(dir));
+    } finally {
+      await disposeEmbeddedFiles();
+    }
+  });
+
+  test('thumbnail cache: no endless re-render above its size, keyed by folders (review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-thumbs-'));
+    try {
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      const files: string[] = [];
+      for (let i = 0; i < 70; i++) {
+        // Distinct content per file, so each has its own key.
+        const f = path.join(dir, `shot${i}.png`);
+        await fs.writeFile(f, Buffer.concat([png, Buffer.from([i])]));
+        files.push(f);
+      }
+      let changes = 0;
+      const cache = new FileFactsCache(
+        () => changes++,
+        new ImageRegistry(),
+        () => 0,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      const render = () =>
+        files.map((f) => (cache.stat(f) ? cache.thumbnail(f, [dir], 1e6) : undefined));
+      render();
+      await settle();
+      render();
+      await settle();
+      assert.equal(render().filter(Boolean).length, 70, 'every shown thumbnail is kept');
+      // Rendering again (as onChange does) settles: nothing new, no more changes.
+      const before = changes;
+      for (let i = 0; i < 3; i++) {
+        render();
+        await settle();
+      }
+      assert.equal(changes, before, 'no re-render loop');
+      // Another session whose folders do not contain the file gets no cached thumbnail from this one.
+      assert.equal(cache.thumbnail(files[0]!, ['/elsewhere'], 1e6), undefined);
+      await settle();
+      assert.equal(cache.thumbnail(files[0]!, ['/elsewhere'], 1e6), undefined, 'refused outside');
+      assert.ok(cache.thumbnail(files[0]!, [dir], 1e6), 'still shown where it is inside');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

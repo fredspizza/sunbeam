@@ -170,17 +170,18 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   only); clicking one opens it in VS Code's image preview (a temp file under `<tmpdir>/sunbeam-images`). The
   transcript cache keeps no image data: after a reload an image shows as a placeholder with its type and size.
 - File cards (#187): `image`, `resource_link` and embedded `resource` blocks in tool calls, agent and thought
-  messages are cards, not text. In a message each card sits where its block came in the stream, between the text
-  around it (the adapter records the block's offset in the message text; attachments cached before #187 have none
-  and keep the old rendering). A card shows a type icon, the name, size and MIME type when known, the path (relative
-  to the session folder inside it) or URI, an image thumbnail, and small embedded text in a collapsed "Content"
-  section. Actions, by source:
+  messages are cards, not text. In a message each card sits where its block came in the stream, at the end of the
+  paragraph, list or code block it falls in, so it never splits one (the adapter records the block's offset in the
+  message text; attachments cached before #187 have none and keep the old rendering). A card shows a type icon, the
+  name, size and MIME type when known, the path (relative to the session folder inside it) or URI, an image
+  thumbnail, and small embedded text in a collapsed "Content" section. Actions, by source:
   - local file (`file:` URI): Preview (images in VS Code's image preview, Markdown in the Markdown preview, other
     files in a preview tab), Open in Editor, Open to the Side, Save As…, Reveal in Explorer (outside the workspace
     folders it offers the file manager instead), Reveal in File Manager, Copy Path. The name and the thumbnail run
     Preview. A file that is gone is flagged Missing and only offers Copy Path.
-  - embedded content (text, blob or image data): Preview, Open, Open to the Side (written to a temp file under
-    `<tmpdir>/sunbeam-files/<hash>/<name>`) and Save As. After a reload the data is not kept: the card says so and
+  - embedded content (text, blob or image data): Preview, Open, Open to the Side (written to
+    `<hash>/<name>` in a private, owner-only `mkdtemp` folder `<tmpdir>/sunbeam-files-XXXXXX`, created exclusively and
+    removed on shutdown) and Save As. After a reload the data is not kept: the card says so and
     has no actions.
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI.
@@ -192,7 +193,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     keeps its actions.
   - `send_file` (Sunbeam MCP server, `uiControl` group): an agent shows existing files (absolute or relative to the
     session folder, at most 20, files outside the folders allowed) with an optional caption. Sunbeam inserts a
-    transcript item right after the `send_file` tool call (its latest tool call naming `send_file`), drawn like an
+    transcript item right after the `send_file` tool call (a call of the current turn named `send_file` or
+    `…__send_file`, or titled "Send file to the user", still pending or in progress, without files yet; else at the
+    end), drawn like an
     agent message with the caption and the cards. Sunbeam keeps these items itself: they are in the transcript
     cache, and a history replay puts each back after its tool call (or at the end).
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an

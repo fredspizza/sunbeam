@@ -558,6 +558,24 @@ suite('built-in MCP (#158): UI control tools', function () {
       assert.equal(port.sent.length, 1, 'a call with a bad path sends nothing');
       caller = undefined;
       assert.match(text(await client.call('send_file', { paths: [shot] })), /still starting/);
+      caller = 's1';
+      // Relative paths resolve against the session folder only (review).
+      const rel = await client.call('send_file', { paths: ['shot.png'] });
+      assert.equal(rel.isError, true, 'no such file in /w');
+      const noRoots = await connect(loopback, () =>
+        createSunbeamMcpServer({
+          roots: [],
+          ui: { port, caller: () => 's1', roots: [], proposals },
+          version: '0',
+        }),
+      );
+      try {
+        const r = await noRoots.call('send_file', { paths: ['shot.png'] });
+        assert.equal(r.isError, true);
+        assert.match(text(r), /no folder to resolve it against/);
+      } finally {
+        await noRoots.close();
+      }
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

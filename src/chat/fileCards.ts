@@ -3,7 +3,9 @@
  * reads ACP blocks into a `FileSource`, builds the card a webview shows, and keeps the asynchronous file facts
  * (size, existence, image thumbnails) behind synchronous lookups so the chat can render without waiting.
  */
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { base64Bytes } from '../model/images';
@@ -190,6 +192,40 @@ export function embeddedBytes(
   return undefined;
 }
 
+/**
+ * Embedded content is written to a private folder to open it (#187): created once per window with `mkdtemp`
+ * (owner-only, unpredictable name), one subfolder per content hash keeping the file's name. Nobody else can plant a
+ * file or symlink there, and files are created exclusively (`wx`). Removed by `disposeEmbeddedFiles`.
+ */
+let embeddedDir: Promise<string> | undefined;
+
+function embeddedFolder(): Promise<string> {
+  embeddedDir ??= fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-files-'));
+  return embeddedDir;
+}
+
+/** Removes the folder embedded content was written to (on shutdown). */
+export async function disposeEmbeddedFiles(): Promise<void> {
+  const dir = embeddedDir;
+  embeddedDir = undefined;
+  if (dir) await fs.rm(await dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** Writes embedded content under the private folder; the same content and name reuse the file written before. */
+export async function writeEmbedded(bytes: Buffer, name: string): Promise<string> {
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  const folder = path.join(await embeddedFolder(), hash);
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  const file = path.join(folder, safeFileName(name));
+  try {
+    await fs.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    // Written by an earlier action: same hash, same content. Anything else is an error.
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+  return file;
+}
+
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
 const CODE =
   /\.(ts|tsx|js|jsx|mjs|cjs|json|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|swift|sh|zsh|yaml|yml|toml|xml|html|css|scss|sql)$/i;
@@ -326,8 +362,12 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
 const FOUND_TTL_MS = 30_000;
 const MISSING_TTL_MS = 3_000;
 const MAX_STATS = 2_000;
-/** Thumbnails held at most (their data is kept alive here; the image registry holds blocks weakly). */
+/**
+ * Thumbnails held (their data is kept alive here; the image registry holds blocks weakly). Above this many, the least
+ * recently used ones go, but never one a render used in the last `THUMBNAIL_IN_USE_MS`: what the chats show stays.
+ */
 const MAX_THUMBNAILS = 64;
+const THUMBNAIL_IN_USE_MS = 10_000;
 
 /**
  * The host's `FileFacts`: `fs.stat` and thumbnail reads behind synchronous lookups. A lookup answers from the cache
@@ -339,9 +379,18 @@ export class FileFactsCache implements FileFacts {
     { value: { bytes: number; mtime: number } | null; at: number }
   >();
   private readonly statPending = new Set<string>();
-  /** `path\0mtime` → the thumbnail's block (strong reference) and key; '' when it could not be read. */
-  private readonly thumbs = new Map<string, { block?: Record<string, unknown>; key: string }>();
+  /**
+   * Thumbnails by file, modification time, session folders and limit (a refusal for one session or limit says
+   * nothing about another), in least recently used order: the block (strong reference), its key ('' when it was
+   * refused or could not be read) and when a render last asked for it.
+   */
+  private readonly thumbs = new Map<
+    string,
+    { block?: Record<string, unknown>; key: string; used: number }
+  >();
   private readonly thumbPending = new Set<string>();
+  /** The keys of thumbnails that left the cache, so reading one again does not re-render for nothing. */
+  private readonly evictedKeys = new Map<string, string>();
 
   constructor(
     private readonly onChange: () => void,
@@ -377,24 +426,43 @@ export class FileFactsCache implements FileFacts {
     const stat = this.stats.get(absPath)?.value;
     const type = imageMimeForName(absPath);
     if (!stat || !type || base64Length(stat.bytes) > limitBytes || !this.images) return undefined;
-    const id = `${absPath}\0${stat.mtime}`;
+    const id = [absPath, stat.mtime, limitBytes, ...roots].join('\0');
     const cached = this.thumbs.get(id);
-    if (cached) return cached.key || undefined;
+    if (cached) {
+      // Most recently used last.
+      this.thumbs.delete(id);
+      this.thumbs.set(id, { ...cached, used: this.now() });
+      return cached.key || undefined;
+    }
     if (!this.thumbPending.has(id)) {
       this.thumbPending.add(id);
       void readThumbnail(absPath, roots, stat.bytes, limitBytes).then((data) => {
         this.thumbPending.delete(id);
-        if (this.thumbs.size >= MAX_THUMBNAILS) {
-          const oldest = this.thumbs.keys().next().value;
-          if (oldest !== undefined) this.thumbs.delete(oldest);
-        }
         const block = data ? { type: 'image', mimeType: type, data } : undefined;
-        const key = (block && this.images?.key(block)) ?? '';
-        this.thumbs.set(id, { ...(block ? { block } : {}), key });
-        if (key) this.onChange();
+        const added = block && this.images?.register(block);
+        const key = added ? added.key : '';
+        // A render is needed for a new thumbnail, not for one read again after it left the cache with the same
+        // key, unless its data was gone from the image registry meanwhile (#187: no endless re-render).
+        const known = this.evictedKeys.get(id) === key && !added?.fresh;
+        this.evictedKeys.delete(id);
+        this.thumbs.set(id, { ...(block ? { block } : {}), key, used: this.now() });
+        this.evictThumbnails();
+        if (key && !known) this.onChange();
       });
     }
     return undefined;
+  }
+
+  /** Drops least recently used thumbnails above `MAX_THUMBNAILS`, keeping those in use. */
+  private evictThumbnails(): void {
+    const now = this.now();
+    for (const [id, entry] of this.thumbs) {
+      if (this.thumbs.size <= MAX_THUMBNAILS) return;
+      if (now - entry.used < THUMBNAIL_IN_USE_MS) continue;
+      this.thumbs.delete(id);
+      if (this.evictedKeys.size >= MAX_STATS) this.evictedKeys.clear();
+      this.evictedKeys.set(id, entry.key);
+    }
   }
 }
 

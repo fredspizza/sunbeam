@@ -2,6 +2,7 @@ import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
 import { formatBytes, imageDataUri } from './images';
 import { renderCode, renderMarkdown } from './markdown';
+import { blockBoundary } from './textSplit';
 import {
   type ImageView,
   type ChatItem,
@@ -219,7 +220,8 @@ function textWithFiles(
   const out: HTMLElement[] = [];
   let from = 0;
   for (const f of [...files].sort((a, b) => a.at - b.at)) {
-    const cut = Math.min(Math.max(f.at, from), text.length);
+    // Never inside a code fence or a paragraph/list (#187): the card goes after the block its offset falls in.
+    const cut = Math.max(blockBoundary(text, Math.max(f.at, from)), from);
     const chunk = text.slice(from, cut);
     if (chunk.trim()) out.push(md(ctx, chunk));
     out.push(fileCardElement(ctx, itemId, f.card));
