@@ -37,11 +37,13 @@ action. Link targets are wired to `LinkService` stubs; phase 5 implements the re
      found" row that used to sit above the sections).
    Section `contextValue` `sunbeam.info.section.environment`, or `sunbeam.info.section.environment branch` when it
    has a branch row (the branch review actions need one).
-1a. **Settings** (#203; was the Sessions panel's Config node, spec 03 §2/§4) — Model, Mode, Context, Other Settings
-   (options, then Agent Instructions), built by `fieldRows` without the working directory; ids
-   `<nodeId>/settings/<key>`. Starts expanded; omitted when the agent reports no settings. Read-only (description
-   `read-only`, `sunbeam.readOnlyField.*` context values, no click) for subagents (#103), delegate (#29) and temporary
-   (#134) sessions. Change… and Change Effort… menus target `view == sunbeam.info`.
+1a. **Settings** (#203; was the Sessions panel's Config node, spec 03 §2/§4) — Model, Mode, one row per further option
+   (Model Config, Speed, `other`), then Agent Instructions (#218: no Other Settings row), built by `fieldRows` without
+   the working directory and Context (which is under Environment, #216); ids `<nodeId>/settings/<key>`,
+   `<nodeId>/settings/other/<optionId>` and `<nodeId>/settings/instructions`. Starts expanded; omitted when the agent
+   reports no settings. Read-only (description `read-only`, `sunbeam.readOnlyField.*` context values, no click) for
+   subagents (#103), delegate (#29) and temporary (#134) sessions. Change… and Change Effort… menus target
+   `view == sunbeam.info`.
 2. **Plan** — the current plans (#43, #49): the plan document (Markdown) and the checklist (`items`, from
    TodoWrite / the Task tools) the agent sent or changed last, live. A new plan replaces only the plan of its
    kind, so both show together. A `/clear` prompt and any reconnect empty the section; replayed or cached

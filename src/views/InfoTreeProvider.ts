@@ -42,10 +42,11 @@ export type InfoElement =
       role: 'cwd' | 'additional';
       exists: boolean;
     }
-  /** A Settings row (#203): Model, Mode or Other Settings; or the Context row, last under Environment (#216). */
-  | { type: 'field'; nodeId: string; field: Exclude<FieldKind, 'cwd'> }
+  /** A Settings row (#203): Model or Mode; or the Context row, last under Environment (#216). */
+  | { type: 'field'; nodeId: string; field: Exclude<FieldKind, 'cwd' | 'other'> }
+  /** A Settings row for a further config option (Model Config, Speed, `other`), after Model and Mode (#218). */
   | { type: 'otherOption'; nodeId: string; optionId: string }
-  /** The Agent Instructions row under Other Settings (#55). */
+  /** The Agent Instructions row, last in Settings (#55, #218). */
   | { type: 'agentInstructions'; nodeId: string }
   | { type: 'plan'; nodeId: string; planId: string }
   | { type: 'planEntry'; nodeId: string; planId: string; index: number }
@@ -176,11 +177,27 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
           case 'environment':
             return this.environment(node);
           case 'settings':
-            return this.settings(node).map((r) => ({
-              type: 'field',
-              nodeId,
-              field: r.field as Exclude<FieldKind, 'cwd'>,
-            }));
+            // The Other Settings row's options are rows of their own (#218).
+            return this.settings(node).flatMap((r): InfoElement[] =>
+              r.field === 'other'
+                ? [
+                    ...otherSettings(node).map((o): InfoElement => ({
+                      type: 'otherOption',
+                      nodeId,
+                      optionId: o.option.id,
+                    })),
+                    ...(agentInstructionsRow(node)
+                      ? [{ type: 'agentInstructions' as const, nodeId }]
+                      : []),
+                  ]
+                : [
+                    {
+                      type: 'field',
+                      nodeId,
+                      field: r.field as Exclude<FieldKind, 'cwd' | 'other'>,
+                    },
+                  ],
+            );
           case 'plan': {
             const plans = visiblePlans(node);
             if (!plans.length) return showNoPlan(node) ? [{ type: 'noPlan', nodeId }] : [];
@@ -198,15 +215,6 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         return plan ? this.planChildren(nodeId, plan) : [];
       }
       case 'field':
-        if (element.field !== 'other') return [];
-        return [
-          ...otherSettings(node).map((o): InfoElement => ({
-            type: 'otherOption',
-            nodeId,
-            optionId: o.option.id,
-          })),
-          ...(agentInstructionsRow(node) ? [{ type: 'agentInstructions' as const, nodeId }] : []),
-        ];
       case 'branch':
       case 'directory':
       case 'otherOption':
@@ -235,7 +243,10 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     );
   }
 
-  /** Settings rows (#203): Model, Mode, Other Settings; Context is under Environment (#216). */
+  /**
+   * Settings rows (#203): Model, Mode, Other Settings (shown as its options, #218); Context is under Environment
+   * (#216).
+   */
   private settings(node: SessionNode): FieldRow[] {
     return this.fields(node).filter((r) => r.field !== 'usage');
   }
@@ -507,15 +518,13 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     return item;
   }
 
-  private fieldItem(node: SessionNode, field: Exclude<FieldKind, 'cwd'>): vscode.TreeItem {
+  private fieldItem(
+    node: SessionNode,
+    field: Exclude<FieldKind, 'cwd' | 'other'>,
+  ): vscode.TreeItem {
     const row = this.fields(node).find((r) => r.field === field);
     if (!row) return new vscode.TreeItem('(not available)');
-    const item = new vscode.TreeItem(
-      row.label,
-      field === 'other'
-        ? vscode.TreeItemCollapsibleState.Collapsed
-        : vscode.TreeItemCollapsibleState.None,
-    );
+    const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
     item.id = field === 'usage' ? `${node.id}/environment/context` : `${node.id}/settings/${field}`;
     if (row.description !== undefined) item.description = row.description;
     item.tooltip = row.tooltip;
@@ -541,7 +550,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     item.id = `${node.id}/settings/other/${optionId}`;
     item.description = view.currentLabel;
     item.tooltip = view.option.description ?? view.option.name;
-    // An icon like the Settings rows', so the label reads as nested under Other Settings (#216).
+    // Every Settings row has a codicon, so the rows line up (#100, #216).
     item.iconPath = new vscode.ThemeIcon('gear');
     if (this.readOnly(node)) {
       item.contextValue = 'sunbeam.readOnlyField.otherOption';

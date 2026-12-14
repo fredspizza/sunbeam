@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — No Other Settings row in Session Info (overview §6.1; spec 04; #218)
+
+- §6.1 Settings rows: the collapsible Other Settings row is gone. Its options (Model Config, Speed, `other`) and the
+  Agent Instructions row are Settings rows of their own after Model and Mode, with the `gear` codicon. `fieldRows`
+  still builds the `other` row (the session row tooltip lists the options from it); Session Info expands it in place.
+- Spec 04 §1a also corrected: Context is under Environment (#216).
+
 ### 2026-12-14 — Flat session children; Context under Environment (overview §6.1, §6.2; #215, #216)
 
 - §6.1: the Subagents and Delegates category nodes are gone (#215); subagent rows, then delegate rows, are direct

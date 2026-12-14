@@ -240,7 +240,7 @@ export function otherSettings(session: SessionNode): ConfigView[] {
   ];
 }
 
-/** The Agent Instructions row under Other Settings (#55). */
+/** The Agent Instructions row (#55); in Session Info a Settings row of its own (#218). */
 export interface AgentInstructionsRow {
   label: string;
   description: string;
