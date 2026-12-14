@@ -54,16 +54,24 @@ function newStore(): SessionStore {
   return store;
 }
 
-/** File facts from a table: path → size (null: missing); thumbnails for listed keys. */
+/**
+ * File facts from a table: path → size (null: missing); thumbnails for listed keys. Outside paths count as checked
+ * unless `checked` is given; `stats` records the paths looked up.
+ */
 function facts(
   sizes: Record<string, number | null>,
   thumbs: Record<string, string> = {},
+  checked?: Set<string>,
+  stats: string[] = [],
 ): FileFacts {
   return {
     stat: (p) => {
+      stats.push(p);
       const size = sizes[p];
       return size === undefined ? undefined : size === null ? null : { bytes: size };
     },
+    checked: (p) => checked?.has(p) ?? true,
+    markChecked: (p) => checked?.add(p),
     thumbnail: (p) => thumbs[p],
   };
 }
@@ -185,6 +193,67 @@ suite('File cards (#187)', () => {
     assert.equal(longCard.text, undefined, 'text above the limit is not inlined');
     assert.equal(longCard.tooLarge, true);
     assert.equal(longCard.markdown, true);
+  });
+
+  test('network locations are links, never local files (#209)', () => {
+    const kind = (uri: string) => fileSource({ type: 'resource_link', uri, name: 'x.png' })?.kind;
+    assert.equal(kind('file:///repo/x.png'), 'file');
+    assert.equal(kind('file://localhost/repo/x.png'), 'file');
+    assert.equal(kind('file://LOCALHOST/repo/x.png'), 'file');
+    assert.equal(kind('/repo/x.png'), 'file');
+    assert.equal(kind('file://host/share/x.png'), 'link');
+    assert.equal(kind('file:////host/share/x.png'), 'link');
+    assert.equal(kind('\\\\host\\share\\x.png'), 'link');
+    assert.equal(kind('//host/share/x.png'), 'link');
+    assert.equal(kind('\\\\?\\UNC\\host\\share\\x.png'), 'link');
+    assert.equal(kind('\\\\.\\pipe\\x'), 'link');
+    // An image without data that names a file on another host: a link too, not an embedded image.
+    const image = fileSource({ type: 'image', mimeType: 'image/png', uri: 'file://host/x.png' });
+    assert.equal(image?.kind, 'link');
+    const local = fileSource({ type: 'image', mimeType: 'image/png', uri: 'file:///repo/x.png' });
+    assert.equal(local?.kind, 'file');
+    // A link card has no size or flags to look up.
+    const stats: string[] = [];
+    const link = fileSource({ type: 'resource_link', uri: 'file://host/share/x.png', name: 'x' })!;
+    fileCard(
+      { roots: ['/repo'], limitBytes: 1000, facts: facts({}, {}, new Set(), stats) },
+      link,
+      0,
+    );
+    assert.deepEqual(stats, []);
+  });
+
+  test('outside the folders, nothing is stat-ed until the user acted on the file (#209)', () => {
+    const checked = new Set<string>();
+    const stats: string[] = [];
+    const f = facts(
+      { '/repo/a.txt': 5, '/net/host/b.txt': 7, '/tmp/c.txt': null },
+      {},
+      checked,
+      stats,
+    );
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: f };
+    const src = (uri: string) => fileSource({ type: 'resource_link', uri, name: 'n' })!;
+    assert.equal(fileCard(ctx, src('file:///repo/a.txt'), 0).bytes, 5, 'inside: checked');
+    const away = fileCard(ctx, src('file:///net/host/b.txt'), 0);
+    assert.equal(away.outside, true);
+    assert.equal(away.bytes, undefined);
+    const gone = fileCard(ctx, src('file:///tmp/c.txt'), 0);
+    assert.equal(gone.missing, undefined, 'no Missing before the user acted');
+    assert.deepEqual(stats, ['/repo/a.txt']);
+    f.markChecked('/tmp/c.txt');
+    assert.equal(fileCard(ctx, src('file:///tmp/c.txt'), 0).missing, true);
+    assert.deepEqual(stats, ['/repo/a.txt', '/tmp/c.txt']);
+  });
+
+  test('the facts cache re-renders once when a file is marked checked (#209)', () => {
+    let renders = 0;
+    const cache = new FileFactsCache(() => renders++, undefined);
+    assert.equal(cache.checked('/tmp/x'), false);
+    cache.markChecked('/tmp/x');
+    cache.markChecked('/tmp/x');
+    assert.equal(cache.checked('/tmp/x'), true);
+    assert.equal(renders, 1);
   });
 
   test('chat items: tool call cards, send_file items, image keys, and the source behind a card', () => {

@@ -864,6 +864,9 @@ class ChatPanel implements vscode.Disposable {
             if (ok) this.confirmedOutside.add(card);
             return ok;
           },
+          checked: (file) => {
+            this.ctx.fileFacts?.markChecked(file);
+          },
         });
         return;
       }

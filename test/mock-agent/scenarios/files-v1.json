@@ -84,6 +84,26 @@
       {
         "update": {
           "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "file://files-host.invalid/share/remote.png",
+            "name": "remote.png"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "file:///sunbeam-209-not-there/away.txt",
+            "name": "away.txt"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
           "content": { "type": "text", "text": "\n\nAll files sent." }
         }
       }

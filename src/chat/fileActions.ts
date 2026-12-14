@@ -1,6 +1,7 @@
 /**
  * File card actions (#187): Preview, Open, Open to the Side, Save As, Reveal in Explorer / the file manager, and
- * Copy Path. Local files outside the session's folders ask once per card before they are opened or revealed;
+ * Copy Path. Local files outside the session's folders ask once per card before they are opened or revealed, and
+ * before the file system is touched (#209);
  * http(s) links open in the browser only on click; embedded content is written to a temporary file to open it.
  */
 import { promises as fs } from 'node:fs';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
-import { isAllowedPath } from '../util/roots';
+import { isAllowedPath, isWithinRoots } from '../util/roots';
 import { embeddedBytes, safeFileName, writeEmbedded, type FileSource } from './fileCards';
 import { type FileCardAction } from './webview/protocol';
 
@@ -47,6 +48,8 @@ export interface FileActionHost {
    * asks once per card.
    */
   confirmOutside(file: string): Promise<boolean>;
+  /** The user acted on a file outside the session's folders: its card may now show its size or Missing (#209). */
+  checked?(file: string): void;
 }
 
 /** Runs a card's action. Failures are shown as a warning and logged, never thrown. */
@@ -119,13 +122,18 @@ async function fileAction(
     await copy(file);
     return;
   }
+  // Outside the session's folders (by the path alone): ask before the file system is touched at all (#209).
+  const outside = !isWithinRoots(file, roots);
+  if (outside && OPENING.has(action) && !(await host.confirmOutside(file))) return;
+  if (outside) host.checked?.(file);
   if (!(await isFile(file))) {
     void vscode.window.showWarningMessage(`${source.name} no longer exists at ${file}.`);
     return;
   }
-  // Checked again here, with symlinks resolved: the card's flag may be stale.
+  // Inside by its path: checked again with symlinks resolved, since a link may lead out of the folders.
   if (
     OPENING.has(action) &&
+    !outside &&
     !(await isAllowedPath(file, roots)) &&
     !(await host.confirmOutside(file))
   )
