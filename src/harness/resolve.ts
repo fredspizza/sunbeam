@@ -416,6 +416,22 @@ export function withLaunchVariant(
   };
 }
 
+/**
+ * True when launching `def` with `variant` still depends on local CLI detection (#150, #182): built-ins with a
+ * local CLI that have no settings `command` override and did not explicitly ask for the registry variant.
+ */
+export function needsLocalCliDetection(def: HarnessDefinition, variant?: LaunchVariant): boolean {
+  return def.launchVariant !== undefined && variant !== 'registry';
+}
+
+/**
+ * True when `def` (already narrowed with `withLaunchVariant`) has no launch or install yet because it depends on
+ * the ACP Registry (#182). Custom harnesses and settings `command` overrides return false.
+ */
+export function needsRegistryLoad(def: HarnessDefinition): boolean {
+  return !def.launch && !def.install && (def.builtin === true || def.registry !== undefined);
+}
+
 export interface TemplateVars {
   userHome: string;
   workspaceFolder?: string | undefined;

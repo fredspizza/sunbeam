@@ -81,6 +81,12 @@ export class ConnectionManager implements vscode.Disposable {
     return this.all.find((c) => c.effectiveRoots(sessionId) !== undefined);
   }
 
+  /** Waits for the harness's initial registry load / local CLI detection when needed (#182). */
+  ensureHarnessReady(harnessId: string, variant?: LaunchVariant): Promise<void> {
+    if (!vscode.workspace.isTrusted) return Promise.resolve();
+    return this.options.registry.ensureReady(harnessId, variant);
+  }
+
   /**
    * Launches the harness and initializes ACP. Requires a trusted workspace. `forSession` names the session a
    * reconnect is for, so its protocol log goes to that session's channel even if the reconnect fails early.
@@ -93,6 +99,7 @@ export class ConnectionManager implements vscode.Disposable {
     variant?: LaunchVariant,
   ): Promise<AcpConnection> {
     if (!vscode.workspace.isTrusted) throw new WorkspaceTrustError();
+    await this.options.registry.ensureReady(harnessId, variant);
     const resolved = this.options.registry.get(harnessId);
     if (!resolved) throw new Error(`Unknown harness "${harnessId}"`);
     const def = withLaunchVariant(resolved, variant);

@@ -150,12 +150,27 @@ export class RegistryCache {
     }
   }
 
+  /**
+   * Reads the on-disk cached registry if its URL matches `url`, even when stale (#182). Never hits the network.
+   */
+  async readCached(url: string): Promise<RegistryResult | undefined> {
+    const cached = await this.readCache();
+    if (cached?.meta.url !== url) return undefined;
+    return { doc: cached.doc, fetchedAt: cached.meta.fetchedAt, fromCache: true };
+  }
+
+  /** Drops the in-memory copy so the next read comes from disk (tests simulating a reload). */
+  clearMemory(): void {
+    this.memory = undefined;
+  }
+
   async get(url: string, options: { force?: boolean } = {}): Promise<RegistryResult> {
     const cached = await this.readCache();
+    const matching = cached?.meta.url === url ? cached : undefined;
     const fresh =
-      cached?.meta.url === url && this.now() - cached.meta.fetchedAt < REGISTRY_MAX_AGE_MS;
-    if (cached && fresh && !options.force) {
-      return { doc: cached.doc, fetchedAt: cached.meta.fetchedAt, fromCache: true };
+      matching !== undefined && this.now() - matching.meta.fetchedAt < REGISTRY_MAX_AGE_MS;
+    if (matching && fresh && !options.force) {
+      return { doc: matching.doc, fetchedAt: matching.meta.fetchedAt, fromCache: true };
     }
     try {
       const controller = new AbortController();
@@ -179,7 +194,12 @@ export class RegistryCache {
       return { doc, fetchedAt: meta.fetchedAt, fromCache: false };
     } catch (err) {
       const error = `Could not fetch the ACP Registry: ${err instanceof Error ? err.message : String(err)}`;
-      return { doc: cached?.doc, fetchedAt: cached?.meta.fetchedAt, fromCache: !!cached, error };
+      return {
+        doc: matching?.doc,
+        fetchedAt: matching?.meta.fetchedAt,
+        fromCache: !!matching,
+        error,
+      };
     }
   }
 }
