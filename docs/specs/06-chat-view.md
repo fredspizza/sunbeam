@@ -37,7 +37,7 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   - Tool call card: kind icon, title, status (pending/in progress/completed/failed/cancelled),
     collapsible body, **collapsed by default** (#30), with content blocks: text/markdown, **diff**
     (compact inline unified diff + "Open diff" link), **terminal output** (monospace, ANSI colors,
-    streamed, exit status), **images** (#59, see below). The user's open/closed choice survives updates. A
+    streamed, exit status), **file cards** (#187, see below). The user's open/closed choice survives updates. A
     collapsed card is one line: the title is cut off with an ellipsis, and its tooltip shows the full title. An
     open card shows the full title (#48).
     Tool call cards have the chat's background (`editor.background`) and a 1px outline in the theme's
@@ -127,6 +127,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
 - Subagent / session links → `ChatPanelManager.open(otherId)`.
 - Walkthrough files (#73) → `openFileDiff` (diff vs merge-base, as in Modified Files); the webview sends the item id
   and index, and the host resolves the path.
+- File card actions (#187) → `fileAction` with the item id, card index and action; the host resolves the block
+  from the transcript and checks the path against the roots again.
 - Never let the webview open arbitrary URIs; validate every message (type + session ownership).
 
 ### 4. Prompting (top-level sessions only)
@@ -164,10 +166,38 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   most 10 images per prompt. Files dragged from the
   Explorer or an editor tab: image files become image attachments (with their `file:` URI), other files become file
   references like `@`. Files dropped from outside VS Code: only images.
-- Image blocks in tool calls, agent and thought messages and the user's own prompts render inline as `data:`
-  images (CSP `img-src data:`, accepted types only); clicking one opens it in VS Code's image preview (a temp file
-  under `<tmpdir>/sunbeam-images`). The transcript cache keeps no image data: after a reload an image shows as a
-  placeholder with its type and size.
+- Image blocks in the user's own prompts render inline as `data:` images (CSP `img-src data:`, accepted types
+  only); clicking one opens it in VS Code's image preview (a temp file under `<tmpdir>/sunbeam-images`). The
+  transcript cache keeps no image data: after a reload an image shows as a placeholder with its type and size.
+- File cards (#187): `image`, `resource_link` and embedded `resource` blocks in tool calls, agent and thought
+  messages are cards, not text. In a message each card sits where its block came in the stream, at the end of the
+  paragraph, list or code block it falls in, so it never splits one (the adapter records the block's offset in the
+  message text; attachments cached before #187 have none and keep the old rendering). A card shows a type icon, the
+  name, size and MIME type when known, the path (relative to the session folder inside it) or URI, an image
+  thumbnail, and small embedded text in a collapsed "Content" section. Actions, by source:
+  - local file (`file:` URI): Preview (images in VS Code's image preview, Markdown in the Markdown preview, other
+    files in a preview tab), Open in Editor, Open to the Side, Save As…, Reveal in Explorer (outside the workspace
+    folders it offers the file manager instead), Reveal in File Manager, Copy Path. The name and the thumbnail run
+    Preview. A file that is gone is flagged Missing and only offers Copy Path.
+  - embedded content (text, blob or image data): Preview, Open, Open to the Side (written to
+    `<hash>/<name>` in a private, owner-only `mkdtemp` folder `<tmpdir>/sunbeam-files-XXXXXX`, created exclusively and
+    removed on shutdown) and Save As. After a reload the data is not kept: the card says so and
+    has no actions.
+  - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
+    URI: Copy URI.
+  - Cards point to the file and keep no copy. Files outside the session's roots (cwd + additional directories)
+    are flagged "Outside session folders", get no thumbnail, and Preview, Open and Reveal ask first (a modal, once
+    per card; Save As and Copy Path do not ask). The host re-checks the path with symlinks resolved before opening.
+  - Inline limit: `sunbeam.chat.inlineContentLimit` (MB, default 5, the #59 image limit, measured as base64). Larger
+    images get no thumbnail and larger embedded text is not shown inline; the card is flagged "Too large to show" and
+    keeps its actions.
+  - `send_file` (Sunbeam MCP server, `uiControl` group): an agent shows existing files (absolute or relative to the
+    session folder, at most 20, files outside the folders allowed) with an optional caption. Sunbeam inserts a
+    transcript item right after the `send_file` tool call (a call of the current turn named `send_file` or
+    `…__send_file`, or titled "Send file to the user", still pending or in progress, without files yet; else at the
+    end), drawn like an
+    agent message with the caption and the cards. Sunbeam keeps these items itself: they are in the transcript
+    cache, and a history replay puts each back after its tool call (or at the end).
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
   embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
   selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.

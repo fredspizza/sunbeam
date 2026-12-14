@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { extractResult, RESULT_INSTRUCTION } from '../prompts/variables';
 import { type Disposable } from '../util/emitter';
 import { errorMessage, type Logger } from '../util/logger';
+import { textWithFileLinks } from './adapters/common';
 import { type SessionService } from './SessionService';
 import { type SessionStore } from './SessionStore';
 import {
@@ -91,7 +92,12 @@ export function lastReply(session: SessionLive): string {
   }
   return t
     .slice(start)
-    .flatMap((i) => (i.kind === 'message' && i.role === 'agent' && i.text.trim() ? [i.text] : []))
+    .flatMap((i) => {
+      if (i.kind !== 'message' || i.role !== 'agent') return [];
+      // Files the agent linked or embedded stay in the reply (#187).
+      const text = textWithFileLinks(i.text, i.attachments);
+      return text.trim() ? [text] : [];
+    })
     .join('\n\n')
     .trim();
 }

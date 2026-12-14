@@ -103,6 +103,11 @@ export interface UiControlPort {
   openNewSessionForm(draft: NewSessionDraft): Promise<'opened' | 'busy'>;
 
   openFile(file: string, line: number | undefined): Promise<void>;
+  /**
+   * Shows files in session `sessionId`'s chat as file cards (#187), after its `send_file` tool call; false when the
+   * session is unknown.
+   */
+  sendFiles(sessionId: string, files: readonly string[], caption: string | undefined): boolean;
   /** What opened: the diff vs the merge-base, vs the agent's previous text, just the file, or nothing. */
   openFileDiff(
     sessionId: string,

@@ -25,6 +25,8 @@ export interface Prompter {
   browseFolder(title: string): Promise<string | undefined>;
   /** File dialog opening in `defaultDir` (#131). */
   browseFile(title: string, defaultDir: string): Promise<string | undefined>;
+  /** Save dialog starting at `defaultPath` (#187); it asks before replacing a file. Undefined when cancelled. */
+  saveFile(title: string, defaultPath: string): Promise<string | undefined>;
   /**
    * A QuickPick whose items `results` computes from the typed text, as the user types (#77). Undefined when
    * cancelled.
@@ -111,6 +113,15 @@ export class VscodePrompter implements Prompter {
       openLabel: 'Choose',
     });
     return uris?.[0]?.fsPath;
+  }
+
+  async saveFile(title: string, defaultPath: string): Promise<string | undefined> {
+    const uri = await vscode.window.showSaveDialog({
+      title,
+      defaultUri: vscode.Uri.file(defaultPath),
+      saveLabel: 'Save',
+    });
+    return uri?.fsPath;
   }
 
   search(options: {

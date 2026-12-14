@@ -496,6 +496,17 @@ export type TranscriptItem =
   | { kind: 'interaction'; key: string }
   /** `summary`: the turn's walkthrough (#73), only when the turn did work. */
   | { kind: 'turnEnd'; stopReason?: string | undefined; summary?: TurnSummary | undefined }
+  /**
+   * Files an agent sent with Sunbeam's `send_file` tool (#187), as ACP `resource_link` blocks, with its caption.
+   * Kept by Sunbeam (the agent's history does not have it), so it is in the transcript cache.
+   */
+  | {
+      kind: 'files';
+      caption?: string | undefined;
+      files: unknown[];
+      /** The `send_file` tool call it follows, so a history replay can put it back in place. */
+      afterToolCallId?: string | undefined;
+    }
   /** A marker line in the chat: where cached history ends, where a reconnect happened (phase 8). */
   | { kind: 'divider'; label: string }
   /** A prompt run on a temporary session for this one (#134). */

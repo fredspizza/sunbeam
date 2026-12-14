@@ -3,6 +3,7 @@ import { type Logger } from '../../util/logger';
 import { type InternalEvent, type ToolCallPatch } from '../events';
 import { type MessageRole } from '../types';
 import {
+  blocksPlainText,
   blocksText,
   cancelAllowed,
   isRecord,
@@ -114,7 +115,8 @@ function adaptShared(u: Raw, logger: Logger): InternalEvent[] | undefined {
     }
     case 'session_message':
     case 'session_message_chunk': {
-      const { text } = blocksText(u['content']);
+      // Text only: files are written in as links (#187).
+      const text = blocksPlainText(u['content']);
       return [
         {
           type: 'SessionMessage',
@@ -149,7 +151,7 @@ function adaptShared(u: Raw, logger: Logger): InternalEvent[] | undefined {
         {
           type: 'CompactionSummaryChunk',
           compactionId: str(u['compactionId']) ?? '',
-          text: typeof u['text'] === 'string' ? u['text'] : blocksText(u['content']).text,
+          text: typeof u['text'] === 'string' ? u['text'] : blocksPlainText(u['content']),
         },
       ];
     case 'terminal_update': {

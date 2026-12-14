@@ -39,6 +39,15 @@ import {
 } from '../views/sessionPresentation';
 import { delegateTurnLabel } from '../views/delegatePresentation';
 import { base64Bytes } from '../model/images';
+import { fileOffset } from '../model/adapters/common';
+import {
+  DEFAULT_INLINE_LIMIT_MB,
+  fileCard,
+  fileSource,
+  isFileBlock,
+  type FileFacts,
+  type FileSource,
+} from './fileCards';
 import { type ImageRegistry } from './imageRegistry';
 import { unifiedDiff } from './lineDiff';
 import { commandSegments, shellCommand, shellDescription, shellTitle } from './shellCommand';
@@ -51,8 +60,10 @@ import {
   type ComposerPrompt,
   type ConnectionBanner,
   type ElicitationFieldView,
+  type FileCardView,
   type HeaderSetting,
   type ImageView,
+  type MessageFile,
   type ReviewPart,
   type TitlePart,
   type ToolBlock,
@@ -91,6 +102,10 @@ export interface ChatContext {
   prompts?: (() => ComposerPrompt[]) | undefined;
   /** Keys for image data (#59); without it, images show as placeholders. */
   images?: ImageRegistry | undefined;
+  /** File sizes, existence and thumbnails for file cards (#187); without it, cards show what the block says. */
+  fileFacts?: FileFacts | undefined;
+  /** `sunbeam.chat.inlineContentLimit` in MB (#187). */
+  inlineLimitMb?: number | undefined;
 }
 
 /** See `ChatContext.fileExists`; `roots` are the session's absolute roots (for the symlink check). */
@@ -157,13 +172,116 @@ function imageView(ctx: ChatContext, block: Record<string, unknown>): ImageView 
   };
 }
 
-/** The images among a message's attachments (#59). */
+/**
+ * The images among a message's attachments (#59) that have no place in the text: a user's attachments, and agent
+ * images cached before #187. Agent images with an offset are file cards (`messageFiles`).
+ */
 function messageImages(
   ctx: ChatContext,
   attachments: unknown[] | undefined,
+  all = false,
 ): ImageView[] | undefined {
-  const images = (attachments ?? []).filter(isImageBlock).map((b) => imageView(ctx, b));
+  const images = (attachments ?? [])
+    .filter(isImageBlock)
+    .filter((b) => all || fileOffset(b) === undefined)
+    .map((b) => imageView(ctx, b));
   return images.length ? images : undefined;
+}
+
+/** The inline limit in bytes of base64 (#187). */
+function inlineLimitBytes(ctx: ChatContext): number {
+  const mb = ctx.inlineLimitMb;
+  return Math.round((mb !== undefined && mb > 0 ? mb : DEFAULT_INLINE_LIMIT_MB) * 1024 * 1024);
+}
+
+/** The card of a file block (#187). */
+function cardOf(ctx: ChatContext, roots: Roots, source: FileSource, index: number): FileCardView {
+  return fileCard(
+    {
+      roots: rootList(roots),
+      limitBytes: inlineLimitBytes(ctx),
+      images: ctx.images,
+      facts: ctx.fileFacts,
+    },
+    source,
+    index,
+  );
+}
+
+/** The file blocks of a message that have a place in its text (#187), in card order. */
+function messageFileBlocks(
+  attachments: unknown[] | undefined,
+): { at: number; source: FileSource }[] {
+  const out: { at: number; source: FileSource }[] = [];
+  for (const a of attachments ?? []) {
+    const at = fileOffset(a);
+    const source = at === undefined ? undefined : fileSource(a);
+    if (at !== undefined && source) out.push({ at, source });
+  }
+  return out;
+}
+
+/** A message's file cards at their place in its text (#187). */
+function messageFiles(
+  ctx: ChatContext,
+  roots: Roots,
+  attachments: unknown[] | undefined,
+): MessageFile[] | undefined {
+  const files = messageFileBlocks(attachments).map((f, i) => ({
+    at: f.at,
+    card: cardOf(ctx, roots, f.source, i),
+  }));
+  return files.length ? files : undefined;
+}
+
+/** The file blocks of a tool call's content (#187), in card order. */
+function toolFileBlocks(tc: ToolCall): FileSource[] {
+  return tc.content.flatMap((raw) => {
+    const inner = isRecord(raw) && raw['type'] === 'content' ? raw['content'] : undefined;
+    const source = isFileBlock(inner) ? fileSource(inner) : undefined;
+    return source ? [source] : [];
+  });
+}
+
+/** The sources of the files a `send_file` item shows (#187). */
+function sentFileBlocks(files: unknown): FileSource[] {
+  // Cached items are read back unchecked.
+  if (!Array.isArray(files)) return [];
+  return files.flatMap((f: unknown) => {
+    const source = fileSource(f);
+    return source ? [source] : [];
+  });
+}
+
+/**
+ * The file behind card `index` of chat item `itemId` (#187), for its actions, with the session's roots. The webview
+ * is untrusted: callers re-check paths against the roots before reading or opening them.
+ */
+export function fileCardSource(
+  ctx: ChatContext,
+  node: SessionNode,
+  itemId: string,
+  index: number,
+): { source: FileSource; roots: string[] } | undefined {
+  const roots = rootList(ctx.store.effectiveRoots(node.id));
+  for (const t of node.transcript) {
+    if (idOf(t) !== itemId) continue;
+    let sources: FileSource[] = [];
+    if (t.kind === 'message') sources = messageFileBlocks(t.attachments).map((f) => f.source);
+    else if (t.kind === 'files') sources = sentFileBlocks(t.files);
+    else if (t.kind === 'toolCall') {
+      const tc = node.toolCalls.get(t.toolCallId);
+      sources = tc ? toolFileBlocks(tc) : [];
+    }
+    const source = sources[index];
+    return source ? { source, roots } : undefined;
+  }
+  return undefined;
+}
+
+/** Thumbnail image keys of file cards (#187). */
+function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
+  return cards.flatMap((c) => (c?.image?.key ? [c.image.key] : []));
 }
 
 /** Image keys the items show (#59), so their data can be sent first. */
@@ -174,32 +292,27 @@ export function chatImageKeys(items: readonly ChatItem[]): string[] {
   };
   for (const item of items) {
     if (item.kind === 'user' || item.kind === 'agent' || item.kind === 'thought') add(item.images);
-    else if (item.kind === 'tool') add(item.blocks.filter((b) => b.type === 'image'));
+    if (item.kind === 'agent' || item.kind === 'thought')
+      keys.push(...cardImageKeys((item.files ?? []).map((f) => f.card)));
+    else if (item.kind === 'files') keys.push(...cardImageKeys(item.files));
+    else if (item.kind === 'tool') {
+      add(item.blocks.filter((b) => b.type === 'image'));
+      keys.push(...cardImageKeys(item.blocks.map((b) => (b.type === 'file' ? b.card : undefined))));
+    }
   }
   return keys;
 }
 
-/** Markdown for one ACP content block (text, resource link, embedded resource); images by key (#59). */
-function blockText(ctx: ChatContext, block: unknown): ToolBlock {
+/**
+ * One ACP content block of a tool call: text as Markdown; images, resource links and embedded resources as file
+ * cards (#187). `fileIndex`: the block's position among the call's file cards.
+ */
+function blockText(ctx: ChatContext, roots: Roots, block: unknown, fileIndex: number): ToolBlock {
   if (!isRecord(block)) return { type: 'other', text: String(block) };
-  switch (block['type']) {
-    case 'text':
-      return { type: 'markdown', text: text(block['text']) };
-    case 'image':
-      return { type: 'image', ...imageView(ctx, block) };
-    case 'resource_link': {
-      const name = text(block['title'], block['name'], block['uri']);
-      return { type: 'markdown', text: `📎 ${name}` };
-    }
-    case 'resource': {
-      const res = block['resource'];
-      const body = isRecord(res) ? text(res['text']) : '';
-      const uri = isRecord(res) ? text(res['uri']) : '';
-      return { type: 'markdown', text: `📎 ${uri}\n\n\`\`\`\n${body}\n\`\`\`` };
-    }
-    default:
-      return { type: 'other', text: `[${text(block['type'])}]` };
-  }
+  if (block['type'] === 'text') return { type: 'markdown', text: text(block['text']) };
+  const source = fileSource(block);
+  if (source) return { type: 'file', card: cardOf(ctx, roots, source, fileIndex) };
+  return { type: 'other', text: `[${text(block['type'])}]` };
 }
 
 function capLines(lines: string[]): string[] {
@@ -233,9 +346,11 @@ function toolBlocks(
   store: SessionStore,
   node: SessionNode,
   tc: ToolCall,
-  cwd: string | undefined,
+  roots: Roots,
 ): ToolBlock[] {
+  const cwd = roots?.cwd;
   const blocks: ToolBlock[] = [];
+  let fileIndex = 0;
   // A shell command (#112): the command as code first; the description is the title, so its echo as a text
   // block (Claude Agent) is dropped.
   const command = shellCommand(tc);
@@ -262,7 +377,11 @@ function toolBlocks(
           text(raw['content']['text']).trim() === description
         )
           return;
-        blocks.push(blockText(ctx, raw['content']));
+        {
+          const block = blockText(ctx, roots, raw['content'], fileIndex);
+          if (block.type === 'file') fileIndex++;
+          blocks.push(block);
+        }
         return;
       case 'diff': {
         if (typeof raw['path'] === 'string') {
@@ -757,7 +876,8 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
     switch (t.kind) {
       case 'message': {
         if (t.role === 'user') inReview = isReviewPrompt(t.text);
-        const images = messageImages(ctx, t.attachments);
+        const images = messageImages(ctx, t.attachments, t.role === 'user');
+        const files = t.role === 'user' ? undefined : messageFiles(ctx, roots, t.attachments);
         if (t.role === 'user')
           items.push({
             id,
@@ -779,8 +899,16 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
             text: t.text,
             ...(review ? { review } : {}),
             ...(images ? { images } : {}),
+            ...(files ? { files } : {}),
           });
-        } else items.push({ id, kind: 'thought', text: t.text, ...(images ? { images } : {}) });
+        } else
+          items.push({
+            id,
+            kind: 'thought',
+            text: t.text,
+            ...(images ? { images } : {}),
+            ...(files ? { files } : {}),
+          });
         break;
       }
       case 'toolCall': {
@@ -797,7 +925,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           ...(parts ? { titleParts: parts } : {}),
           toolKind: tc.kind ?? 'other',
           status: tc.status ?? 'pending',
-          blocks: toolBlocks(ctx, store, node, tc, cwd),
+          blocks: toolBlocks(ctx, store, node, tc, roots),
           locations: locations(tc, cwd),
           canCancel: tc.canCancel === true,
         });
@@ -891,6 +1019,14 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
         if (interaction) items.push(interactionItem(node, interaction, id));
         break;
       }
+      case 'files':
+        items.push({
+          id,
+          kind: 'files',
+          ...(t.caption ? { caption: t.caption } : {}),
+          files: sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i)),
+        });
+        break;
       case 'divider':
         items.push({ id, kind: 'divider', label: t.label });
         break;

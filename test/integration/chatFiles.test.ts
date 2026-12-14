@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as vscode from 'vscode';
+import { type SunbeamApi } from '../../src/extension';
+import { waitFor } from '../support/fakes';
+import { mockLaunch } from '../support/mockAgent';
+import { solidPng } from '../support/png';
+import { ScriptedPrompter } from '../support/prompter';
+
+const EXTENSION_ID = 'soliscode.sunbeam';
+const HARNESS = 'mock-files';
+
+/**
+ * #187: files an agent returns are file cards in its message, at their place in the text, and `send_file` posts
+ * cards after its tool call. Preview, Open, Save As and Copy Path work; files outside the session's folders ask
+ * once per card before they open; http(s) links are never fetched.
+ */
+suite('Chat file cards (integration, #187)', function () {
+  this.timeout(90_000);
+  let api: SunbeamApi;
+  let workspace: string;
+  let fixture: string;
+  let tmp: string;
+  const prompter = new ScriptedPrompter();
+  const config = () => vscode.workspace.getConfiguration('sunbeam');
+  const rendered = (id: string) => api.chat.rendered(id);
+  const cards = (id: string) => rendered(id)?.fileCards ?? [];
+  const card = (id: string, name: string) => cards(id).find((c) => c.name === name);
+  /** Clicks a card's action; the chat comes back first (opening a file covers it, and hidden chats get no clicks). */
+  const click = async (id: string, name: string, action: string) => {
+    api.chat.open(id);
+    await waitFor(() => card(id, name) !== undefined, 10_000, `chat shown again for ${name}`);
+    api.chat.testClick(id, `.file-card[data-file-name="${name}"] [data-action="file-${action}"]`);
+  };
+  const tabs = () =>
+    vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .map((t) => ({ label: t.label, input: t.input }));
+  /** `waitFor` with an asynchronous check. */
+  async function waitForAsync(check: () => Promise<boolean>, what: string): Promise<void> {
+    const start = Date.now();
+    while (!(await check())) {
+      if (Date.now() - start > 10_000) throw new Error(`Timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  const tabFor = (file: string) =>
+    tabs().some((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.fsPath === file);
+
+  suiteSetup(async () => {
+    const ext = vscode.extensions.getExtension<SunbeamApi>(EXTENSION_ID);
+    assert.ok(ext);
+    api = await ext.activate();
+    api.setInteractionBroker(undefined);
+    api.setPrompter(prompter);
+    workspace = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+    fixture = path.join(workspace, 'files-fixture');
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-files-test-'));
+    await fs.mkdir(fixture, { recursive: true });
+    await fs.writeFile(path.join(fixture, 'report.md'), '# Report\n');
+    const launch = mockLaunch('files-v1');
+    await config().update(
+      'harnesses',
+      [
+        {
+          id: HARNESS,
+          displayName: 'Mock files',
+          command: launch.command,
+          args: launch.args,
+          env: launch.env,
+        },
+      ],
+      vscode.ConfigurationTarget.Global,
+    );
+    await waitFor(() => !!api.registry.get(HARNESS), 5000, 'harness');
+  });
+
+  suiteTeardown(async () => {
+    for (const s of api.store.topLevel()) if (s.connected) await api.sessions.close(s.id);
+    await config().update('harnesses', undefined, vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await fs.rm(fixture, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  test('cards in the message and from send_file, with their actions', async () => {
+    prompter.reset();
+    const shot = path.join(tmp, 'shot.png');
+    await fs.writeFile(shot, Buffer.from(solidPng(1, 1), 'base64'));
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({
+        name: 'send_file',
+        arguments: { paths: [shot], caption: 'The screenshot' },
+      }),
+    );
+    await waitFor(() => cards(id).length === 5, 10_000, 'five file cards');
+
+    // send_file's card comes first (after its tool call), then the message's cards in text order.
+    assert.deepEqual(
+      cards(id).map((c) => [c.name, c.source]),
+      [
+        ['shot.png', 'file'],
+        ['report.md', 'file'],
+        ['notes.md', 'embedded'],
+        ['spec.pdf', 'remote'],
+        ['gone.txt', 'file'],
+      ],
+    );
+    const node = api.store.getSession(id)!;
+    const kinds = node.transcript.map((t) => t.kind);
+    assert.equal(
+      kinds.indexOf('files'),
+      kinds.indexOf('toolCall') + 1,
+      'right after the tool call',
+    );
+    assert.deepEqual(card(id, 'shot.png')?.flags, ['Outside session folders']);
+    assert.equal(card(id, 'shot.png')?.thumbnail, false, 'no thumbnail outside the folders');
+    await waitFor(
+      () => card(id, 'gone.txt')?.flags.includes('Missing') === true,
+      10_000,
+      'missing',
+    );
+    assert.deepEqual(card(id, 'gone.txt')?.actions, ['file-copyPath']);
+    assert.deepEqual(card(id, 'spec.pdf')?.actions, ['file-open', 'file-copyPath']);
+    assert.deepEqual(card(id, 'notes.md')?.actions, [
+      'file-preview',
+      'file-open',
+      'file-openSide',
+      'file-saveAs',
+    ]);
+    assert.deepEqual(rendered(id)?.untitledButtons, []);
+
+    // Preview opens the Markdown preview; Open opens the file in an editor.
+    const report = path.join(fixture, 'report.md');
+    await click(id, 'report.md', 'preview');
+    await waitFor(
+      () => tabs().some((t) => t.label.includes('Preview report.md')),
+      10_000,
+      'preview',
+    );
+    await click(id, 'report.md', 'open');
+    await waitFor(() => tabFor(report), 10_000, 'report opened');
+
+    // Copy Path: the local path, and the link itself for an http(s) link (never fetched).
+    await click(id, 'report.md', 'copyPath');
+    await waitForAsync(
+      async () => (await vscode.env.clipboard.readText()) === report,
+      'path copied',
+    );
+    await click(id, 'spec.pdf', 'copyPath');
+    await waitForAsync(
+      async () => (await vscode.env.clipboard.readText()) === 'https://example.com/spec.pdf',
+      'link copied',
+    );
+
+    // Save As writes the embedded content where the user chose.
+    const saved = path.join(tmp, 'saved-notes.md');
+    prompter.saveFileValue = saved;
+    await click(id, 'notes.md', 'saveAs');
+    await waitForAsync(
+      async () => (await fs.readFile(saved, 'utf8').catch(() => '')) === '# Notes\n',
+      'saved',
+    );
+    assert.equal(prompter.saveDialogs[0]?.defaultPath, path.join(workspace, 'notes.md'));
+
+    // Outside the folders: asked first; a no opens nothing, a yes is remembered for the card.
+    prompter.confirmAnswer = false;
+    await click(id, 'shot.png', 'open');
+    await waitFor(() => prompter.confirms.length === 1, 10_000, 'asked');
+    assert.match(prompter.confirms[0]!.message, /outside this session's folders/);
+    assert.equal(tabFor(shot), false);
+    prompter.confirmAnswer = true;
+    await click(id, 'shot.png', 'open');
+    await waitFor(() => tabFor(shot), 10_000, 'opened after yes');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await click(id, 'shot.png', 'preview');
+    await waitFor(() => tabFor(shot), 10_000, 'opened again');
+    assert.equal(prompter.confirms.length, 2, 'asked once per card after a yes');
+  });
+});

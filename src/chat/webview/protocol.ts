@@ -130,6 +130,8 @@ export type ToolBlock =
       overlap: boolean;
     }
   | ({ type: 'image' } & ImageView)
+  /** A file the agent returned (#187): a link, an embedded resource or an image, as a card with actions. */
+  | { type: 'file'; card: FileCardView }
   /** `lines`: compact unified diff, each prefixed with ' ', '+', '-' or '@' (hunk header). */
   | {
       type: 'diff';
@@ -225,6 +227,50 @@ export interface ImageView {
   bytes?: number | undefined;
 }
 
+/**
+ * Where a file card's content lives (#187). `file`: a local path; `remote`: an http(s) link, opened in the browser
+ * only on click; `link`: any other URI, which can only be copied; `embedded`: content carried in the message
+ * (an embedded resource or image data), `available: false` when it was not kept (after a reload).
+ */
+type FileCardSource = 'file' | 'remote' | 'link' | 'embedded';
+
+/** What a file card shows (#187). Actions name the card by its item id and `index`. */
+export interface FileCardView {
+  /** The card's position among its item's file cards. */
+  index: number;
+  name: string;
+  source: FileCardSource;
+  /** Codicon by type. */
+  icon: string;
+  /** The path (relative to the session's folder when inside it) or the URI; shown under the name. */
+  detail?: string | undefined;
+  mimeType?: string | undefined;
+  bytes?: number | undefined;
+  /** Markdown: Preview opens the Markdown preview. */
+  markdown?: boolean | undefined;
+  /** A local file outside the session's folders: opening it asks first, and no thumbnail is read. */
+  outside?: boolean | undefined;
+  /** A local file that is gone (moved or deleted). */
+  missing?: boolean | undefined;
+  /** Embedded content that was not kept (after a reload): nothing to open or save. */
+  unavailable?: boolean | undefined;
+  /** Larger than the inline limit (`sunbeam.chat.inlineContentLimit`): no thumbnail or inline text. */
+  tooLarge?: boolean | undefined;
+  /** An image's thumbnail. */
+  image?: ImageView | undefined;
+  /** Embedded text shown inline (within the limit). */
+  text?: string | undefined;
+}
+
+/** A file in an agent message (#187), shown at character `at` of its text. */
+export interface MessageFile {
+  at: number;
+  card: FileCardView;
+}
+
+export type FileCardAction =
+  'preview' | 'open' | 'openSide' | 'saveAs' | 'revealExplorer' | 'revealOs' | 'copyPath';
+
 export type ChatItem = { id: string } &
   /** `steered`: sent into the running turn (#84). */
   (
@@ -242,8 +288,17 @@ export type ChatItem = { id: string } &
         text: string;
         review?: ReviewPart[] | undefined;
         images?: ImageView[] | undefined;
+        /** Files at their place in the text (#187). */
+        files?: MessageFile[] | undefined;
       }
-    | { kind: 'thought'; text: string; images?: ImageView[] | undefined }
+    | {
+        kind: 'thought';
+        text: string;
+        images?: ImageView[] | undefined;
+        files?: MessageFile[] | undefined;
+      }
+    /** Files an agent sent with the `send_file` tool (#187), with its caption. */
+    | { kind: 'files'; caption?: string | undefined; files: FileCardView[] }
     | {
         kind: 'tool';
         toolCallId: string;
@@ -470,6 +525,17 @@ export interface RenderedComposerButton {
 }
 
 /** Images in the chat (#59, integration tests). */
+/** A rendered file card (#187), for tests. */
+export interface RenderedFileCard {
+  name: string;
+  source: string;
+  /** The flags shown (Missing, Outside session folders, …). */
+  flags: string[];
+  /** The `data-action` of each action button, e.g. `file-preview`. */
+  actions: string[];
+  thumbnail: boolean;
+}
+
 export interface RenderedImages {
   /** `<img>` elements with a `data:` source, in the transcript (not the composer). */
   inline: number;
@@ -663,6 +729,8 @@ export type WebviewMessage =
   | { type: 'dropUris'; uris: string[] }
   /** Open an inline image (#59) in VS Code's image preview. */
   | { type: 'openImage'; mimeType: string; data: string }
+  /** A file card's action (#187); `index` is the card's `FileCardView.index`. */
+  | { type: 'fileAction'; itemId: string; index: number; action: FileCardAction }
   /** A queued prompt: move it back into the composer, or drop it. */
   | { type: 'editQueued'; id: string }
   | { type: 'removeQueued'; id: string }
@@ -759,6 +827,8 @@ export type WebviewMessage =
       composerNotice?: string | undefined;
       /** Inline images (#59): shown with their data, and placeholders without it. */
       images?: RenderedImages | undefined;
+      /** File cards (#187), in transcript order. */
+      fileCards?: RenderedFileCard[] | undefined;
       /** Buttons without a hover tooltip (#108); should be empty. */
       untitledButtons: string[];
       /** Item ids the webview keeps review state for (#164): fix controls, selection, pending fixes, answers. */

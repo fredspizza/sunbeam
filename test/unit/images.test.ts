@@ -82,7 +82,7 @@ suite('Image attachments (#59)', () => {
     const block = { type: 'image', data: PNG, mimeType: 'image/png' };
     assert.deepEqual(blocksText([{ type: 'text', text: 'Here:' }, block]), {
       text: 'Here:',
-      attachments: [block],
+      attachments: [{ ...block, sunbeamOffset: 5 }],
     });
   });
 
@@ -255,7 +255,20 @@ suite('Image attachments in the chat (#59)', () => {
     assert.equal(agent.images?.length, 1);
     const tool = items.find((i) => i.kind === 'tool');
     assert.ok(tool?.kind === 'tool');
-    assert.deepEqual(tool.blocks[1], { type: 'image', mimeType: 'image/webp', bytes: 2048 });
+    // Tool call images are file cards (#187); one without data is a card with nothing to open.
+    assert.deepEqual(tool.blocks[1], {
+      type: 'file',
+      card: {
+        index: 1,
+        name: 'image.webp',
+        source: 'embedded',
+        icon: 'file-media',
+        mimeType: 'image/webp',
+        bytes: 2048,
+        unavailable: true,
+        image: { mimeType: 'image/webp', bytes: 2048 },
+      },
+    });
     assert.equal(
       chatImageKeys(items).length,
       3,
@@ -275,7 +288,11 @@ suite('Image attachments in the chat (#59)', () => {
     ]);
     const after = chatItems(ctx, store.get('s')!).find((i) => i.kind === 'tool');
     assert.ok(after?.kind === 'tool');
-    assert.equal(after.blocks[0]?.type === 'image' && after.blocks[0].key, key, 'same key');
+    assert.equal(
+      after.blocks[0]?.type === 'file' && after.blocks[0].card.image?.key,
+      key,
+      'same key',
+    );
     assert.notEqual(JSON.stringify(after), before, 'the placeholder block went away');
   });
 

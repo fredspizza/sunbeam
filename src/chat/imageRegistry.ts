@@ -20,6 +20,14 @@ export class ImageRegistry {
 
   /** The key of an image block with valid data of an accepted type; undefined otherwise. */
   key(block: Record<string, unknown>): string | undefined {
+    return this.register(block)?.key;
+  }
+
+  /**
+   * Like `key`, and whether the data is new: no live block had this content before (#187: a thumbnail read again
+   * after it left its cache needs no re-render when its data is still here).
+   */
+  register(block: Record<string, unknown>): { key: string; fresh: boolean } | undefined {
     let key = this.keys.get(block);
     if (key === undefined) {
       key = contentKey(block);
@@ -27,11 +35,12 @@ export class ImageRegistry {
     }
     if (!key) return undefined;
     // The block the key points at may be gone (replaced by a re-sent copy): point it at this live one.
-    if (!this.blocks.get(key)?.deref()) {
+    const fresh = !this.blocks.get(key)?.deref();
+    if (fresh) {
       this.blocks.set(key, new WeakRef(block));
       if (++this.added % SWEEP_EVERY === 0) this.sweep();
     }
-    return key;
+    return { key, fresh };
   }
 
   /** The image behind a key, while a block with its content is alive. */

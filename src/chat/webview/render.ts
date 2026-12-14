@@ -2,10 +2,14 @@ import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
 import { formatBytes, imageDataUri } from './images';
 import { renderCode, renderMarkdown } from './markdown';
+import { blockBoundary } from './textSplit';
 import {
   type ImageView,
   type ChatItem,
   type ElicitationFieldView,
+  type FileCardAction,
+  type FileCardView,
+  type MessageFile,
   type DelegationState,
   type ReviewPart,
   type ToolBlock,
@@ -56,6 +60,176 @@ function imageElement(ctx: RenderContext, view: ImageView): HTMLElement {
     ctx.post({ type: 'openImage', mimeType: image.mimeType, data: image.data });
   });
   return button;
+}
+
+/** A file card's actions (#187), by source: label and codicon, in toolbar order. */
+const FILE_ACTIONS: Record<FileCardAction, { icon: string; label: string }> = {
+  preview: { icon: 'open-preview', label: 'Preview' },
+  open: { icon: 'go-to-file', label: 'Open in Editor' },
+  openSide: { icon: 'split-horizontal', label: 'Open to the Side' },
+  saveAs: { icon: 'save-as', label: 'Save As…' },
+  revealExplorer: { icon: 'list-tree', label: 'Reveal in Explorer' },
+  revealOs: { icon: 'folder-opened', label: 'Reveal in File Manager' },
+  copyPath: { icon: 'copy', label: 'Copy Path' },
+};
+
+/** The actions a card offers (#187): what its source allows. */
+function fileActions(
+  card: FileCardView,
+): { action: FileCardAction; label: string; icon: string }[] {
+  const pick = (...actions: FileCardAction[]) =>
+    actions.map((a) => ({ action: a, ...FILE_ACTIONS[a] }));
+  switch (card.source) {
+    case 'file':
+      return card.missing
+        ? pick('copyPath')
+        : pick('preview', 'open', 'openSide', 'saveAs', 'revealExplorer', 'revealOs', 'copyPath');
+    case 'embedded':
+      return card.unavailable ? [] : pick('preview', 'open', 'openSide', 'saveAs');
+    case 'remote':
+      return [
+        { action: 'open', icon: 'link-external', label: 'Open in Browser' },
+        { action: 'copyPath', icon: 'copy', label: 'Copy Link' },
+      ];
+    case 'link':
+      return [{ action: 'copyPath', icon: 'copy', label: 'Copy URI' }];
+  }
+}
+
+/**
+ * A file the agent returned (#187): icon, name, size and type, a thumbnail for images, inline text for small
+ * embedded text, and its actions. The name runs the first action (Preview, or Open for links).
+ */
+function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView): HTMLElement {
+  const post = (action: FileCardAction) => {
+    ctx.post({ type: 'fileAction', itemId, index: card.index, action });
+  };
+  const actions = fileActions(card);
+  const first = actions.find((a) => a.action === 'preview' || a.action === 'open');
+  const facts = [
+    card.bytes === undefined ? '' : formatBytes(card.bytes),
+    card.mimeType ?? '',
+  ].filter(Boolean);
+  const flags: [string, string, string][] = [];
+  if (card.missing) flags.push(['warning', 'Missing', 'The file was moved or deleted']);
+  if (card.unavailable)
+    flags.push(['info', 'Not kept', 'Embedded content is not kept after a reload']);
+  if (card.outside)
+    flags.push(['shield', 'Outside session folders', 'Opening it asks for confirmation first']);
+  if (card.tooLarge)
+    flags.push(['info', 'Too large to show', 'Larger than sunbeam.chat.inlineContentLimit']);
+  const name = first
+    ? h(
+        'button',
+        { class: 'file-card-name link-button', title: `${first.label}: ${card.name}` },
+        card.name,
+      )
+    : h('span', { class: 'file-card-name' }, card.name);
+  if (first)
+    name.addEventListener('click', () => {
+      post(first.action);
+    });
+  const toolbar = h(
+    'div',
+    { class: 'file-card-actions' },
+    ...actions.map((a) => {
+      const b = h(
+        'button',
+        {
+          class: 'icon-button',
+          title: a.label,
+          'aria-label': a.label,
+          'data-action': `file-${a.action}`,
+        },
+        icon(a.icon),
+      );
+      b.addEventListener('click', () => {
+        post(a.action);
+      });
+      return b;
+    }),
+  );
+  // The thumbnail runs the card's first action on the file itself (a `data:` image, accepted types only, #59).
+  const image = card.image?.key ? ctx.image(card.image.key) : undefined;
+  const src = image && imageDataUri(image.mimeType, image.data);
+  let thumbnail: HTMLElement | null = null;
+  if (src) {
+    const img = h('img', { class: 'inline-image', src, alt: card.name });
+    if (first) {
+      thumbnail = h(
+        'button',
+        { class: 'image-button', title: `${first.label}: ${card.name}` },
+        img,
+      );
+      thumbnail.addEventListener('click', () => {
+        post(first.action);
+      });
+    } else thumbnail = img;
+  }
+  return h(
+    'div',
+    {
+      class: `file-card${card.missing || card.unavailable ? ' file-card-gone' : ''}`,
+      'data-file-source': card.source,
+      'data-file-name': card.name,
+    },
+    h(
+      'div',
+      { class: 'file-card-head' },
+      icon(card.icon),
+      h(
+        'div',
+        { class: 'file-card-title' },
+        name,
+        facts.length ? h('span', { class: 'muted file-card-facts' }, facts.join(' · ')) : null,
+        ...flags.map(([i, label, title]) =>
+          h('span', { class: `file-card-flag file-card-flag-${i}`, title }, icon(i), ` ${label}`),
+        ),
+        card.detail
+          ? h('div', { class: 'muted file-card-detail', title: card.detail }, card.detail)
+          : null,
+      ),
+      toolbar,
+    ),
+    thumbnail,
+    card.text !== undefined
+      ? collapsible(
+          ctx,
+          `${itemId}/file${String(card.index)}`,
+          false,
+          [icon('file-text'), ' Content'],
+          [
+            renderCode([{ lang: '', text: card.text }], (code) => {
+              ctx.post({ type: 'copy', text: code });
+            }),
+          ],
+          'file-card-text',
+        )
+      : null,
+  );
+}
+
+/** Markdown with file cards at their offsets (#187); without files, just the Markdown. */
+function textWithFiles(
+  ctx: RenderContext,
+  itemId: string,
+  text: string,
+  files: readonly MessageFile[] | undefined,
+): HTMLElement[] {
+  if (!files?.length) return [md(ctx, text)];
+  const out: HTMLElement[] = [];
+  let from = 0;
+  for (const f of [...files].sort((a, b) => a.at - b.at)) {
+    // Never inside a code fence or a paragraph/list (#187): the card goes after the block its offset falls in.
+    const cut = Math.max(blockBoundary(text, Math.max(f.at, from)), from);
+    const chunk = text.slice(from, cut);
+    if (chunk.trim()) out.push(md(ctx, chunk));
+    out.push(fileCardElement(ctx, itemId, f.card));
+    from = cut;
+  }
+  const rest = text.slice(from);
+  if (rest.trim()) out.push(md(ctx, rest));
+  return out;
 }
 
 function imageRow(
@@ -280,6 +454,8 @@ function toolBlock(ctx: RenderContext, itemId: string, toolCallId: string, block
       });
     case 'image':
       return imageElement(ctx, block);
+    case 'file':
+      return fileCardElement(ctx, itemId, block.card);
     case 'diff':
       return diffBlock(ctx, itemId, toolCallId, block);
     case 'changes':
@@ -1042,7 +1218,12 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
       el = h(
         'div',
         { class: 'message agent' },
-        ...(item.review ? reviewParts(ctx, item.id, item.review) : [md(ctx, item.text)]),
+        ...(item.review
+          ? [
+              ...reviewParts(ctx, item.id, item.review),
+              ...(item.files ?? []).map((f) => fileCardElement(ctx, item.id, f.card)),
+            ]
+          : textWithFiles(ctx, item.id, item.text, item.files)),
         imageRow(ctx, item.images),
       );
       break;
@@ -1052,7 +1233,7 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
         `${item.id}/thought`,
         false,
         [icon('lightbulb'), ' Thinking…'],
-        [md(ctx, item.text), imageRow(ctx, item.images)].filter(
+        [...textWithFiles(ctx, item.id, item.text, item.files), imageRow(ctx, item.images)].filter(
           (n): n is HTMLElement => n !== null,
         ),
         'thought',
@@ -1089,6 +1270,14 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
       el = h('div', { class: 'status-line' }, icon('hubot'), ' Started subagent ', a);
       break;
     }
+    case 'files':
+      el = h(
+        'div',
+        { class: 'message agent sent-files' },
+        item.caption ? md(ctx, item.caption) : null,
+        ...item.files.map((f) => fileCardElement(ctx, item.id, f)),
+      );
+      break;
     case 'notice':
       el = h(
         'div',

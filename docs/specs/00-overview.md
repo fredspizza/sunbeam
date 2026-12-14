@@ -551,8 +551,9 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   transport for, or whose command is not on PATH, is skipped with one warning per harness and server; #66),
   `mcp.ideContext` (default `true`: the built-in `sunbeam` MCP server with read-only IDE context tools; #66),
   `mcp.uiControl` (default `true`: tools on the same server to drive Sunbeam from the chat: Prompt Library, sessions,
-  navigation; #158), `mcp.configuration` (default `true`: tools on the same server to list and change `mcpServers` in
-  user or workspace settings, and harnesses and their start presets in user settings; #158), `mcp.delegation` (default
+  navigation, and `send_file` to show files to the user as chat file cards; #158, #187), `mcp.configuration`
+  (default `true`: tools on the same server to list and change `mcpServers` in user or workspace settings, and
+  harnesses and their start presets in user settings; #158), `mcp.delegation` (default
   `true`: delegation tools on the same server; delegates never get them; #29), `delegation.waitSeconds` (default 45),
   `delegation.lifetime` (`turn` (default) | `caller`), `delegation.maxRunning` (default 0: no limit),
   `delegation.turnTimeoutMinutes` (default 0: none), `registryUrl`, `experimental.protocolV2`, `reconnectOnStartup`,

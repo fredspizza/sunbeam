@@ -372,6 +372,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     links,
     log,
     extensionUri: context.extensionUri,
+    prompter: () => prompter,
     harnessDisplayName: (id) => registry.get(id)?.displayName,
     tabIcon: async (id, options) => {
       // The default icon is themed too: it is drawn in `currentColor`, which is black in a tab icon.
