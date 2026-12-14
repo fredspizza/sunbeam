@@ -32,6 +32,11 @@ export interface SessionRecord {
   worktreeRepo?: string | undefined;
   /** Start preset chosen in New Session (#28); reconnects re-send its `_meta` and re-run its marked commands. */
   startPresetId?: string | undefined;
+  /**
+   * #222: the Remote Control checkbox of New Session: turns the harness's Remote Control command on or off over the
+   * preset's. Undefined (older records, harnesses without the command): as the preset has it.
+   */
+  startRemoteControl?: boolean | undefined;
   /** #212: settings chosen in New Session (model, effort, mode, …), sent again when a never-prompted session starts fresh. */
   startConfigOptions?: { configId: string; value: string | boolean }[] | undefined;
   archived: boolean;

@@ -6,6 +6,8 @@
 export type FieldName =
   | 'harness'
   | 'preset'
+  /** #222: a checkbox (`true` / `false`), for harnesses with a Remote Control command. */
+  | 'remoteControl'
   | 'folder'
   | 'isolation'
   | 'branch'
@@ -56,6 +58,8 @@ export interface FormView {
   /** #212: the harness's settings, after the preset. */
   settings: SettingField[];
   settingsNote?: SettingsNote | undefined;
+  /** #222: the Save as Start Option button; `reason` says why it is disabled. */
+  saveStartOption: { enabled: boolean; reason?: string | undefined };
   /** Creating: fields and buttons are disabled. */
   busy: boolean;
   /** An error that belongs to no field (starting the session failed). */
@@ -83,7 +87,8 @@ export type HostMessage =
   /** Test mode only: press a button. */
   | { type: 'testClick'; action: TestAction };
 
-export type TestAction = 'create' | 'cancel' | 'browse' | 'manageHarnesses' | 'retryProbe';
+export type TestAction =
+  'create' | 'cancel' | 'browse' | 'manageHarnesses' | 'retryProbe' | 'saveStartOption';
 
 /** What the form shows for one setting (integration tests). */
 export interface RenderedSetting {
@@ -105,6 +110,8 @@ export type FormMessage =
   | { type: 'browse' }
   /** #160: open Manage Harnesses. */
   | { type: 'manageHarnesses' }
+  /** #222: save the form's settings as a start option. */
+  | { type: 'saveStartOption' }
   | { type: 'create' }
   | { type: 'cancel' }
   /** Test mode only: what is on screen after a view. */
@@ -115,5 +122,7 @@ export type FormMessage =
       settingsNote: string;
       replaces: string;
       busy: boolean;
+      /** #222: the Save as Start Option button is enabled. */
+      canSaveStartOption: boolean;
       formError: string;
     };

@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Save as Start Option; Remote Control checkbox (spec 07 §1, overview §5, §9; #222)
+
+- Spec 07 §1: field 2b (Remote Control checkbox) and the **Save as Start Option…** button; §1a prefills the
+  checkbox. Overview: `startRemoteControl` on the record, `remoteControlCommand` in `sunbeam.harnesses`.
+- The built-in Claude Agent "Remote Control" preset is gone; the checkbox replaces it.
+
 ### 2026-12-14 — Harness probe checked with real agents (overview §8; #213)
 
 - Overview §8 Harness probe: every model is switched to from the default session (drifted options are set back
@@ -515,6 +521,61 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #222 — Save as Start Option; Remote Control checkbox in New Session ✅
+
+Branch: `feature/save-start-option`. Decisions by the user on 2026-12-14, recorded on #222: the button sits next to
+Cancel / Create; it saves every shown setting pinned; the Remote Control checkbox is a normal form field driven by a
+harness field (`remoteControlCommand`, built in only for Claude Agent) and replaces the built-in preset; updating
+one of the user's own presets is offered first; the base preset's `_meta` and other commands are copied; the button
+is disabled without probe data; no "save as harness default".
+
+- **Start options (`src/harness/startOptions.ts`):** `resolveStartOptions(harness, presetId, remoteControl)` turns
+  the harness's command on (added with re-run on reconnect, or the preset's own form such as `/remote-control laptop`
+  marked to re-run) or off (every form removed). `LEGACY_REMOTE_CONTROL_PRESET`: a session whose `startPresetId` is
+  `remote-control` and no such preset exists now keeps Remote Control (`recordRemoteControl` for the form prefill).
+- **Harnesses:** `BuiltinHarness.remoteControlCommand` (Claude Agent: `/remote-control`) replaces the built-in
+  preset. Own decision: `sunbeam.harnesses[].remoteControlCommand` may set one for any harness (`""` clears a
+  built-in's), so Codex can get the checkbox from settings before #87 decides on a built-in, and integration tests
+  can use the mock agent.
+- **Session start (`SessionService`):** `startSession(…, { remoteControl })` keeps the choice on the record
+  (`startRemoteControl`); `runStartup`, reconnect `_meta`, the #152 fresh start and the Reset / new-in-place path
+  pass it on. Delegates and temporary runs leave it undefined (as the preset has it).
+- **Form:** `remoteControl` field (checkbox; `true`/`false` on the wire), placed after the settings. The model keeps
+  the user's tick, cleared when the harness or preset changes. `startOptionDraft()` builds the saved preset:
+  `pinnedOptions` (every shown value, then entries for options the probe never saw), the base preset's `_meta`, and
+  its commands with the checkbox applied (not added when the harness defaults run the command already).
+- **Saving (`NewSessionForms.saveStartOption`, `src/harness/presetSettings.ts`):** `presetToRaw`, `withUserPreset`
+  (replace by id or add; creates the entry; refuses duplicate entries or presets), `presetIdFromLabel`. The MCP
+  configuration tools share `idIndexes`, `isRecord` and the id pattern. The form waits until the registry offers the
+  saved preset (10 s), then chooses it. Own decisions: no confirmation beyond the replace question (the user started
+  it); refused when the workspace sets its own `sunbeam.harnesses` list (the user list would not show here) or the
+  harness lives only in workspace settings; a new name equal to an existing preset label (case-insensitive) replaces
+  that preset after asking; an updated preset keeps its description.
+- **Tests:** unit tests in `startOptions.test.ts` (checkbox over presets, legacy id, settings command, record and
+  reconnect), `newSessionForm.test.ts` (checkbox, prefill, draft, disabled button, chosen after saving) and
+  `presetSettings.test.ts`. Integration test in `test/integration/startOptions.test.ts`: save with Remote Control,
+  update it (Remote Control off), and start a session from it.
+- Not verified with the real Claude Agent (as for #28: #9).
+- Review fixes (branch review):
+  - Saving re-reads `sunbeam.harnesses` after the questions, inside the write queue the MCP configuration tools use
+    (`serializedSettingsWrite`, moved to `presetSettings.ts`), and puts only this preset into the current list.
+    Changes made meanwhile (Manage Harnesses, an agent, another window) are kept; when this very preset changed
+    meanwhile, nothing is written. Workspace and workspace-folder harness lists are both refused.
+  - A save that changes nothing writes nothing and says so (no wait for a registry change that never comes); a
+    failed write is reported to the user.
+  - The checkbox no longer moves or changes a command the preset already has; it only adds the command (at the end,
+    re-run on reconnect) or removes it.
+  - `startRemoteControl` from storage counts only as a boolean (`storedRemoteControl`); the legacy `remote-control`
+    prefill applies only when no preset of that id exists, as at session start.
+  - New ids are unique among the harness's presets (`-2`, `-3`, …); only the same name replaces a start option.
+- Review fixes, second round:
+  - After saving with the box cleared over harness defaults that run the command, the form keeps the cleared choice
+    for the session it creates (`presetSaved`); the warning also shows when the start option was already saved.
+  - A custom or registry harness whose User settings entry is gone (removed while the name was asked, or defined
+    elsewhere) gets no new entry with only an id and presets: the save is refused. Built-ins may get a new entry.
+  - The legacy `remote-control` fallback applies to Claude Agent sessions only, at start, on reconnect and in the
+    prefill (`resolveStartOptions` takes the harness id; `recordRemoteControl` the record's).
 
 ## #213 — Harness probe checked with real agents ✅
 

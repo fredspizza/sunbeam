@@ -14,6 +14,12 @@
  */
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
+import {
+  idIndexes,
+  isRecord,
+  PRESET_ID as ID,
+  serializedSettingsWrite as serialized,
+} from '../../harness/presetSettings';
 import { parseStartPresets, type StartPreset } from '../../harness/startOptions';
 import { parseMcpServers, type McpServerEntry } from '../mcpServers';
 import { json, toolError } from '../toolResults';
@@ -33,14 +39,7 @@ const REMOVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: fals
 
 /** The built-in server's own name: a configured server with it is never sent (#66). */
 const RESERVED_SERVER = 'sunbeam';
-/** Ids agents may give new harnesses and presets. */
-const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
 type Raw = Record<string, unknown>;
-
-function isRecord(v: unknown): v is Raw {
-  return !!v && typeof v === 'object' && !Array.isArray(v);
-}
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -54,17 +53,6 @@ const changedMeanwhile = (what: string) =>
 
 const scopeLabel = (scope: SettingsScope) =>
   scope === 'user' ? 'User settings' : 'Workspace settings';
-
-/**
- * Settings writes from every session run one at a time (module-wide: each request builds its own server), so a
- * re-read and its write are never interleaved with another's.
- */
-let writes: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writes.then(fn, fn);
-  writes = run.catch(() => undefined);
-  return run;
-}
 
 /** Values joined as the user would type them, quoted where needed. */
 const quoted = (values: readonly string[]) =>
@@ -233,13 +221,6 @@ function describePreset(preset: StartPreset, beforeRaw: Raw | undefined): string
 }
 
 const stringMap = z.record(z.string(), z.string());
-
-/** Indexes of the entries (harnesses or presets) whose trimmed `id` is `id`. */
-function idIndexes(list: readonly unknown[], id: string): number[] {
-  return list.flatMap((e, i) =>
-    isRecord(e) && typeof e['id'] === 'string' && e['id'].trim() === id ? [i] : [],
-  );
-}
 
 /** An error when a harness entry has more than one preset with `id` (`mergePresets` uses the last). */
 function duplicatePresets(presets: readonly unknown[], id: string, harnessId: string) {

@@ -183,7 +183,7 @@ export function importItems(
 export const DEFAULTS_PRESET = '';
 
 /** One line describing start options, e.g. `mode = plan · /remote-control (again on reconnect) · _meta`. */
-function describeStartOptions(o: StartOptionsSpec | undefined): string {
+export function describeStartOptions(o: StartOptionsSpec | undefined): string {
   if (!o) return '';
   return [
     ...o.configOptions.map((c) => `${c.configId} = ${String(c.value)}`),

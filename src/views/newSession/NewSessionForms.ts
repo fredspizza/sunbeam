@@ -9,11 +9,18 @@ import * as vscode from 'vscode';
 import { type WorktreeService } from '../../git/WorktreeService';
 import { worktreePath } from '../../git/worktrees';
 import { type HarnessRegistry } from '../../harness/HarnessRegistry';
+import {
+  presetIdFromLabel,
+  presetToRaw,
+  serializedSettingsWrite,
+  userPresets,
+  withUserPreset,
+} from '../../harness/presetSettings';
 import { type HarnessProbes } from '../../model/harnessProbe';
 import { type KeyValueStore } from '../../model/persistence';
 import { type SessionStore } from '../../model/SessionStore';
 import { errorMessage, type Logger } from '../../util/logger';
-import { recentCwds } from '../newSessionPresentation';
+import { describeStartOptions, recentCwds } from '../newSessionPresentation';
 import { type Prompter } from '../Prompter';
 import {
   type FormLookups,
@@ -21,6 +28,7 @@ import {
   NewSessionFormModel,
   type NewSessionPlan,
   RECENT_HARNESSES_KEY,
+  type StartOptionDraft,
 } from './formModel';
 import {
   type FieldName,
@@ -36,6 +44,7 @@ const VIEW_TYPE = 'sunbeam.newSession';
 const FIELDS: readonly FieldName[] = [
   'harness',
   'preset',
+  'remoteControl',
   'folder',
   'isolation',
   'branch',
@@ -70,6 +79,7 @@ export interface RenderedForm {
   settingsNote: string;
   replaces: string;
   busy: boolean;
+  canSaveStartOption: boolean;
   formError: string;
 }
 
@@ -105,6 +115,13 @@ async function isDirectory(p: string): Promise<boolean> {
   }
 }
 
+/** The trimmed `id` of a settings entry. */
+function idOf(entry: unknown): string | undefined {
+  if (typeof entry !== 'object' || entry === null) return undefined;
+  const id = (entry as { id?: unknown }).id;
+  return typeof id === 'string' ? id.trim() : undefined;
+}
+
 async function exists(p: string): Promise<boolean> {
   try {
     await fs.stat(p);
@@ -125,6 +142,7 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
     case 'cancel':
     case 'manageHarnesses':
     case 'retryProbe':
+    case 'saveStartOption':
       return { type: m['type'] };
     case 'setting':
       return typeof m['configId'] === 'string' && typeof m['value'] === 'string'
@@ -144,12 +162,64 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
             settingsNote: String(m['settingsNote']),
             replaces: String(m['replaces']),
             busy: m['busy'] === true,
+            canSaveStartOption: m['canSaveStartOption'] === true,
             formError: String(m['formError']),
           }
         : undefined;
     default:
       return undefined;
   }
+}
+
+/**
+ * #222: the user's `sunbeam.harnesses` list (a copy) for saving a start option, or why it cannot be written there. A
+ * harness defined in workspace settings needs a workspace list, so it is refused here too.
+ */
+function userHarnessList(): unknown[] | string {
+  const settings = vscode.workspace.getConfiguration('sunbeam').inspect<unknown>('harnesses');
+  if (Array.isArray(settings?.workspaceValue) || Array.isArray(settings?.workspaceFolderValue))
+    return (
+      'this workspace sets its own sunbeam.harnesses list, which replaces the user list here, so a start ' +
+      'option saved in User settings would not show. Add it to the workspace list in the settings instead.'
+    );
+  const raw = settings?.globalValue;
+  if (raw !== undefined && !Array.isArray(raw))
+    return 'sunbeam.harnesses in User settings is not a list; fix it in the settings first.';
+  return Array.isArray(raw) ? [...(raw as unknown[])] : [];
+}
+
+/**
+ * #222: `done` resolves true once the registry offers preset `id` with `label` (after a settings write), false after
+ * 10 s or when cancelled (nothing was written).
+ */
+function presetOffered(
+  registry: HarnessRegistry,
+  harnessId: string,
+  id: string,
+  label: string,
+): { done: Promise<boolean>; cancel(): void } {
+  const has = () =>
+    registry.get(harnessId)?.startPresets?.some((p) => p.id === id && p.label === label) === true;
+  let finish: (ok: boolean) => void = () => undefined;
+  const done = new Promise<boolean>((resolve) => {
+    const listener = registry.onDidChange(() => {
+      if (has()) finish(true);
+    });
+    const timer = setTimeout(() => {
+      finish(has());
+    }, 10_000);
+    finish = (ok) => {
+      clearTimeout(timer);
+      listener.dispose();
+      resolve(ok);
+    };
+  });
+  return {
+    done,
+    cancel: () => {
+      finish(false);
+    },
+  };
 }
 
 /** One open form. */
@@ -254,6 +324,17 @@ class NewSessionForm implements vscode.Disposable {
       case 'manageHarnesses':
         await vscode.commands.executeCommand('sunbeam.manageHarnesses');
         return;
+      case 'saveStartOption': {
+        const draft = this.model.startOptionDraft();
+        if ('unavailable' in draft) return;
+        const id = await this.saveStartOption(draft);
+        if (!id) return;
+        // The registry reads the setting again; the form then offers the start option and chooses it.
+        await this.model.setHarnesses(this.deps.registry.getEnabled());
+        this.model.presetSaved(id);
+        this.sendView();
+        return;
+      }
       case 'create': {
         if (!(await this.model.validate())) {
           this.sendView();
@@ -276,6 +357,142 @@ class NewSessionForm implements vscode.Disposable {
         return;
       }
     }
+  }
+
+  /**
+   * #222: asks whether to update the base preset (only one of the user's own) or how to name a new one, then writes
+   * it to the user's `sunbeam.harnesses` (presets live in user settings only, as with `set_start_preset`). Resolves
+   * to the saved preset's id once the registry offers it; undefined when cancelled or not possible.
+   */
+  private async saveStartOption(draft: StartOptionDraft): Promise<string | undefined> {
+    const { prompter, registry } = this.deps;
+    const title = 'Save as Start Option';
+    const fail = (message: string): void => {
+      void vscode.window.showErrorMessage(`The start option was not saved: ${message}`);
+    };
+    // Checked before the questions (early feedback) and again before the write (the settings may change meanwhile).
+    const before = userHarnessList();
+    if (typeof before === 'string') {
+      fail(before);
+      return undefined;
+    }
+    const harness = registry.get(draft.harnessId);
+    // Only a built-in harness may get a new settings entry (id and presets): a custom or registry harness without
+    // its entry (removed meanwhile, or defined elsewhere) would come back with no launch configuration.
+    const builtin = harness?.builtin === true;
+    const entryMissing = (list: readonly unknown[]) =>
+      !builtin && !list.some((e) => idOf(e) === draft.harnessId)
+        ? `${draft.harnessName} has no entry in User settings (it was removed, or is defined elsewhere), so a ` +
+          'start option cannot be saved for it.'
+        : undefined;
+    const missing = entryMissing(before);
+    if (missing) {
+      fail(missing);
+      return undefined;
+    }
+    const own = userPresets(before, draft.harnessId);
+    const summary = describeStartOptions(draft.spec);
+
+    let id: string;
+    let label: string;
+    let description: string | undefined;
+    const base = draft.base;
+    const update =
+      base && own.some((p) => idOf(p) === base.id)
+        ? await prompter().pick(
+            [
+              {
+                label: `Update "${base.label}"`,
+                description: 'Replace its settings with the ones in the form',
+                value: 'update',
+              },
+              { label: 'Save as New…', description: 'Keep it and name a new one', value: 'new' },
+            ],
+            { title, placeholder: summary },
+          )
+        : { label: '', value: 'new' };
+    if (!update) return undefined;
+    if (update.value === 'update' && base) {
+      ({ id, label, description } = base);
+    } else {
+      const typed = (
+        await prompter().input({
+          title: `${title}: ${draft.harnessName}`,
+          prompt: `Name of the start option. It saves: ${summary || 'the agent defaults'}`,
+          ...(base ? { value: `${base.label} (copy)` } : {}),
+        })
+      )?.trim();
+      if (!typed) return undefined;
+      label = typed;
+      // The same name replaces that start option (after asking); a new name gets an id no other one has.
+      const existing = harness?.startPresets?.find(
+        (p) => p.label.toLowerCase() === typed.toLowerCase(),
+      );
+      const taken = new Set([
+        ...(harness?.startPresets ?? []).map((p) => p.id),
+        ...own.flatMap((p) => idOf(p) ?? []),
+      ]);
+      id = existing?.id ?? presetIdFromLabel(typed, taken);
+      if (
+        existing &&
+        !(await prompter().confirm(
+          `${draft.harnessName} already has a start option "${existing.label}". Replace it?`,
+          own.some((p) => idOf(p) === existing.id)
+            ? `Its settings are replaced with: ${summary}`
+            : `It is a built-in start option; yours takes its place. Settings: ${summary}`,
+          'Replace',
+        ))
+      )
+        return undefined;
+      description = existing?.description;
+    }
+    const seen = JSON.stringify(own.find((p) => idOf(p) === id));
+    const preset = presetToRaw(id, label, description, draft.spec);
+    const offered = presetOffered(registry, draft.harnessId, id, label);
+    const written = await serializedSettingsWrite(
+      async (): Promise<{ error: string } | 'unchanged' | 'written'> => {
+        // Read again: the questions may have taken minutes, and the list may have changed meanwhile (Manage
+        // Harnesses, an agent's set_start_preset, another window). Only this preset is put into the current list.
+        const list = userHarnessList();
+        if (typeof list === 'string') return { error: list };
+        const gone = entryMissing(list);
+        if (gone) return { error: gone };
+        if (JSON.stringify(userPresets(list, draft.harnessId).find((p) => idOf(p) === id)) !== seen)
+          return {
+            error: `the start option "${label}" changed in the settings meanwhile. Try again.`,
+          };
+        const next = withUserPreset(list, draft.harnessId, preset);
+        if (typeof next === 'string') return { error: next };
+        if (JSON.stringify(next) === JSON.stringify(list)) return 'unchanged';
+        try {
+          await vscode.workspace
+            .getConfiguration('sunbeam')
+            .update('harnesses', next, vscode.ConfigurationTarget.Global);
+        } catch (err) {
+          return { error: `writing the settings failed: ${errorMessage(err)}` };
+        }
+        return 'written';
+      },
+    );
+    if (written !== 'written') offered.cancel();
+    if (typeof written === 'object') {
+      fail(written.error);
+      return undefined;
+    }
+    if (written === 'written' && !(await offered.done)) {
+      fail('the harness list did not pick it up. Check the settings.');
+      return undefined;
+    }
+    void vscode.window.showInformationMessage(
+      written === 'unchanged'
+        ? `The start option "${label}" already has these settings.${
+            draft.warning ? ` ${draft.warning}` : ''
+          }`
+        : `Saved the start option "${label}" for ${draft.harnessName} in User settings.${
+            draft.warning ? ` ${draft.warning}` : ''
+          }`,
+    );
+    return id;
   }
 
   /** Test mode: act in the webview like a user would. */
