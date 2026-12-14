@@ -24,7 +24,14 @@ import {
   parseSlashCommand,
   withParameters,
 } from '../../src/prompts/slashFallback';
-import { expandVariables, usedVariables } from '../../src/prompts/variables';
+import { isReviewPrompt } from '../../src/chat/reviewCommands';
+import {
+  expandVariables,
+  FINDING_FORMAT_INTRO,
+  FINDINGS_BLOCK,
+  usedVariables,
+  withoutFindingsFormat,
+} from '../../src/prompts/variables';
 
 const lib = (user: UserLibraryState = EMPTY_USER_LIBRARY, workspace: WorkspacePromptFile[] = []) =>
   effectiveLibrary({ user, workspace, trusted: true });
@@ -114,6 +121,33 @@ suite('Prompt Library: slash-command fallback (#223)', () => {
     assert.ok(match);
     assert.equal(match.prompt.source, 'workspace');
     assert.equal(match.prompt.body, 'Our debug steps');
+  });
+
+  test("Sunbeam's own new-conversation commands are never replaced (#223 review)", () => {
+    const user: UserLibraryState = {
+      prompts: [
+        userPrompt('user:1', 'Clear'),
+        userPrompt('user:2', 'Reset'),
+        userPrompt('user:3', 'New'),
+      ],
+      deletedBuiltins: [],
+    };
+    for (const command of ['/clear', '/reset now', '/new', '/Clear'])
+      assert.equal(fallbackPrompt(lib(user), [], command), undefined, command);
+    assert.equal(fallbackPrompt(lib(user), [], '/acme:clear')?.prompt.id, 'user:1');
+  });
+
+  test('a quoted transcript loses the findings format, so the prompt is no review (#223 review)', () => {
+    const review = `Review commit \`abc\` for bugs.\n\n${FINDINGS_BLOCK}`;
+    const transcript = `User:\n${review}\n\nAgent:\nNo findings.`;
+    const recap = expandVariables('Recap:\n\n{{transcript}}', {
+      transcript: withoutFindingsFormat(transcript),
+    });
+    assert.equal(isReviewPrompt(recap), false);
+    assert.ok(recap.includes('Review commit `abc` for bugs.'));
+    assert.ok(recap.includes('[the findings format]'));
+    assert.equal(isReviewPrompt(`x ${FINDING_FORMAT_INTRO}`), true);
+    assert.equal(withoutFindingsFormat(`a ${FINDING_FORMAT_INTRO} b`), 'a [the findings format] b');
   });
 
   test('transforms and deleted built-ins never answer', () => {

@@ -205,6 +205,12 @@ export interface ChatPanelDeps {
   testMode?: boolean | undefined;
 }
 
+/** Runs `start` after the session's earlier sends have started; resolves when its own turn is done (#223). */
+type SendInOrder = (
+  sessionId: string,
+  start: () => Promise<{ done: Promise<void> } | undefined>,
+) => Promise<void>;
+
 interface TabIcon {
   light: vscode.Uri;
   dark: vscode.Uri;
@@ -315,8 +321,6 @@ class ChatPanel implements vscode.Disposable {
   private readonly sentImages = new Set<string>();
   private readonly attachments = new Map<string, { label: string; attachment: PromptAttachment }>();
   private attachmentSeq = 0;
-  /** Settles when the last `submit` has started its send (#223: fallbacks may ask a question first). */
-  private sendOrder: Promise<void> = Promise.resolve();
   private pendingScroll: ScrollTarget | undefined;
   /** Composer text to set once the webview is ready (#94). */
   private pendingInput: { text: string; onlyIfEmpty: boolean } | undefined;
@@ -336,6 +340,8 @@ class ChatPanel implements vscode.Disposable {
     private readonly ctx: ChatContext,
     private readonly openChat: (sessionId: string) => void,
     private readonly onDispose: () => void,
+    /** The session's send order, shared with sends made while the session has no chat tab (#223). */
+    private readonly sendInOrder: SendInOrder,
     /**
      * File cards (`<itemId>/<index>`) outside the session's folders the user agreed to open (#187); kept by the
      * manager, so closing and reopening the tab does not ask again (item ids are unique in the window).
@@ -564,17 +570,22 @@ class ChatPanel implements vscode.Disposable {
    * Sends a prompt with the given (or all) attachments, like the composer's Send; with `steer`, into the running
    * turn like its Steer button (#84).
    */
-  async submit(text: string, attachmentIds?: string[], steer = false): Promise<void> {
+  async submit(
+    text: string,
+    attachmentIds?: string[],
+    steer = false,
+    options: { fallback?: boolean } = {},
+  ): Promise<void> {
     // Taken at once, so a message sent while a slash-command fallback asks a question (#223) can't take them.
     const attachments = (attachmentIds ?? [...this.attachments.keys()])
       .map((id) => this.attachments.get(id)?.attachment)
       .filter((a): a is PromptAttachment => a !== undefined);
     this.attachments.clear();
     this.postAttachments();
-    // Sends start in the order they were made, also when a fallback's question is still open (#223); the turns
-    // themselves are not waited for (the session queues them).
-    const started = this.sendOrder.then(async () => {
-      const resolved = await this.resolveFallback(text, attachments);
+    await this.sendInOrder(this.sessionId, async () => {
+      // A Prompt Library prompt picked with `//` is already resolved: its text is sent as it is (#223).
+      const resolved =
+        options.fallback === false ? text : await this.resolveFallback(text, attachments);
       if (resolved === undefined) return undefined;
       return {
         done: steer
@@ -582,12 +593,6 @@ class ChatPanel implements vscode.Disposable {
           : this.deps.sessions.submit(this.sessionId, resolved, attachments),
       };
     });
-    this.sendOrder = started.then(
-      () => undefined,
-      () => undefined,
-    );
-    const send = await started;
-    if (send) await send.done;
   }
 
   /**
@@ -600,9 +605,20 @@ class ChatPanel implements vscode.Disposable {
   ): Promise<string | undefined> {
     const fallback = await this.deps.slashFallback?.(this.sessionId, text);
     if (fallback !== 'cancelled') return fallback?.text ?? text;
-    for (const a of attachments) this.addAttachment(a);
-    this.setInput(text, true);
+    this.restoreDraft(text, attachments);
     return undefined;
+  }
+
+  /**
+   * Gives back a prompt that was not sent (#223: a cancelled fallback question), keeping what was typed since: its
+   * text goes above the draft and its attachments pass the usual checks.
+   */
+  restoreDraft(text: string, attachments: PromptAttachment[]): void {
+    if (this.ready) this.restoreInput({ id: 'not-sent', text, attachments });
+    else {
+      for (const a of attachments) this.addAttachment(a);
+      this.setInput(text, true);
+    }
   }
 
   /** Puts a prompt back into the composer: its text above what is typed, its attachments as chips. */
@@ -752,7 +768,7 @@ class ChatPanel implements vscode.Disposable {
         }
         if (text === undefined) return;
         this.setInput(msg.send ? '' : text, false);
-        if (msg.send) await this.submit(text, msg.attachmentIds);
+        if (msg.send) await this.submit(text, msg.attachmentIds, false, { fallback: false });
         return;
       }
       case 'openFinding': {
@@ -1161,6 +1177,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   private lastActive: string | undefined;
   /** Composer text for sessions whose chat tab is closed (#94), set when the tab opens. */
   private readonly pendingInputs = new Map<string, { text: string; onlyIfEmpty: boolean }>();
+  /** Per session: settles when its last send has started (#223). */
+  private readonly sendChains = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: ChatPanelDeps) {
     const rerender = () => {
@@ -1278,6 +1296,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       () => {
         if (this.panels.get(sessionId) === chat) this.panels.delete(sessionId);
       },
+      this.sendInOrder,
       this.confirmedOutside,
     );
     this.panels.set(sessionId, chat);
@@ -1356,16 +1375,55 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   }
 
   /** `sendPrompt` for a session without a chat tab, with the slash-command fallback (#223) like the chat's. */
-  private async submitWithoutChat(sessionId: string, text: string, steer: boolean): Promise<void> {
-    const fallback = await this.deps.slashFallback?.(sessionId, text);
-    if (fallback === 'cancelled') {
-      this.setInput(sessionId, text, { onlyIfEmpty: true });
+  private submitWithoutChat(sessionId: string, text: string, steer: boolean): Promise<void> {
+    return this.sendInOrder(sessionId, async () => {
+      const fallback = await this.deps.slashFallback?.(sessionId, text);
+      if (fallback === 'cancelled') {
+        this.restoreDraft(sessionId, text);
+        return undefined;
+      }
+      const resolved = fallback?.text ?? text;
+      return {
+        done: steer
+          ? this.deps.sessions.steer(sessionId, resolved, [])
+          : this.deps.sessions.submit(sessionId, resolved, []),
+      };
+    });
+  }
+
+  /** A prompt that was not sent goes back above the draft: into the chat tab, or kept for it (#223). */
+  private restoreDraft(sessionId: string, text: string): void {
+    const chat = this.panels.get(sessionId);
+    if (chat) {
+      chat.restoreDraft(text, []);
       return;
     }
-    const resolved = fallback?.text ?? text;
-    if (steer) await this.deps.sessions.steer(sessionId, resolved, []);
-    else await this.deps.sessions.submit(sessionId, resolved, []);
+    if (!this.deps.store.get(sessionId)) return;
+    const pending = this.pendingInputs.get(sessionId);
+    this.pendingInputs.set(sessionId, {
+      text: pending?.text ? `${text}\n\n${pending.text}` : text,
+      onlyIfEmpty: pending?.onlyIfEmpty ?? true,
+    });
   }
+
+  /**
+   * Starts a session's sends in the order they were made (#223): each waits until the one before it has started
+   * (a slash-command fallback may ask a question first), not for its turn (the session queues turns). Shared by
+   * the chat tab and sends made without one.
+   */
+  private readonly sendInOrder: SendInOrder = async (sessionId, start) => {
+    const started = (this.sendChains.get(sessionId) ?? Promise.resolve()).then(start);
+    const tail = started.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.sendChains.set(sessionId, tail);
+    void tail.then(() => {
+      if (this.sendChains.get(sessionId) === tail) this.sendChains.delete(sessionId);
+    });
+    const send = await started;
+    if (send) await send.done;
+  };
 
   chatColumn(sessionId: string): vscode.ViewColumn | undefined {
     return this.panels.get(sessionId)?.panel.viewColumn;

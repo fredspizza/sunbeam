@@ -389,8 +389,10 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   user before built-in). Case-insensitive; a `namespace:` prefix is dropped. Transforms never answer. The text
   after the command fills `{{parameters}}`, or is appended as a paragraph when the body does not use it. No match:
   the text is sent as typed. A cancelled question (commit, file) sends nothing and puts the command and its
-  attachments back; sends start in the order they were made. The prompt editor's Send uses it with or without a
-  chat tab.
+  attachments back above any draft typed meanwhile; a session's sends start in the order they were made, with or
+  without a chat tab. The prompt editor's Send uses it with or without a chat tab; a prompt picked with `//` is sent
+  as resolved, without it. `/clear`, `/reset` and `/new` are never replaced (#178). `{{transcript}}` is quoted
+  without the findings format, so a prompt quoting a review is no review itself.
 - **Temporary sessions (#134):**
   - **Run With…:** right-click on the composer's Review button (`webview/context`, section `review`; also the
     command Run Review With…) or on the prompt editor's Improve button (section `improve`) opens a QuickPick of the

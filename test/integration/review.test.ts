@@ -464,24 +464,54 @@ suite('Code review (integration, #82)', function () {
     assert.equal(second.text, 'second');
     assert.equal((second.attachments ?? []).length, 0, 'no chip');
 
-    // A cancelled question sends nothing and gives back the command and its chip.
-    prompter.pickWith = () => undefined;
+    // A cancelled question sends nothing and gives back the command and its chip, above a draft typed meanwhile.
+    let cancel = (): void => undefined;
+    prompter.pickWith = () =>
+      new Promise((resolve) => {
+        cancel = () => {
+          resolve(undefined);
+        };
+      });
     api.chat.attach(id, { uri: file, name: 'math.ts' });
     await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown again');
     api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => prompter.picks.length > 0, 5000, 'commit question open');
+    api.chat.testInput(id, 'another draft');
+    await waitFor(() => rendered()?.input === 'another draft', 5000, 'draft typed');
+    cancel();
     await waitFor(
-      () => rendered()?.input === '/review-commit' && rendered()?.attachments.length === 1,
+      () =>
+        (rendered()?.input ?? '').includes('/review-commit') &&
+        (rendered()?.input ?? '').includes('another draft') &&
+        rendered()?.attachments.length === 1,
       5000,
-      'command and chip given back',
+      'command and chip given back, draft kept',
     );
     assert.equal(userPrompts(id).length, 2, 'nothing sent');
+    // Closing the tab below drops the draft and its chip with it.
 
-    // The prompt editor's Send without a chat tab uses the fallback too.
+    // Without a chat tab (the prompt editor's Send) the fallback applies too, and sends keep their order across
+    // the tab being opened while its question is open.
+    prompter.pickWith = (items) =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(items.find((i) => i.value === featureCommit));
+        };
+      });
+    const picksBefore = prompter.picks.length;
     api.chat.panelFor(id)?.dispose();
     await waitFor(() => api.chat.panelFor(id) === undefined, 5000, 'chat closed');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => prompter.picks.length > picksBefore, 5000, 'commit question open');
+    api.chat.open(id);
+    await waitFor(() => rendered() !== undefined, 10_000, 'chat reopened');
     api.chat.sendPrompt(id, '/grill-me the plan');
-    await agentDone(id, 3);
-    assert.ok(userPrompts(id)[2]?.startsWith('Grill me about this plan'), userPrompts(id)[2]);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(userPrompts(id).length, 2, 'the chat send waits for the earlier one');
+    answer();
+    await agentDone(id, 4);
+    assert.ok(userPrompts(id)[2]?.startsWith('Review commit `'), userPrompts(id)[2]);
+    assert.ok(userPrompts(id)[3]?.startsWith('Grill me about this plan'), userPrompts(id)[3]);
     await api.sessions.close(id);
   });
 

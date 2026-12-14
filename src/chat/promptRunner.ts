@@ -10,7 +10,12 @@ import { transcriptForPrompt } from '../model/transcriptText';
 import { bodyFor } from '../prompts/libraryModel';
 import { type LibraryPrompt } from '../prompts/types';
 import { dropEmptyParameterLines, withParameters } from '../prompts/slashFallback';
-import { expandVariables, type PromptVariable, usedVariables } from '../prompts/variables';
+import {
+  expandVariables,
+  type PromptVariable,
+  usedVariables,
+  withoutFindingsFormat,
+} from '../prompts/variables';
 import { type Prompter } from '../views/Prompter';
 import { type PickItem } from '../views/sessionPresentation';
 
@@ -113,7 +118,8 @@ export class PromptRunner implements vscode.Disposable {
       }
       values.input = ctx.input;
     }
-    if (used.includes('transcript')) values.transcript = transcriptForPrompt(session.transcript);
+    if (used.includes('transcript'))
+      values.transcript = withoutFindingsFormat(transcriptForPrompt(session.transcript));
     values.parameters = parameters;
     return withParameters(expandVariables(body, values).trimEnd(), used, parameters);
   }

@@ -4,10 +4,17 @@
  *
  * A command matches a built-in by its id (`/review` → `review`) or any prompt whose name becomes the same slug
  * (`Grill me` → `grill-me`); case-insensitive, and a `namespace:` prefix is dropped (`/acme:review` → `review`).
- * Commands the agent advertises always run natively; transforms (#134) never stand in for a command.
+ * Commands the agent advertises always run natively, and `/clear`, `/reset`, `/new` stay Sunbeam's (#178);
+ * transforms (#134) never stand in for a command.
  */
 import { activePrompts, type EffectiveLibrary, isTransformPrompt } from './libraryModel';
 import { type LibraryPrompt } from './types';
+
+/**
+ * Commands Sunbeam handles itself by starting a new session (#178, `newConversationCommand` in
+ * `src/model/commands.ts`): a prompt of that name never stands in for them.
+ */
+const NEW_CONVERSATION_COMMANDS: ReadonlySet<string> = new Set(['clear', 'reset', 'new']);
 
 /** `/name` and the text after it. Names are word characters, `.`, `:` and `-`, so paths are not commands. */
 const COMMAND = /^\s*\/([\w.:-]+)(?:\s+([\s\S]*))?$/;
@@ -57,7 +64,7 @@ export function fallbackPrompt(
   const typed = command.name.toLocaleLowerCase();
   if (commands.some((c) => c.name.toLocaleLowerCase() === typed)) return undefined;
   const slug = commandSlug(command.name);
-  if (!slug) return undefined;
+  if (!slug || NEW_CONVERSATION_COMMANDS.has(typed)) return undefined;
   const candidates = activePrompts(lib).filter((p) => !isTransformPrompt(p));
   const rank = { workspace: 0, user: 1, builtin: 2 } as const;
   const prompt =

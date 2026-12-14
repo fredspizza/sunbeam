@@ -580,6 +580,18 @@ candidate list of new prompts, all optional.
     lines after them) from the body before the other variables are filled in; values such as `{{selection}}` and
     `{{transcript}}` keep their blank lines.
   - A unit test checks that every `RENAMED_BUILTIN_IDS` target is a built-in.
+  - Second round:
+    - A cancelled question gives the command and its attachments back through `restoreInput` (above a draft typed
+      meanwhile, images checked again) instead of `setInput(…, onlyIfEmpty)`, which dropped the command but kept the
+      chips for an unrelated draft.
+    - `/clear`, `/reset` and `/new` never fall back to a prompt of that name: Sunbeam starts a new session for them
+      (#178).
+    - One send chain per session in `ChatPanels` (`sendInOrder`), used by the chat tab and by sends without one, so
+      a send from a tab opened while a fallback question is open still goes second.
+    - `{{transcript}}` is quoted without the findings format (`withoutFindingsFormat`): a quoted review prompt made
+      Recap's prompt look like a review (`isReviewPrompt`), with finding cards on its answer.
+    - A prompt picked with `//` is sent as resolved (`submit(…, { fallback: false })`): one whose text starts with
+      `/debug` is not replaced by another prompt.
 - **Tests:** unit `slashFallback.test.ts` (parsing, slugs, id and name matching, priorities, advertised commands,
   transforms and deleted built-ins, parameters, the built-ins' presence in `//`, the id migration);
   `promptLibrary.test.ts` narrowed to the review and transform built-ins. Integration `review.test.ts`: against the

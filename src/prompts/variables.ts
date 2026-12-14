@@ -26,6 +26,18 @@ export const FINDINGS_BLOCK = [
   'files.',
 ].join('\n');
 
+/**
+ * Text quoted into a prompt (the transcript) without the findings format (#223): a quoted review prompt would
+ * otherwise make the new prompt look like a review (`isReviewPrompt` looks for `FINDING_FORMAT_INTRO`).
+ */
+export function withoutFindingsFormat(text: string): string {
+  return text
+    .split(FINDINGS_BLOCK)
+    .join('[the findings format]')
+    .split(FINDING_FORMAT_INTRO)
+    .join('[the findings format]');
+}
+
 /** The variables Sunbeam knows, in the order the editor lists them. */
 export const PROMPT_VARIABLES = [
   { name: 'branch', description: "The session's current branch" },

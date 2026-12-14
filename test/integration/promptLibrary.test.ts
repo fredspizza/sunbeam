@@ -384,4 +384,23 @@ suite('Prompt Library (integration, #131)', function () {
     await library.clearUserLibrary();
     assert.deepEqual(back, [], 'deleted prompts that came back');
   });
+
+  test('a picked prompt is sent as resolved, even when it starts with a slash command (#223 review)', async () => {
+    const id = await api.promptLibrary.save(undefined, {
+      name: 'Literal debug',
+      description: '',
+      body: '/debug exactly as written',
+      overrides: {},
+    });
+    try {
+      const before = userPrompts().length;
+      await type('//literal debug');
+      await waitFor(() => popup()?.items[0] === 'Literal debug', 5000, 'match');
+      api.chat.testKey(sessionId, 'Enter');
+      await idle(before + 1);
+      assert.equal(userPrompts()[before], '/debug exactly as written');
+    } finally {
+      await api.promptLibrary.delete(id);
+    }
+  });
 });
