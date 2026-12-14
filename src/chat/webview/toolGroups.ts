@@ -21,6 +21,8 @@ export interface ToolGroup {
   running?: string | undefined;
   /** `running` names a permission request waiting for the user, not a tool call under way (#162). */
   waiting: boolean;
+  /** Whether the run has at least one card that hides behind the line, so toggling changes what is shown. */
+  foldable: boolean;
   /** The run's tool calls. */
   total: number;
   /** The run's permission requests (#162). */
@@ -62,6 +64,7 @@ function group(run: ToolRow[]): ToolGroup {
     ids: run.map((r) => r.id),
     running: tool ? tool.title || 'Tool call' : asking ? asking.title || 'Permission' : undefined,
     waiting: !tool && !!asking,
+    foldable: run.some((r) => !staysVisible(r)),
     total: tools.length,
     permissions: permissions.length,
     failed: tools.filter((r) => r.status === 'failed').length,

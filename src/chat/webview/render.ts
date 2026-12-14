@@ -520,13 +520,14 @@ function answeredPermission(
   item: Extract<ChatItem, { kind: 'permission' }>,
   outcome: string,
 ): HTMLElement {
+  const label = outcome.trim() || 'Answered';
   const summary = [
     icon('shield', 'kind'),
     ' ',
     h('span', { class: 'request-title', title: item.title }, item.title),
     ' ',
     // The option label is the agent's and can be long: cut to fit on one line, in full on hover (#162).
-    h('span', { class: 'outcome', title: outcome }, icon('check'), ` ${outcome}`),
+    h('span', { class: 'outcome', title: label }, icon('check'), ` ${label}`),
   ];
   const body: HTMLElement[] = [];
   if (item.toolTitle && item.toolTitle !== item.title)
@@ -546,7 +547,7 @@ function permissionCard(
   ctx: RenderContext,
   item: Extract<ChatItem, { kind: 'permission' }>,
 ): HTMLElement {
-  if (item.outcome) return answeredPermission(ctx, item, item.outcome);
+  if (item.outcome !== undefined) return answeredPermission(ctx, item, item.outcome);
   const card = h(
     'div',
     { class: 'card request permission pending', 'data-key': item.key },

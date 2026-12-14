@@ -208,17 +208,17 @@ code {
   contain-intrinsic-size: none;
 }
 
-/* A group line is a toggle (#118): it expands to show its run's cards. */
-.tool-group {
+/* A foldable group line is a toggle (#118): it expands to show its run's cards. */
+.tool-group[role='button'] {
   cursor: pointer;
 }
 
-.tool-group:hover,
-.tool-group:focus-visible {
+.tool-group[role='button']:hover,
+.tool-group[role='button']:focus-visible {
   color: var(--vscode-foreground);
 }
 
-.tool-group:focus-visible {
+.tool-group[role='button']:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
 }
@@ -745,6 +745,12 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.permission.answered > .collapsible[open] > summary .request-title,
+.permission.answered > .collapsible[open] > summary .outcome {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .permission.answered > .collapsible > summary::before,

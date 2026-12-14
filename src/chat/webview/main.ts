@@ -452,7 +452,7 @@ function upsertItems(items: ChatItem[]): void {
           ? {
               id: item.id,
               kind: item.kind,
-              status: item.outcome ? 'answered' : 'pending',
+              status: item.outcome !== undefined ? 'answered' : 'pending',
               title: item.title,
             }
           : { id: item.id, kind: item.kind },
@@ -521,6 +521,7 @@ function nextItem(el: Element | null): Element | null {
 const groupKey = (firstId: string) => `toolGroup/${firstId}`;
 
 function toggleGroup(line: HTMLElement): void {
+  if (line.dataset['foldable'] !== 'true') return;
   const key = groupKey(line.dataset['group'] ?? '');
   const open = !(ctx.open.get(key) ?? false);
   ctx.open.set(key, open);
@@ -562,14 +563,13 @@ function applyToolVisibility(): void {
         class: 'item tool-group',
         'data-kind': 'toolGroup',
         'data-group': firstId,
-        role: 'button',
-        tabindex: '0',
       });
       const target = line;
       line.addEventListener('click', () => {
         toggleGroup(target);
       });
       const onKey = (e: KeyboardEvent) => {
+        if (target.dataset['foldable'] !== 'true') return;
         const action = groupKeyAction(e.type, e.key, e.repeat);
         if (action === 'ignore') return;
         e.preventDefault(); // Space would scroll the list
@@ -587,26 +587,42 @@ function applyToolVisibility(): void {
     const text = g.running ?? groupSummary(g);
     // Waiting for the user's answer to a permission request (#162) is not work in progress: no spinner.
     const state = g.waiting ? 'waiting' : g.running ? 'running' : 'done';
-    // Rebuilt only when its text or state changes, so the spinner keeps turning; a toggle swaps only the chevron.
-    if (line.dataset['text'] !== text || line.dataset['state'] !== state) {
+    const foldable = g.foldable;
+    // Rebuilt only when its text, state or toggle changes, so the spinner keeps turning; a toggle swaps only the chevron.
+    if (
+      line.dataset['text'] !== text ||
+      line.dataset['state'] !== state ||
+      line.dataset['foldable'] !== String(foldable)
+    ) {
       line.dataset['text'] = text;
       line.dataset['state'] = state;
+      line.dataset['foldable'] = String(foldable);
       line.dataset['builds'] = String(Number(line.dataset['builds'] ?? 0) + 1);
       line.replaceChildren(
-        icon('chevron-right', 'chevron'),
+        ...(foldable ? [icon('chevron-right', 'chevron')] : []),
         icon(state === 'waiting' ? 'shield' : state === 'running' ? 'loading~spin' : 'tools'),
         h('span', { class: 'tool-group-text' }, text),
       );
       line.removeAttribute('aria-expanded'); // set below, with the chevron of the new content
     }
-    if (line.getAttribute('aria-expanded') !== String(expanded)) {
-      line.setAttribute('aria-expanded', String(expanded));
-      const chevron = line.querySelector('.chevron');
-      chevron?.classList.toggle('codicon-chevron-down', expanded);
-      chevron?.classList.toggle('codicon-chevron-right', !expanded);
+    if (foldable) {
+      if (line.getAttribute('role') !== 'button') line.setAttribute('role', 'button');
+      if (line.getAttribute('tabindex') !== '0') line.setAttribute('tabindex', '0');
+      if (line.getAttribute('aria-expanded') !== String(expanded)) {
+        line.setAttribute('aria-expanded', String(expanded));
+        const chevron = line.querySelector('.chevron');
+        chevron?.classList.toggle('codicon-chevron-down', expanded);
+        chevron?.classList.toggle('codicon-chevron-right', !expanded);
+      }
+      const tip = `${text} (${expanded ? 'hide' : 'show'} the tool calls)`;
+      if (tooltipOf(line) !== tip) line.title = tip;
+    } else {
+      line.removeAttribute('role');
+      line.removeAttribute('tabindex');
+      line.removeAttribute('aria-expanded');
+      delete line.dataset['tooltip'];
+      if (line.title !== text) line.title = text;
     }
-    const tip = `${text} (${expanded ? 'hide' : 'show'} the tool calls)`;
-    if (tooltipOf(line) !== tip) line.title = tip;
     if (first.previousElementSibling !== line) first.before(line);
   }
   for (const [id, line] of groupLines) {
@@ -1574,10 +1590,11 @@ function permissionFit(el: HTMLElement): RenderedItem['permissionFit'] {
   const title = card?.querySelector<HTMLElement>('.request-title');
   const outcome = card?.querySelector<HTMLElement>('.outcome');
   if (!card || !title || !outcome) return undefined;
+  const right = card.getBoundingClientRect().right + 0.5;
   return {
     titleWidth: title.getBoundingClientRect().width,
-    outcomeInside:
-      outcome.getBoundingClientRect().right <= card.getBoundingClientRect().right + 0.5,
+    titleInside: title.getBoundingClientRect().right <= right,
+    outcomeInside: outcome.getBoundingClientRect().right <= right,
     outcomeTruncated: outcome.scrollWidth > outcome.clientWidth,
     outcomeTooltip: outcome.title,
   };
@@ -1627,13 +1644,18 @@ function renderedTheme(): RenderedTheme {
 function renderedToolGroups(): RenderedToolGroup[] {
   return [...list.querySelectorAll<HTMLElement>(':scope > .tool-group')].map((line) => {
     const text = line.querySelector<HTMLElement>('.tool-group-text');
+    const chevron = line.querySelector('.chevron');
     return {
       text: line.dataset['text'] ?? '',
       running: line.dataset['state'] === 'running',
+      interactive: line.getAttribute('role') === 'button',
       expanded: line.getAttribute('aria-expanded') === 'true',
-      chevron: line.querySelector('.chevron')?.classList.contains('codicon-chevron-down')
-        ? 'down'
-        : 'right',
+      chevron: !chevron
+        ? 'none'
+        : chevron.classList.contains('codicon-chevron-down')
+          ? 'down'
+          : 'right',
+      tooltip: tooltipOf(line),
       builds: Number(line.dataset['builds'] ?? 0),
       // One line, cut with an ellipsis rather than wrapped.
       oneLine:

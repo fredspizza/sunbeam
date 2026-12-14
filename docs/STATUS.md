@@ -487,6 +487,10 @@ Branch: `feature/162-permission-tool-cards`. The scope grew from "collapse answe
 - Review fix: the outcome is the agent's option label and can be long. On one line it is cut with an ellipsis,
   takes at most half the line and shows in full on hover (and wraps when the card is open). The title keeps a
   3em minimum, so a long label can no longer squeeze it to nothing or push the outcome past the card's edge.
+- Review fixes (second pass): check `outcome !== undefined` in both grouping and rendering with an `Answered`
+  fallback when an agent's option name is empty; apply `min-width: 0` and `overflow-wrap: anywhere` to the expanded
+  title and outcome so unbroken strings stay inside the card; render a non-interactive status line (no chevron,
+  button role or toggle tooltip) when a group has no foldable cards (e.g. a pending-only permission run).
 - **Tests:** unit tests in `toolGroups.test.ts`. The integration suite `chatToolCalls.test.ts` covers the
   pending card staying visible, the count, folding, the compact card, its style, expand/collapse and the open state
   surviving a re-render. `chat.test.ts` now expects the answered card in tool style and the pending one in
