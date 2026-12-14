@@ -1,7 +1,7 @@
 /**
- * Delegate sessions in the Sessions panel (#29): a delegate is a session of its own, shown in a Delegates node under
- * the session that started it (its caller). A delegate whose caller is no longer in the store, or whose caller's row
- * is hidden, shows at the root like any session. VS Code-free.
+ * Delegate sessions in the Sessions panel (#29): a delegate is a session of its own, shown as a direct child of the
+ * row of the session that started it (its caller), after its subagent rows (#215). A delegate whose caller is no
+ * longer in the store, or whose caller's row is hidden, shows at the root like any session. VS Code-free.
  */
 import { type SessionStore } from '../model/SessionStore';
 import { delegateOf, type DelegateTurnState, type SessionLive } from '../model/types';

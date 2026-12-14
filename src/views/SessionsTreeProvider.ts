@@ -64,8 +64,8 @@ export const TEMPORARY_GROUP = 'temporary';
 export const COPY_SESSION_ID = 'sunbeam.copySessionId';
 
 /**
- * Top-level sessions with their Subagents and Delegates nodes (overview §6.1, #103, #29; settings are in Session
- * Info, #203). Reads only from `SessionStore`. Elements are
+ * Top-level sessions with their subagent and delegate rows as direct children (overview §6.1, #103, #29, #215;
+ * settings are in Session Info, #203). Reads only from `SessionStore`. Elements are
  * cached so their identity is stable (needed for `reveal` and targeted refreshes); `TreeItem.id`s are stable
  * so expansion state survives refreshes.
  */

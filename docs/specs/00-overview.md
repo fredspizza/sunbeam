@@ -237,8 +237,8 @@ them). Temporary sessions are never reconnected and raise no attention signals (
 covers them.
 
 **Delegates** (#29): a delegate session (a task the caller handed to another harness, §6.3) is not a root row while
-its caller exists: it is listed, oldest first, in a **Delegates** node (codicon `git-pull-request-go-to-changes`,
-expanded, description = count and "· N working") under its caller, after Subagents. Row: the session row
+its caller exists: its row is a direct child of the caller's row, after the caller's subagent rows, oldest first
+(#215). Row: the session row
 with `· <last turn>` (starting, working, finished, failed, cancelled, interrupted by a reload) after harness and
 model; its settings show read-only in Session Info (only the caller changes it; §6.2, #203). Context menu: Open
 Chat, Cancel Turn (inline too, while active),
