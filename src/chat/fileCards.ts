@@ -99,16 +99,24 @@ function isFileReference(uri: string): boolean {
  */
 function localPath(uri: string): string | undefined {
   if (NETWORK_PATH.test(uri)) return undefined;
-  if (path.isAbsolute(uri)) return uri;
+  if (path.isAbsolute(uri)) return normalizedLocal(uri);
   if (!/^file:/i.test(uri)) return undefined;
   try {
     const host = new URL(uri).hostname.toLowerCase();
     if (host && host !== 'localhost') return undefined;
-    const file = fileURLToPath(uri);
-    return NETWORK_PATH.test(file) ? undefined : file;
+    return normalizedLocal(fileURLToPath(uri));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A local path without `.`/`..` segments, the one every check and file-system call uses (#209 review): the roots
+ * check normalizes, but the file system walks `/net/host/../../repo/x` through the network mount first.
+ */
+function normalizedLocal(file: string): string | undefined {
+  const normal = path.normalize(file);
+  return NETWORK_PATH.test(file) || NETWORK_PATH.test(normal) ? undefined : normal;
 }
 
 /** A URI as a source: a local file, an http(s) link, or another link that can only be copied. */

@@ -563,6 +563,12 @@ folders are checked only after the user acts on the card.
   - Paths inside the roots are stat-ed as before, also when a symlink there leads elsewhere; the agent can reach
     such a target itself, and opening re-checks with symlinks resolved.
   - Tool-call title links (#24) already filter candidates to the roots before checking; unchanged.
+- **Review fixes (same PR):**
+  - `localPath` normalizes absolute paths (and converted `file:` URIs), and that path is the card's: the roots check
+    normalized, but the file system walked a raw `/net/host/../../repo/x` through the network mount first.
+  - Tests build local paths and `file:` URIs per platform (`path.resolve`, `pathToFileURL`); the mock agent has a
+    `${cwdUri}` variable (the folder as a `file:` URI), used by the `files-v1` scenario instead of
+    `file://${cwd}`, which is not a valid URI on Windows.
 - **Tests:** unit `fileCards.test.ts` (URI and path classification incl. UNC, `file://host`, `file:////host`,
   `\\?\UNC`, a host-named image; no stat outside until marked; the cache's `markChecked`). Integration
   `chatFiles.test.ts`: the `files-v1` scenario adds `file://files-host.invalid/share/remote.png` (a Copy-only link)
