@@ -131,16 +131,28 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
     assert.match(chatText(none.id), /Earlier history from local cache/);
     assert.match(chatText(none.id), /live answer/);
 
-    // The Session Info panel shows a warning row instead of git sections for the missing folder.
+    // Session Info flags the missing folder on its Working Directory row, without a branch row (#203).
     await api.sessionsPanel.select(missing.id);
     await waitFor(() => api.selection.sessionId === missing.id, 3000, 'selected');
     const top = await api.infoPanel.provider.getChildren();
-    const warning = top.find(
-      (e): e is Extract<InfoElement, { type: 'warning' }> => e.type === 'warning',
+    const environment = top.find(
+      (e): e is Extract<InfoElement, { type: 'section' }> =>
+        e.type === 'section' && e.section === 'environment',
     );
-    assert.ok(warning, 'warning row');
-    assert.match(warning.message, /Working directory not found/);
-    assert.ok(!top.some((e) => e.type === 'section' && e.section === 'branch'));
+    assert.ok(environment, 'Environment section');
+    const envRows = await api.infoPanel.provider.getChildren(environment);
+    assert.deepEqual(
+      envRows.map((e) => e.type),
+      ['directory'],
+      'the working directory, no branch row',
+    );
+    const cwdItem = await api.infoPanel.provider.getTreeItem(envRows[0]!);
+    assert.equal(cwdItem.description, 'not found');
+    assert.match(cwdItem.tooltip as string, /Working Directory not found/);
+    assert.equal(
+      cwdItem.iconPath instanceof vscode.ThemeIcon ? cwdItem.iconPath.id : undefined,
+      'warning',
+    );
   });
 
   test('crash mid-turn: banner, cancelled card, Reconnect from the chat', async () => {

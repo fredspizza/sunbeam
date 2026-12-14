@@ -49,8 +49,8 @@ import { WorktreeCleanup, type CleanupResult } from './WorktreeCleanup';
 import { type Prompter } from './Prompter';
 import { type SelectionService } from './SelectionService';
 import { configPickItems, harnessName, sessionTitle, type PickItem } from './sessionPresentation';
+import { CHANGE_SETTING, type InfoElement } from './InfoTreeProvider';
 import {
-  CHANGE_SETTING,
   COPY_SESSION_ID,
   INTERNAL_CLICK,
   SessionsTreeProvider,
@@ -92,7 +92,8 @@ export interface SessionsPanelDeps {
 }
 
 /** A command argument: a tree element (menus), a session id (internal calls) or nothing (palette, keys). */
-type SessionArg = SessionsElement | string | undefined;
+/** A Sessions row, a Session Info row (Settings and Environment rows, #203), a node id, or nothing. */
+type SessionArg = SessionsElement | InfoElement | string | undefined;
 
 /** The primary-side-bar Sessions Panel (phase 3): tree view, selection, click routing and commands. */
 export class SessionsPanel implements vscode.Disposable {
@@ -317,6 +318,7 @@ export class SessionsPanel implements vscode.Disposable {
 
   private sessionId(arg: SessionArg): string | undefined {
     if (typeof arg === 'string') return arg;
+    if (arg && 'nodeId' in arg) return arg.nodeId;
     if (arg) return arg.type === 'group' ? undefined : arg.sessionId;
     const selected = this.treeView.selection[0];
     return (
@@ -326,7 +328,7 @@ export class SessionsPanel implements vscode.Disposable {
   }
 
   /**
-   * A session or subagent (#103): the row's node (rows inside one, such as Config, resolve to it); without an
+   * A session or subagent (#103): the row's node (Session Info rows resolve to their node); without an
    * argument (palette, Enter) the node the Info Panel shows, i.e. the selected row's.
    */
   private nodeId(arg: SessionArg): string | undefined {
@@ -341,6 +343,15 @@ export class SessionsPanel implements vscode.Disposable {
     const session = id ? this.deps.store.getSession(id) : undefined;
     if (!session) void vscode.window.showInformationMessage('Select a session first.');
     return session;
+  }
+
+  /**
+   * The folder a working-directory action targets: a Session Info directory row's own path (the working
+   * directory or an additional directory, #203; a subagent's is inherited), else the session's working directory.
+   */
+  private directory(arg: SessionArg): string | undefined {
+    if (typeof arg === 'object' && arg.type === 'directory') return arg.path;
+    return this.session(arg)?.record.cwd;
   }
 
   /** Runs a session action, reporting failures as a toast and in the log. */
@@ -558,28 +569,21 @@ export class SessionsPanel implements vscode.Disposable {
       if (confirmed) await this.run('Delete', () => temporary.delete(session.id));
     });
     register('sunbeam.revealWorkingDirectory', async (arg: SessionArg) => {
-      const session = this.session(arg);
-      if (session) {
-        await vscode.commands.executeCommand(
-          'revealInExplorer',
-          vscode.Uri.file(session.record.cwd),
-        );
-      }
+      const dir = this.directory(arg);
+      if (dir) await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(dir));
     });
     register('sunbeam.openWorkingDirectoryInNewWindow', async (arg: SessionArg) => {
-      const session = this.session(arg);
-      if (session) {
-        await vscode.commands.executeCommand(
-          'vscode.openFolder',
-          vscode.Uri.file(session.record.cwd),
-          { forceNewWindow: true },
-        );
+      const dir = this.directory(arg);
+      if (dir) {
+        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(dir), {
+          forceNewWindow: true,
+        });
       }
     });
     register('sunbeam.copyWorkingDirectory', async (arg: SessionArg) => {
-      const session = this.session(arg);
-      if (!session) return;
-      await vscode.env.clipboard.writeText(session.record.cwd);
+      const dir = this.directory(arg);
+      if (!dir) return;
+      await vscode.env.clipboard.writeText(dir);
       vscode.window.setStatusBarMessage('Copied', 2000);
     });
     register('sunbeam.openSessionProtocolLog', async (arg: SessionArg) => {

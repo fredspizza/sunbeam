@@ -121,3 +121,30 @@ export function breadcrumb(
 ): string {
   return path.map((id) => truncate(store.get(id) ? title(id) : id, 24)).join(' › ');
 }
+
+/** A directory row in the Environment section (#203): the working directory or an additional directory. */
+export interface DirectoryRow {
+  label: string;
+  description: string;
+  tooltip: string;
+  icon: 'folder' | 'warning';
+}
+
+/**
+ * The Working Directory and additional-directory rows (#203): the path as the label; a missing folder shows a
+ * warning icon and "not found" (it replaces the old warning row above the sections).
+ */
+export function directoryRow(
+  dir: string,
+  role: 'cwd' | 'additional',
+  exists: boolean,
+): DirectoryRow {
+  const name = role === 'cwd' ? 'Working Directory' : 'Additional Directory';
+  const kind = role === 'cwd' ? '' : 'additional';
+  return {
+    label: dir,
+    description: exists ? kind : kind ? `${kind} · not found` : 'not found',
+    tooltip: exists ? `${name}: ${dir}` : `${name} not found: ${dir}`,
+    icon: exists ? 'folder' : 'warning',
+  };
+}

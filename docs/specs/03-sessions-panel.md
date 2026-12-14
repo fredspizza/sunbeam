@@ -28,7 +28,9 @@ per-session commands.
   variants (use `aggregateState` so a parent shows a child's
   `requires_action`), label = title fallback chain, description = `<harness> · <Model> (<Effort>)` (#98; omit parts
   that are unknown), tooltip = `MarkdownString` with all collapsed + expanded fields.
-- **Expanded children** in this order (#36): Working Directory, Model, Mode, Context,
+- **Expanded children** (superseded by #203: the field rows moved to the Session Info Panel's Environment and
+  Settings sections, spec 04 §2, and the Sessions panel no longer has a Config node) in this order (#36):
+  Working Directory, Model, Mode, Context,
   Other Settings (only if any). #98: no Thought Level row (the effort is part of the Model row), and the first
   four rows show an icon and their value instead of their name. Rows for categories the agent doesn't expose
   are omitted. There is no Session ID row (Copy Session ID stays in the session context menu and the ID in the
@@ -36,7 +38,7 @@ per-session commands.
   child has a distinct `contextValue` (e.g. `sunbeam.field.model`).
 - Context (was "Usage") formatting: `used/size` in k/M with percentage; cost formatted with `Intl.NumberFormat`
   using the reported currency (non-ISO units like `credits` shown as `<amount> credits`).
-- `resourceUri` on the Working Directory row so it gets a folder icon.
+- `resourceUri` on the Working Directory row so it gets a folder icon (replaced by a `folder` codicon, #100).
 - Use stable `TreeItem.id`s so expansion state survives refreshes; refresh only changed elements.
 
 ### 3. Click routing (`ClickRouter`)
@@ -51,6 +53,9 @@ per-session commands.
 - Keyboard: Enter on a focused session = open chat (keybinding with `when: focusedView == sunbeam.sessions`).
 
 ### 4. Field interactions
+
+Since #203 these rows live in Session Info (Environment: Working Directory and additional directories; Settings:
+the rest); the interactions below are unchanged, and their menus target `view == sunbeam.info`.
 
 - Working Directory row: context menu Reveal in Explorer (`revealInExplorer`), Open in New Window
   (`vscode.openFolder` with `forceNewWindow`), Copy Path.

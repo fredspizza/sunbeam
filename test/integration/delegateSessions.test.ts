@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { delegateOf } from '../../src/model/types';
 import { waitFor } from '../support/fakes';
+import { infoRows, infoSection, settingsRows } from '../support/infoTree';
 import { mockLaunch } from '../support/mockAgent';
 import { ScriptedPrompter } from '../support/prompter';
 
@@ -106,8 +107,24 @@ suite('Delegate sessions (integration, #29)', function () {
     assert.match(String(row.contextValue), /^sunbeam\.delegateSession\b/);
     assert.match(String(row.description), /^Mock Delegate · finished$/);
     assert.ok(
-      !provider.getChildren(provider.sessionElement(delegateId)).some((e) => e.type === 'config'),
-      "no Config: its settings are not the user's to change",
+      !provider
+        .getChildren(provider.sessionElement(delegateId))
+        .some((e) => e.type !== 'subagents'),
+      'no Config node (#203: settings are in Session Info)',
+    );
+    // Session Info shows its settings read-only (#203): they are not the user's to change (#29).
+    api.store.flush();
+    for (const { item } of await settingsRows(api.infoPanel.provider, delegateId)) {
+      assert.match(String(item.contextValue), /^sunbeam\.readOnlyField\./);
+      assert.equal(item.command, undefined, 'no Change QuickPick');
+    }
+    const environment = await infoRows(
+      api.infoPanel.provider,
+      infoSection(delegateId, 'environment'),
+    );
+    assert.ok(
+      environment.some((r) => r.element.type === 'directory' && r.element.role === 'cwd'),
+      'its working directory under Environment',
     );
     // Reveal works through getParent: the caller's row expands to the delegate.
     await api.sessionsPanel.treeView.reveal(provider.sessionElement(delegateId), { select: true });

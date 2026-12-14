@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
+import { settingsRows } from '../support/infoTree';
 import { mockLaunch } from '../support/mockAgent';
 import { ScriptedPrompter } from '../support/prompter';
 
@@ -9,7 +10,7 @@ const EXTENSION_ID = 'soliscode.sunbeam';
 
 /**
  * #37: Model, Thought Level and Mode in the chat header. A change made in the chat, or reported by the agent,
- * shows in both the chat header and the Sessions panel rows.
+ * shows in both the chat header and the Session Info Settings rows (#203).
  */
 suite('Chat header settings (integration)', function () {
   this.timeout(60_000);
@@ -19,16 +20,14 @@ suite('Chat header settings (integration)', function () {
   const prompter = new ScriptedPrompter();
   const config = () => vscode.workspace.getConfiguration('sunbeam');
   const rendered = () => api.chat.rendered(sessionId);
-  const provider = () => api.sessionsPanel.provider;
-  /** The Sessions panel's Model and Mode rows, as `Name: value` (#98: the effort is part of the Model row). */
-  const panelRows = () => {
+  /** Session Info's Model and Mode rows, as `Name: value` (#98: the effort is part of the Model row; #203). */
+  const panelRows = async () => {
     api.store.flush();
-    return provider()
-      .getChildren(provider().configElement(sessionId))
-      .map((e) => provider().getTreeItem(e).accessibilityInformation?.label ?? '')
+    return (await settingsRows(api.infoPanel.provider, sessionId))
+      .map((r) => r.item.accessibilityInformation?.label ?? '')
       .filter((label) => /^(Model|Mode): /.test(label));
   };
-  /** The chat header's `Model`, `Thought Level`, `Mode` as the Sessions panel shows them. */
+  /** The chat header's `Model`, `Thought Level`, `Mode` as Session Info shows them. */
   const asPanel = (chat: string[]) => {
     const value = (name: string) =>
       chat.find((c) => c.startsWith(`${name}: `))?.slice(name.length + 2);
@@ -38,7 +37,7 @@ suite('Chat header settings (integration)', function () {
 
   async function both(expected: string[], what: string): Promise<void> {
     await waitFor(() => chatSettings() === expected.join(' | '), 10_000, `chat: ${what}`);
-    assert.deepEqual(panelRows(), asPanel(expected), `Sessions panel: ${what}`);
+    assert.deepEqual(await panelRows(), asPanel(expected), `Session Info: ${what}`);
   }
 
   suiteSetup(async () => {
@@ -74,7 +73,7 @@ suite('Chat header settings (integration)', function () {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 
-  test('the header shows the values in use, like the Sessions panel', async () => {
+  test('the header shows the values in use, like Session Info', async () => {
     await both(['Model: Opus 5.5', 'Thought Level: High', 'Mode: Ask'], 'initial values');
   });
 

@@ -326,15 +326,17 @@ export function fieldRows(
   session: SessionNode,
   locale?: string,
   inherited?: InheritedFields,
+  readOnly: boolean = session.kind === 'subagent',
 ): FieldRow[] {
   const sub = session.kind === 'subagent';
   const cwd = sub ? (inherited?.cwd ?? session.cwd ?? '') : session.record.cwd;
   const dirs = sub
     ? (inherited?.additionalDirectories ?? session.additionalDirectories ?? [])
     : session.record.additionalDirectories;
-  // Subagent rows are read-only (#103): their own context values, so no Change… menus apply.
+  // Read-only rows (subagents #103, delegate and temporary sessions #203): their own context values, so no
+  // Change… menus apply.
   const context = (field: string) =>
-    sub ? `sunbeam.subagentField.${field}` : `sunbeam.field.${field}`;
+    readOnly ? `sunbeam.readOnlyField.${field}` : `sunbeam.field.${field}`;
   const rows: FieldRow[] = [];
   if (cwd) {
     rows.push({
@@ -356,7 +358,7 @@ export function fieldRows(
       icon: 'hubot',
       tooltip: [configTooltip(model), ...(effort ? [configTooltip(effort)] : [])].join('\n'),
       // `effort`: the row's context menu offers Change Effort… (the effort has no row of its own, #98).
-      contextValue: effort && !sub ? 'sunbeam.field.model effort' : context('model'),
+      contextValue: effort && !readOnly ? 'sunbeam.field.model effort' : context('model'),
       config: model,
     });
   }

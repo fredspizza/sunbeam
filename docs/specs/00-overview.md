@@ -237,24 +237,25 @@ covers them.
 
 **Delegates** (#29): a delegate session (a task the caller handed to another harness, §6.3) is not a root row while
 its caller exists: it is listed, oldest first, in a **Delegates** node (codicon `git-pull-request-go-to-changes`,
-expanded, description = count and "· N working") under its caller, after Config and Subagents. Row: the session row
-with `· <last turn>` (starting, working, finished, failed, cancelled, interrupted by a reload) after harness and model,
-and no Config node (only the caller changes it). Context menu: Open Chat, Cancel Turn (inline too, while active),
+expanded, description = count and "· N working") under its caller, after Subagents. Row: the session row
+with `· <last turn>` (starting, working, finished, failed, cancelled, interrupted by a reload) after harness and
+model; its settings show read-only in Session Info (only the caller changes it; §6.2, #203). Context menu: Open
+Chat, Cancel Turn (inline too, while active),
 Close Session (while connected), Copy Session ID, Reveal Working Directory, Open Protocol Log. No Rename, Archive,
 Group, Reconnect or drag and drop; Archive All Idle and Close All skip delegates. A delegate whose caller was
 removed, or whose caller's row is hidden (archived toggle, filter), shows at the root like any session. Delegates
 raise the usual attention signals (§8); their cost is never added to the caller's.
 
-**Expanded children** (#103): a **Config** node (codicon `settings-gear`, collapsed) with the field rows below, and
-a **Subagents** node (codicon `type-hierarchy-sub`, expanded, description = count) shown only when the session has
-subagents.
+**Expanded children** (#103, #203): a **Subagents** node (codicon `type-hierarchy-sub`, expanded, description =
+count) shown only when the session has subagents, then the Delegates node. The settings and working directory are in
+the Session Info Panel (Environment and Settings sections, §6.2; the Config node was removed in #203).
 
 **Subagents** (#103): one row per direct child, built like a session row: status icon (§6.4), title (short id without
 one), description `worktree · <role>` (plain words), tooltip with parent, id, working directory, state, stop reason,
-error and role. Each subagent row has its own Config (the fields it reports: Model, Mode, Context, Other settings; the
-Working directory inherited per §3.5 when not reported) and, when it has
-children, its own Subagents node, to any depth. Rows without data are hidden. A subagent's Config rows are
-**read-only** (§3.5: no `set_config_option` for a child). Click on a subagent row: open or reveal its read-only chat
+error and role. When it has children, a subagent row has its own Subagents node, to any depth. Its settings (the
+fields it reports) and working directory (inherited per §3.5 when not reported) show in Session Info when
+drilled in; its settings are **read-only** (§3.5: no `set_config_option` for a child). Click on a subagent row:
+open or reveal its read-only chat
 tab and point the Session Info Panel at it (drill-in, §6.2); double click also focuses the chat. Context menu: Open
 Chat, Show in Session Info (inline for worktree subagents), Cancel Subagent (inline too; only while it runs or waits
 for input and `capabilities.cancel`), Remove Subagent (codicon `close`, inline too; only once finished), Copy Session
@@ -267,22 +268,20 @@ transcript. The Subagents count uses the remaining rows; the node disappears whe
 that runs again reappears. An Info Panel drilled into it pops back to the nearest visible ancestor. Subagents have no
 Context row: Claude Agent sends `usage_update` only for the parent session.
 
-**Config rows** (same info stays on the parent row):
+**Settings rows** (Session Info's Settings section, §6.2, #203; the same info stays on the session row):
 
-- In this order (#36): `Working directory` (reveal in Explorer / open in new window via menu), `Model`,
-  `Mode`, `Context`, `Other settings` (config options, then an `Agent Instructions` row: On / Not supported by
-  agent / Off, the text in the tooltip, click opens the setting; #55). No Session ID row (Copy Session ID is in the
-  context menu).
-- #98: the first four show an icon and their value instead of their name: codicons `folder` + path, `hubot` +
+- In this order (#36): `Model`, `Mode`, `Context`, `Other settings` (config options, then an `Agent Instructions`
+  row: On / Not supported by agent / Off, the text in the tooltip, click opens the setting; #55). No Session ID row
+  (Copy Session ID is in the context menu). The working directory is in the Environment section.
+- #98: the first three show an icon and their value instead of their name: codicons `hubot` +
   `Model (Effort)` (the same robot for every agent, #99), `play` + mode, `pie-chart` + context. Other Settings
-  (`settings-gear`) keeps its name: every row has a codicon so all sessions'
-  rows line up (#100). No `resourceUri` on Working Directory (it would turn the folder into the file icon
-  theme's). The name stays in the
+  (`settings-gear`) keeps its name: every row has a codicon so all rows line up (#100). The name stays in the
   tooltip and the accessibility label.
 - `Model` and `Mode` — one row each, shown only if the agent exposes that category (or
   legacy modes for Mode). Model shows the model in use: a `default` choice whose description names a
   model (Claude Agent) shows that name. Click → QuickPick to change it
-  (`session/set_config_option`, or `session/set_mode` for legacy modes). Read-only for subagents.
+  (`session/set_config_option`, or `session/set_mode` for legacy modes). Read-only for subagents, delegate and
+  temporary sessions (`sunbeam.readOnlyField.*` context values, no click; #103, #203).
   The effort has no row of its own (#98): the Model row's context menu has Change Effort….
 - `Context` row: `53k / 200k (27%)` + cost `$0.045` if reported; tooltip shows raw numbers.
   Unknown cost shows `—`, never `$0`.
@@ -303,14 +302,23 @@ the last `/clear` on; picking a match opens its chat scrolled to it.
 ### 6.2 Session Info Panel (secondary side bar, TreeView `sunbeam.info`)
 
 Shows the selected session — or, after drill-in, a subagent. Subagents themselves are listed in the Sessions Panel
-(§6.1, #103); selecting one there drills in. Sections (collapsible root nodes):
+(§6.1, #103); selecting one there drills in. Sections (collapsible root nodes, expanded):
 
-1. **Branch** — `⎇ feature/x  (base: main)`. The base is the ref the merge-base is computed against
-   (§7: the recorded base, its upstream while on the base branch, or the default branch once the base is gone);
-   `origin/HEAD` is shown as the
-   branch it points to. Click → branch graph (D8). Context: Open All Changes
-   (multi-diff vs merge-base), Open in Built-in Graph, Copy Branch Name. Hidden if not a git repo.
-2. **Plan** — the current plans: the plan document and the checklist the agent sent or changed last, live
+1. **Environment** (#203; was Branch) — shown whenever the node has a working directory (inherited for subagents):
+   - Branch row `⎇ feature/x  (base: main)`, only when the folder exists and is in a git repository. The base is the
+     ref the merge-base is computed against
+     (§7: the recorded base, its upstream while on the base branch, or the default branch once the base is gone);
+     `origin/HEAD` is shown as the
+     branch it points to. Click → branch graph (D8). Context: Open All Changes
+     (multi-diff vs merge-base), Open in Built-in Graph, Copy Branch Name.
+   - Working Directory row (`folder` + path; no `resourceUri`, which would turn the folder into the file icon
+     theme's, #100). Context: Reveal in Explorer, Open in New Window, Copy Path.
+   - One row per additional directory (`folder` + path, description `additional`), with the same actions.
+   - A missing folder shows on its own row: `warning` icon, description `not found` (this replaced the warning row
+     above the sections).
+2. **Settings** (#203; was the Sessions Panel's Config node) — the Settings rows of §6.1. Hidden when the agent
+   reports none. Read-only (description `read-only`) for subagents, delegate and temporary sessions.
+3. **Plan** — the current plans: the plan document and the checklist the agent sent or changed last, live
    (a new plan replaces only the plan of its kind, so both show together, #49; a `/clear` prompt and any
    reconnect empty the section; replayed or cached plans are not shown, the chat keeps them). `items` plans:
    one row per entry (entries added after every earlier one was completed start a new checklist, and the
@@ -320,15 +328,15 @@ Shows the selected session — or, after drill-in, a subagent. Subagents themsel
    document (`sunbeam-plan:` URI). Empty plans hidden. `plan_removed` hides it. A plan-mode
    plan awaiting approval (an open `switch_mode` tool call with `rawInput.plan`) shows first as a
    "Proposed plan" (#31).
-3. **Modified Files** — default: files the agent changed in the current session run (emptied by
+4. **Modified Files** — default: files the agent changed in the current session run (emptied by
    `/clear` and by any reconnect), relative to session `cwd`, with the Source Control status letter
    (staged and unstaged changes vs HEAD, untracked = U; none when clean) as decoration
    (`FileDecorationProvider`) and `resourceUri` so file icons/themes apply. Click → diff vs merge-base.
    Context: Open File, Open Changes vs HEAD, Reveal in Explorer, Reveal in Source Control, Copy Path, Copy Relative Path.
    Section title toggle: "Show all branch changes" (git-derived list).
 
-**Drill-in:** selecting a subagent in the Sessions Panel re-roots the panel on it (same three sections, using the
-subagent's cwd/branch/plans/files), with every ancestor on the drill stack. View `description` shows a breadcrumb
+**Drill-in:** selecting a subagent in the Sessions Panel re-roots the panel on it (same sections, using the
+subagent's cwd/branch/settings/plans/files), with every ancestor on the drill stack. View `description` shows a breadcrumb
 (`parent › child`). A view title **Back** action (`arrow-left`, only when context key `sunbeam.info.drilled` is true)
 pops one level. Selecting a session in the Sessions Panel resets the drill stack.
 

@@ -9,20 +9,15 @@ import {
   nestedDelegate,
 } from './delegatePresentation';
 import {
-  agentInstructionsRow,
-  fieldRows,
   subagentFinished,
   subagentRow,
-  type InheritedFields,
   harnessName,
-  otherSettings,
   sessionContextValue,
   sessionDescription,
   sessionTitle,
   sessionTooltipLines,
   statusIconFile,
   statusOf,
-  type FieldKind,
   type StatusPresentation,
 } from './sessionPresentation';
 import { orderSessions } from './sessionOrder';
@@ -52,18 +47,12 @@ import {
 export type SessionsElement =
   | { type: 'group'; key: string }
   | { type: 'session'; sessionId: string }
-  /** The Config node (#103): the node's field rows. */
-  | { type: 'config'; sessionId: string }
   /** The Subagents node (#103): the node's direct children. */
   | { type: 'subagents'; sessionId: string }
   /** The Delegates node (#29): sessions this one started on other harnesses; `sessionId` is the caller's. */
   | { type: 'delegates'; sessionId: string }
   /** A subagent row; `sessionId` is the subagent's own id. */
-  | { type: 'subagent'; sessionId: string }
-  | { type: 'field'; sessionId: string; field: FieldKind }
-  | { type: 'otherOption'; sessionId: string; optionId: string }
-  /** The Agent Instructions row under Other Settings (#55). */
-  | { type: 'agentInstructions'; sessionId: string };
+  | { type: 'subagent'; sessionId: string };
 
 /** Keys whose change can reorder, add, hide or restyle top-level rows. */
 const ROOT_KEYS: ReadonlySet<ChangeKey> = new Set([
@@ -77,11 +66,11 @@ const ROOT_KEYS: ReadonlySet<ChangeKey> = new Set([
 export const INTERNAL_CLICK = 'sunbeam.internal.click';
 /** The key of the Temporary group (#134), shown last whatever the grouping. */
 export const TEMPORARY_GROUP = 'temporary';
-export const CHANGE_SETTING = 'sunbeam.changeSetting';
 export const COPY_SESSION_ID = 'sunbeam.copySessionId';
 
 /**
- * Top-level sessions with their Config and Subagents nodes (overview §6.1, #103). Reads only from `SessionStore`. Elements are
+ * Top-level sessions with their Subagents and Delegates nodes (overview §6.1, #103, #29; settings are in Session
+ * Info, #203). Reads only from `SessionStore`. Elements are
  * cached so their identity is stable (needed for `reveal` and targeted refreshes); `TreeItem.id`s are stable
  * so expansion state survives refreshes.
  */
@@ -266,32 +255,12 @@ export class SessionsTreeProvider
     return this.element(`a:${id}`, () => ({ type: 'subagent', sessionId: id }));
   }
 
-  configElement(id: string): SessionsElement {
-    return this.element(`c:${id}`, () => ({ type: 'config', sessionId: id }));
-  }
-
   subagentsElement(id: string): SessionsElement {
     return this.element(`n:${id}`, () => ({ type: 'subagents', sessionId: id }));
   }
 
   delegatesElement(id: string): SessionsElement {
     return this.element(`d:${id}`, () => ({ type: 'delegates', sessionId: id }));
-  }
-
-  private fieldElement(sessionId: string, field: FieldKind): SessionsElement {
-    return this.element(`f:${sessionId}:${field}`, () => ({ type: 'field', sessionId, field }));
-  }
-
-  private optionElement(sessionId: string, optionId: string): SessionsElement {
-    return this.element(`o:${sessionId}:${optionId}`, () => ({
-      type: 'otherOption',
-      sessionId,
-      optionId,
-    }));
-  }
-
-  private agentInstructionsElement(sessionId: string): SessionsElement {
-    return this.element(`i:${sessionId}`, () => ({ type: 'agentInstructions', sessionId }));
   }
 
   /** Top-level sessions after the archived toggle and the filter, in the manual order (#98). */
@@ -371,48 +340,16 @@ export class SessionsTreeProvider
         // Temporary sessions (#134) are single rows.
         if (node.kind === 'session' && isTemporary(node)) return [];
         return [
-          // A delegate's settings are not the user's to change (#29): only its caller prompts it.
-          ...(this.fields(node).length && !(node.kind === 'session' && delegateOf(node.record))
-            ? [this.configElement(node.id)]
-            : []),
           ...(this.shownChildren(node.id).length ? [this.subagentsElement(node.id)] : []),
           ...(node.kind === 'session' && delegatesUnder(this.store, node.id).length
             ? [this.delegatesElement(node.id)]
             : []),
         ];
-      case 'config':
-        return this.fields(node).map((r) => this.fieldElement(node.id, r.field));
       case 'subagents':
         return this.shownChildren(node.id).map((c) => this.subagentElement(c.id));
       case 'delegates':
         return delegatesUnder(this.store, node.id).map((d) => this.sessionElement(d.id));
-      case 'field': {
-        if (element.field === 'other') {
-          return [
-            ...otherSettings(node).map((o) => this.optionElement(node.id, o.option.id)),
-            ...(agentInstructionsRow(node) ? [this.agentInstructionsElement(node.id)] : []),
-          ];
-        }
-        return [];
-      }
-      case 'otherOption':
-      case 'agentInstructions':
-        return [];
     }
-  }
-
-  /** What a subagent inherits: effective working directories (#103). */
-  private inherited(node: SessionNode): InheritedFields | undefined {
-    if (node.kind === 'session') return undefined;
-    const roots = this.store.effectiveRoots(node.id);
-    return {
-      cwd: roots?.cwd ?? '',
-      additionalDirectories: roots?.additionalDirectories ?? [],
-    };
-  }
-
-  private fields(node: SessionNode) {
-    return fieldRows(node, this.locale, this.inherited(node));
   }
 
   getParent(element: SessionsElement): SessionsElement | undefined {
@@ -428,10 +365,7 @@ export class SessionsTreeProvider
       const node = this.store.get(element.sessionId);
       return node?.kind === 'subagent' ? this.subagentsElement(node.parentId) : undefined;
     }
-    if (element.type === 'config' || element.type === 'subagents' || element.type === 'delegates')
-      return this.nodeElement(element.sessionId);
-    if (element.type === 'field') return this.configElement(element.sessionId);
-    return this.fieldElement(element.sessionId, 'other');
+    return this.nodeElement(element.sessionId);
   }
 
   getTreeItem(element: SessionsElement): vscode.TreeItem {
@@ -444,28 +378,11 @@ export class SessionsTreeProvider
         return isTemporary(node) ? this.temporaryItem(node) : this.sessionItem(node);
       case 'subagent':
         return this.subagentItem(node);
-      case 'config':
-        return this.configItem(node);
       case 'subagents':
         return this.subagentsItem(node);
       case 'delegates':
         return this.delegatesItem(node);
-      case 'field':
-        return this.fieldItem(node, element.field);
-      case 'otherOption':
-        return this.optionItem(node, element.optionId);
-      case 'agentInstructions':
-        return this.agentInstructionsItem(node);
     }
-  }
-
-  private configItem(node: SessionNode): vscode.TreeItem {
-    const item = new vscode.TreeItem('Config', vscode.TreeItemCollapsibleState.Collapsed);
-    item.id = `config:${node.id}`;
-    item.iconPath = new vscode.ThemeIcon('settings-gear');
-    item.tooltip = node.kind === 'subagent' ? 'Settings (read-only for subagents)' : 'Settings';
-    item.contextValue = 'sunbeam.config';
-    return item;
   }
 
   private subagentsItem(node: SessionNode): vscode.TreeItem {
@@ -598,72 +515,6 @@ export class SessionsTreeProvider
       light: vscode.Uri.joinPath(this.extensionUri, files.light),
       dark: vscode.Uri.joinPath(this.extensionUri, files.dark),
     };
-  }
-
-  private fieldItem(session: SessionNode, field: FieldKind): vscode.TreeItem {
-    const row = this.fields(session).find((r) => r.field === field);
-    if (!row) return new vscode.TreeItem('(not available)');
-    const item = new vscode.TreeItem(
-      row.label,
-      field === 'other'
-        ? vscode.TreeItemCollapsibleState.Collapsed
-        : vscode.TreeItemCollapsibleState.None,
-    );
-    item.id = `field:${session.id}:${field}`;
-    if (row.description !== undefined) item.description = row.description;
-    item.tooltip = row.tooltip;
-    item.contextValue = row.contextValue;
-    // No `resourceUri` on the Working Directory row: with one, VS Code takes a `folder` icon from the file icon
-    // theme, and Seti (the default) has no folder icons (#100).
-    item.iconPath = new vscode.ThemeIcon(row.icon);
-    // Rows that show only their value (#98): screen readers still hear the row's name.
-    if (row.label !== row.name)
-      item.accessibilityInformation = { label: `${row.name}: ${row.label}` };
-    // Subagent settings are read-only (#103; ACP forbids set_config_option for a child).
-    if (row.config && session.kind === 'session') {
-      item.command = {
-        command: CHANGE_SETTING,
-        title: 'Change',
-        arguments: [session.id, row.config.option.id],
-      };
-    }
-    return item;
-  }
-
-  private optionItem(session: SessionNode, optionId: string): vscode.TreeItem {
-    const view = otherSettings(session).find((o) => o.option.id === optionId);
-    if (!view) return new vscode.TreeItem('(removed)');
-    const item = new vscode.TreeItem(view.option.name, vscode.TreeItemCollapsibleState.None);
-    item.id = `option:${session.id}:${optionId}`;
-    item.description = view.currentLabel;
-    item.tooltip = view.option.description ?? view.option.name;
-    if (session.kind === 'session') {
-      item.contextValue = 'sunbeam.field.otherOption';
-      item.command = {
-        command: CHANGE_SETTING,
-        title: 'Change',
-        arguments: [session.id, optionId],
-      };
-    } else {
-      item.contextValue = 'sunbeam.subagentField.otherOption';
-    }
-    return item;
-  }
-
-  private agentInstructionsItem(session: SessionNode): vscode.TreeItem {
-    const row = agentInstructionsRow(session);
-    if (!row) return new vscode.TreeItem('(not available)');
-    const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
-    item.id = `instructions:${session.id}`;
-    item.description = row.description;
-    item.tooltip = row.tooltip;
-    item.contextValue = 'sunbeam.field.agentInstructions';
-    item.command = {
-      command: 'workbench.action.openSettings',
-      title: 'Open Setting',
-      arguments: ['sunbeam.agentInstructions'],
-    };
-    return item;
   }
 
   dispose(): void {
