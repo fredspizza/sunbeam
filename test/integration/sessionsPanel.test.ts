@@ -5,7 +5,7 @@ import { type PermissionOutcome } from '../../src/acp/types';
 import { type SunbeamApi } from '../../src/extension';
 import { type SessionsElement } from '../../src/views/SessionsTreeProvider';
 import { MemorySink, ScriptedBroker, waitFor } from '../support/fakes';
-import { settingsRows } from '../support/infoTree';
+import { infoRows, infoSection, settingsRows } from '../support/infoTree';
 import { codiconOf } from '../support/treeIcons';
 import { mockLaunch } from '../support/mockAgent';
 import { FormDriver } from '../support/newSessionForm';
@@ -146,19 +146,19 @@ suite('Sessions panel (integration)', () => {
     const fields = await fieldItems(id);
     assert.deepEqual(
       fields.map((f) => f.label),
-      ['Opus (High)', 'Default', '54k / 200k (27%) · —', 'Other Settings'],
-      '#36, #98, #203: values with icons; the working directory is under Environment',
+      ['Opus (High)', 'Default', 'Other Settings'],
+      '#36, #98, #203, #216: values with icons; the working directory and Context are under Environment',
     );
     assert.deepEqual(
       fields.map((f) =>
         f.iconPath instanceof vscode.ThemeIcon ? f.iconPath.id : typeof f.iconPath,
       ),
-      ['hubot', 'play', 'pie-chart', 'settings-gear'],
+      ['hubot', 'play', 'settings-gear'],
       'codicons on every row, so all sessions line up (#100); robot for every agent (#99)',
     );
     assert.deepEqual(
       fields.map((f) => f.id),
-      ['model', 'mode', 'usage', 'other'].map((k) => `${id}/settings/${k}`),
+      ['model', 'mode', 'other'].map((k) => `${id}/settings/${k}`),
       'stable ids, so expansion survives refreshes',
     );
     assert.deepEqual(
@@ -167,13 +167,27 @@ suite('Sessions panel (integration)', () => {
       'a click opens the Change QuickPick',
     );
     assert.equal(fields[0].contextValue, 'sunbeam.field.model effort', 'Change Effort… applies');
+    const context = (await infoRows(api.infoPanel.provider, infoSection(id, 'environment'))).at(
+      -1,
+    )?.item;
+    assert.equal(context?.label, '54k / 200k (27%) · —', 'Context, last under Environment (#216)');
+    assert.equal(iconId(context), 'pie-chart');
+    assert.equal(context.id, `${id}/environment/context`);
+    const options = await infoRows(api.infoPanel.provider, {
+      type: 'field',
+      nodeId: id,
+      field: 'other',
+    });
+    assert.ok(options.length > 0);
+    for (const o of options)
+      assert.equal(iconId(o.item), 'gear', 'nested rows show an icon (#216)');
     assert.equal(
-      fields[3]?.description,
+      fields[2]?.description,
       '2',
       'Speed and Agent Instructions (#55; this mock does not support them) are under Other Settings',
     );
-    assert.match(fields[3].tooltip as string, /Agent Instructions: Not supported by agent/);
-    assert.equal(fields[3].accessibilityInformation, undefined, 'named rows need no extra label');
+    assert.match(fields[2].tooltip as string, /Agent Instructions: Not supported by agent/);
+    assert.equal(fields[2].accessibilityInformation, undefined, 'named rows need no extra label');
   });
 
   test('changing Model via the QuickPick sends session/set_config_option and the row updates', async () => {

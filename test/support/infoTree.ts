@@ -27,7 +27,7 @@ export async function infoRows(
   return out;
 }
 
-/** The Settings rows of a node (#203): Model, Mode, Context, Other Settings. */
+/** The Settings rows of a node (#203): Model, Mode, Other Settings (Context is under Environment, #216). */
 export function settingsRows(provider: InfoTreeProvider, nodeId: string): Promise<InfoRow[]> {
   return infoRows(provider, infoSection(nodeId, 'settings'));
 }

@@ -54,9 +54,3 @@ export function delegateTurnLabel(session: SessionLive): string {
   const state = delegateOf(session.record)?.turn?.state;
   return state ? TURN_LABELS[state] : 'starting';
 }
-
-/** The Delegates node's description: the count, and how many are working. */
-export function delegatesNodeDescription(delegates: readonly SessionLive[]): string {
-  const working = delegates.filter((d) => delegateOf(d.record)?.turn?.state === 'running').length;
-  return working ? `${delegates.length} · ${working} working` : String(delegates.length);
-}

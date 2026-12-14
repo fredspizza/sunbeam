@@ -80,7 +80,7 @@ suite('Delegate sessions (integration, #29)', function () {
       prompt: 'Write delegated.txt.',
     });
 
-  test('a delegate shows in a Delegates node under its caller, with its own menus, and a read-only chat', async () => {
+  test('a delegate shows directly under its caller (#215), with its own menus, and a read-only chat', async () => {
     const caller = (await api.sessions.startSession('mock-delegate-caller', dir)).id;
     const { delegateId, done } = await start(caller, 'mock-delegate-codex');
     const result = await done;
@@ -90,26 +90,25 @@ suite('Delegate sessions (integration, #29)', function () {
     const provider = api.sessionsPanel.provider;
     await waitFor(
       () =>
-        provider.getChildren(provider.sessionElement(caller)).some((e) => e.type === 'delegates'),
+        provider
+          .getChildren(provider.sessionElement(caller))
+          .some((e) => e.type === 'session' && e.sessionId === delegateId),
       5000,
-      'Delegates node',
+      'delegate row under its caller',
     );
     const roots = provider.getChildren();
     assert.ok(
       !roots.some((e) => e.type === 'session' && e.sessionId === delegateId),
       'not a root row',
     );
-    const node = provider.delegatesElement(caller);
-    assert.equal(provider.getTreeItem(node).description, '1');
+    const node = provider.sessionElement(caller);
     assert.deepEqual(provider.getChildren(node), [provider.sessionElement(delegateId)]);
     assert.equal(provider.getParent(provider.sessionElement(delegateId)), node);
     const row = provider.getTreeItem(provider.sessionElement(delegateId));
     assert.match(String(row.contextValue), /^sunbeam\.delegateSession\b/);
     assert.match(String(row.description), /^Mock Delegate · finished$/);
     assert.ok(
-      !provider
-        .getChildren(provider.sessionElement(delegateId))
-        .some((e) => e.type !== 'subagents'),
+      !provider.getChildren(provider.sessionElement(delegateId)).some((e) => e.type !== 'subagent'),
       'no Config node (#203: settings are in Session Info)',
     );
     // Session Info shows its settings read-only (#203): they are not the user's to change (#29).

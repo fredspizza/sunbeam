@@ -55,7 +55,7 @@ suite('Session Info panel (integration)', () => {
     }
     return out;
   }
-  /** Renders the Sessions tree below a row (#103): Subagents, Delegates and subagent rows. */
+  /** Renders the Sessions tree below a row (#103): subagent and delegate rows, directly under it (#215). */
   function sessionRows(element: SessionsElement): Row[] {
     const tree = api.sessionsPanel.provider;
     api.store.flush();
@@ -234,16 +234,14 @@ suite('Session Info panel (integration)', () => {
     );
   });
 
-  test('Sessions panel (#103): Subagents nodes; nested subagents with states and settings', async () => {
+  test('Sessions panel (#103, #215): subagents directly under the row; nested ones with states and settings', async () => {
     const session = sessionRows(api.sessionsPanel.provider.sessionElement(sessionId));
     assert.deepEqual(
-      session.map((r) => [r.label, r.icon, r.collapsible]),
-      [['Subagents', 'type-hierarchy-sub', vscode.TreeItemCollapsibleState.Expanded]],
-      'no Config node: settings are in Session Info (#203)',
+      labels(session),
+      ['Worktree worker', 'Explorer'],
+      'direct children only; no Subagents or Config node (#203, #215)',
     );
-    const subagents = section(session, 'Subagents')!;
-    assert.equal(subagents.description, '2', 'direct children only');
-    const [worker, explorer] = subagents.children;
+    const [worker, explorer] = session;
     assert.equal(worker?.label, 'Worktree worker');
     assert.equal(worker.icon, 'loading', 'the colored status SVG, like a session row');
     assert.match(
@@ -253,22 +251,19 @@ suite('Session Info panel (integration)', () => {
     );
     assert.equal(worker.contextValue, 'sunbeam.subagent worktree cancellable');
     assert.equal(worker.collapsible, vscode.TreeItemCollapsibleState.Collapsed);
-    assert.deepEqual(labels(worker.children), ['Subagents']);
+    assert.deepEqual(labels(worker.children), ['Test runner']);
     assert.deepEqual(
       (await settingsRows(provider(), wt())).map((r) => [r.item.label, r.item.contextValue]),
-      [
-        ['Small Model', 'sunbeam.readOnlyField.model'],
-        ['3k / 100k (3%) · —', 'sunbeam.readOnlyField.usage'],
-      ],
+      [['Small Model', 'sunbeam.readOnlyField.model']],
       'its own settings in Session Info, read-only (no sunbeam.field.* menus)',
     );
-    const grandchild = section(worker.children, 'Subagents')?.children ?? [];
+    const grandchild = worker.children;
     assert.deepEqual(
       grandchild.map((r) => [r.label, r.icon, r.contextValue]),
       [['Test runner', 'ellipsis', 'sunbeam.subagent finished']],
       'grandchild without state',
     );
-    assert.deepEqual(labels(grandchild[0]?.children), [], 'no Subagents node without children');
+    assert.deepEqual(labels(grandchild[0]?.children), [], 'no children');
     assert.deepEqual(
       (await infoRows(provider(), infoSection(`grandchild-${sessionId}`, 'environment')))
         .filter((r) => r.element.type === 'directory')
@@ -292,8 +287,8 @@ suite('Session Info panel (integration)', () => {
     // Parents resolve for reveal().
     const tree = api.sessionsPanel.provider;
     const wtRow = tree.subagentElement(wt());
-    assert.equal(tree.getParent(wtRow), tree.subagentsElement(sessionId));
-    assert.equal(tree.getParent(tree.subagentsElement(sessionId)), tree.sessionElement(sessionId));
+    assert.equal(tree.getParent(wtRow), tree.sessionElement(sessionId));
+    assert.equal(tree.getParent(tree.subagentElement(`grandchild-${sessionId}`)), wtRow);
   });
 
   test('Cancel is offered only when allowed and sends session/cancel with the child id', async () => {
@@ -334,8 +329,9 @@ suite('Session Info panel (integration)', () => {
       [
         ['wt1', 'base: main'],
         [path.join(workspace, '.worktrees/wt1'), ''],
+        ['3k / 100k (3%) · —', ''],
       ],
-      'the worktree branch, based on the parent branch, and the worktree folder',
+      'the worktree branch, based on the parent branch, the worktree folder, then Context (#216)',
     );
     assert.equal(section(tree, 'Settings')?.description, 'read-only', 'subagent settings (#103)');
     assert.deepEqual(labels(section(tree, 'Plan')?.children), ['child step']);
@@ -388,23 +384,21 @@ suite('Session Info panel (integration)', () => {
     await settle();
     await waitFor(() => api.selection.path.length === 1, 3000, 'pop after removal');
     assert.equal(api.selection.focusedId, sessionId);
-    const subagents = section(
-      sessionRows(api.sessionsPanel.provider.sessionElement(sessionId)),
-      'Subagents',
-    );
-    assert.deepEqual(labels(subagents?.children), ['Explorer']);
+    assert.deepEqual(labels(sessionRows(api.sessionsPanel.provider.sessionElement(sessionId))), [
+      'Explorer',
+    ]);
   });
 
   test('Remove hides a finished subagent (#106); its chat still opens; it reappears when it runs again', async () => {
     const tree = api.sessionsPanel.provider;
-    const subagents = () => section(sessionRows(tree.sessionElement(sessionId)), 'Subagents');
-    assert.deepEqual(labels(subagents()?.children), ['Explorer']);
+    const subagents = () => sessionRows(tree.sessionElement(sessionId));
+    assert.deepEqual(labels(subagents()), ['Explorer']);
     // The Info Panel drilled into it pops back to the session on Remove.
     await api.sessionsPanel.select(plain());
     assert.deepEqual(api.selection.path, [sessionId, plain()]);
 
     await vscode.commands.executeCommand('sunbeam.removeSubagent', tree.subagentElement(plain()));
-    assert.equal(subagents(), undefined, 'no Subagents node without remaining rows');
+    assert.deepEqual(subagents(), [], 'no rows left');
     assert.equal(tree.isShown(plain()), false);
     assert.ok(api.store.get(plain()), 'still in memory');
     await waitFor(() => api.selection.path.length === 1, 3000, 'pop after Remove');
@@ -421,9 +415,9 @@ suite('Session Info panel (integration)', () => {
     ]);
     await settle();
     assert.ok(tree.isShown(plain()), 'reappears when it runs again');
-    const [explorer] = subagents()?.children ?? [];
+    const [explorer] = subagents();
     assert.equal(explorer?.label, 'Explorer');
-    assert.equal(subagents()?.description, '1');
+    assert.equal(subagents().length, 1);
     assert.doesNotMatch(String(explorer.contextValue), /\bfinished\b/);
     await vscode.commands.executeCommand('sunbeam.removeSubagent', tree.subagentElement(plain()));
     assert.ok(tree.isShown(plain()), 'Remove ignores a running subagent');
@@ -438,7 +432,7 @@ suite('Session Info panel (integration)', () => {
     ]);
     await settle();
     assert.ok(tree.isShown(plain()));
-    assert.match(String(subagents()?.children[0]?.contextValue), /\bfinished\b/);
+    assert.match(String(subagents()[0]?.contextValue), /\bfinished\b/);
   });
 
   test('ACP v2 subagents show in the Sessions panel too (#103)', async () => {
@@ -466,12 +460,12 @@ suite('Session Info panel (integration)', () => {
       await api.sessions.prompt(v2.id, 'go');
       await settle();
       const session = sessionRows(api.sessionsPanel.provider.sessionElement(v2.id));
-      assert.deepEqual(labels(session), ['Subagents']);
-      const [explorer] = section(session, 'Subagents')?.children ?? [];
+      assert.deepEqual(labels(session), ['Explorer']);
+      const [explorer] = session;
       assert.equal(explorer?.label, 'Explorer');
       assert.match(String(explorer.contextValue), /^sunbeam\.subagent\b.*\bcancellable\b/);
       assert.deepEqual(
-        section(explorer.children, 'Subagents')?.children.map((r) => [r.label, r.icon]),
+        explorer.children.map((r) => [r.label, r.icon]),
         [['Nested helper', 'debug-disconnect']],
         'a nested child with state unknown',
       );

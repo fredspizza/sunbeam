@@ -247,13 +247,13 @@ Group, Reconnect or drag and drop; Archive All Idle and Close All skip delegates
 removed, or whose caller's row is hidden (archived toggle, filter), shows at the root like any session. Delegates
 raise the usual attention signals (§8); their cost is never added to the caller's.
 
-**Expanded children** (#103, #203): a **Subagents** node (codicon `type-hierarchy-sub`, expanded, description =
-count) shown only when the session has subagents, then the Delegates node. The settings and working directory are in
-the Session Info Panel (Environment and Settings sections, §6.2; the Config node was removed in #203).
+**Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
+session row (no Subagents or Delegates category nodes). The settings and working directory are in the Session Info
+Panel (Environment and Settings sections, §6.2; the Config node was removed in #203).
 
 **Subagents** (#103): one row per direct child, built like a session row: status icon (§6.4), title (short id without
 one), description `worktree · <role>` (plain words), tooltip with parent, id, working directory, state, stop reason,
-error and role. When it has children, a subagent row has its own Subagents node, to any depth. Its settings (the
+error and role. When it has children, a subagent row has its own subagent rows under it, to any depth. Its settings (the
 fields it reports) and working directory (inherited per §3.5 when not reported) show in Session Info when
 drilled in; its settings are **read-only** (§3.5: no `set_config_option` for a child). Click on a subagent row:
 open or reveal its read-only chat
@@ -265,15 +265,16 @@ ID.
 **Remove** (#106): a subagent is finished when neither it nor a nested subagent is running or waiting for input (idle,
 also after cancel or error; an unknown or unreported state counts as finished). Remove hides the row and its nested
 subagents from the panel only: the subagent stays in memory, so the parent chat's subagent card still opens its
-transcript. The Subagents count uses the remaining rows; the node disappears when none remain. A removed subagent
+transcript. A removed subagent
 that runs again reappears. An Info Panel drilled into it pops back to the nearest visible ancestor. Subagents have no
 Context row: Claude Agent sends `usage_update` only for the parent session.
 
 **Settings rows** (Session Info's Settings section, §6.2, #203; the same info stays on the session row):
 
-- In this order (#36): `Model`, `Mode`, `Context`, `Other settings` (config options, then an `Agent Instructions`
+- In this order (#36): `Model`, `Mode`, `Other settings` (config options, then an `Agent Instructions`
   row: On / Not supported by agent / Off, the text in the tooltip, click opens the setting; #55). No Session ID row
-  (Copy Session ID is in the context menu). The working directory is in the Environment section.
+  (Copy Session ID is in the context menu). The working directory and the `Context` row are in the Environment
+  section (#216).
 - #98: the first three show an icon and their value instead of their name: codicons `hubot` +
   `Model (Effort)` (the same robot for every agent, #99), `play` + mode, `pie-chart` + context. Other Settings
   (`settings-gear`) keeps its name: every row has a codicon so all rows line up (#100). The name stays in the
@@ -287,7 +288,8 @@ Context row: Claude Agent sends `usage_update` only for the parent session.
 - `Context` row: `53k / 200k (27%)` + cost `$0.045` if reported; tooltip shows raw numbers.
   Unknown cost shows `—`, never `$0`.
 - `Model config` and `Speed` options (no row of their own for now) and `other`-category options are shown
-  under an `Other settings` child node.
+  under an `Other settings` child node. Its rows (and Agent Instructions) show the `gear` codicon so they read as
+  nested below the Settings rows, which have icons too (#216).
 
 **Interaction:** single click on a session = select (drives Session Info Panel) and open or reveal the chat with the
 focus kept in the panel, without expanding the row (#98; VS Code expands only on the expand arrow for rows with a
@@ -305,7 +307,8 @@ the last `/clear` on; picking a match opens its chat scrolled to it.
 Shows the selected session — or, after drill-in, a subagent. Subagents themselves are listed in the Sessions Panel
 (§6.1, #103); selecting one there drills in. Sections (collapsible root nodes, expanded):
 
-1. **Environment** (#203; was Branch) — shown whenever the node has a working directory (inherited for subagents):
+1. **Environment** (#203; was Branch) — shown whenever the node has a working directory (inherited for subagents)
+   or a Context row:
    - Branch row `⎇ feature/x  (base: main)`, only when the folder exists and is in a git repository. The base is the
      ref the merge-base is computed against
      (§7: the recorded base, its upstream while on the base branch, or the default branch once the base is gone);
@@ -317,6 +320,7 @@ Shows the selected session — or, after drill-in, a subagent. Subagents themsel
    - One row per additional directory (`folder` + path, description `additional`), with the same actions.
    - A missing folder shows on its own row: `warning` icon, description `not found` (this replaced the warning row
      above the sections).
+   - Last, the `Context` row of §6.1 (#216; was in Settings), once usage is reported.
 2. **Settings** (#203; was the Sessions Panel's Config node) — the Settings rows of §6.1. Hidden when the agent
    reports none. Read-only (description `read-only`) for subagents, delegate and temporary sessions.
 3. **Plan** — the current plans: the plan document and the checklist the agent sent or changed last, live

@@ -24,7 +24,6 @@ import {
 import { mockLaunch } from '../support/mockAgent';
 import {
   delegateContextValue,
-  delegatesNodeDescription,
   delegatesUnder,
   delegateTurnLabel,
   nestedDelegate,
@@ -506,8 +505,6 @@ suite('Delegate sessions: panel rows (#29)', () => {
       "the caller's row is hidden",
     );
     assert.equal(nestedDelegate(store, caller), false, 'not a delegate');
-    assert.equal(delegatesNodeDescription([first, second]), '2 · 1 working');
-    assert.equal(delegatesNodeDescription([second]), '1');
     assert.equal(delegateTurnLabel(first), 'working');
     assert.equal(delegateTurnLabel(second), 'finished');
     assert.equal(delegateTurnLabel(add('d4', 4, { delegate: { callerId: 'caller' } })), 'starting');
