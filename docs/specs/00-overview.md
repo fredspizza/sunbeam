@@ -162,6 +162,7 @@ interface SessionRecord {            // persisted
   baseRef?: string; startCommit?: string;
   createdWorktree?: string; createdBranch?: string; worktreeRepo?: string; // phase 7: only these are cleaned up
   startPresetId?: string;            // #28: start preset chosen in New Session (reconnect re-sends its _meta/commands)
+  startRemoteControl?: boolean;      // #222: New Session Remote Control checkbox (over the preset's commands)
   startConfigOptions?: { configId: string; value: string | boolean }[]; // #212: settings chosen in New Session
   archived: boolean; group?: string; // #102: `pinned` removed; old records may still carry it (ignored)
   createdAt: string;
@@ -565,7 +566,8 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   `registryId` launches that ACP Registry agent with its name and icon, `command`/`args`/`env`/`cwdPolicy` overriding
   the launch as for a built-in; `enabled: false` leaves a harness out of New Session, Run With…, Import Sessions and
   delegation while its sessions still reconnect, #160; each with optional `startOptions` and `presets` for session start
-  options, #28; `env` merges over a built-in's default env, e.g. Claude Agent's `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, #53;
+  options, #28, and `remoteControlCommand` for the New Session Remote Control checkbox, #222; `env` merges over a
+  built-in's default env, e.g. Claude Agent's `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, #53;
   `agentInstructions` overrides the global one, `""` turns it off; `mcpServers` adds to or overrides the global servers,
   `null` removes one; `readMcpJson` decides whether the session folder's `.mcp.json` is passed, default every harness
   but Claude Agent, #66), `agentInstructions` (text appended to every session's system prompt, default: keep a checklist

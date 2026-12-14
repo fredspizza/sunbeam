@@ -132,6 +132,18 @@ textarea:focus {
   margin-top: 8px;
 }
 
+/* #222: Save as Start Option sits on the left, apart from Cancel and Create. */
+.buttons .save-start-option {
+  margin-right: auto;
+}
+
+.checkbox {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding-top: 4px;
+}
+
 .button {
   padding: 4px 14px;
   font-family: inherit;

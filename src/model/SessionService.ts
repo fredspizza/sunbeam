@@ -24,6 +24,7 @@ import { normalizeConfigOptions } from './adapters/common';
 import {
   type InitialConfigOption,
   type StartOptions,
+  storedRemoteControl,
   withChosenOptions,
 } from '../harness/startOptions';
 import { type McpServerSpec, type SessionRoots } from '../acp/types';
@@ -196,10 +197,17 @@ export interface SessionServiceOptions {
     | ((id: string, firstPrompt: string, how: 'intercepted' | 'refused') => Promise<void>)
     | undefined;
   /**
-   * Start options of a harness (#28): its defaults merged with preset `presetId`. Read again at every reconnect,
-   * so `_meta` and re-run commands follow the current settings.
+   * Start options of a harness (#28): its defaults merged with preset `presetId`, with Remote Control turned on or
+   * off by `remoteControl` (#222; undefined: as the preset has it). Read again at every reconnect, so `_meta` and
+   * re-run commands follow the current settings.
    */
-  startOptions?: ((harnessId: string, presetId: string | undefined) => StartOptions) | undefined;
+  startOptions?:
+    | ((
+        harnessId: string,
+        presetId: string | undefined,
+        remoteControl: boolean | undefined,
+      ) => StartOptions)
+    | undefined;
   /**
    * Agent instructions of a harness (#55): text appended to the agent's system prompt, undefined when turned off.
    * Read at every setup (new, load, resume), so a reconnect sends the current text.
@@ -433,6 +441,8 @@ export class SessionService {
     > = {},
     start: {
       presetId?: string | undefined;
+      /** #222: the New Session Remote Control checkbox; undefined: as the preset has it. */
+      remoteControl?: boolean | undefined;
       title?: string | undefined;
       /** A temporary session (#134). */
       temporary?: TemporaryInfo | undefined;
@@ -457,6 +467,8 @@ export class SessionService {
     origin: SessionOrigin,
     start: {
       presetId?: string | undefined;
+      /** #222: the New Session Remote Control checkbox; undefined: as the preset has it. */
+      remoteControl?: boolean | undefined;
       title?: string | undefined;
       temporary?: TemporaryInfo | undefined;
       delegate?: DelegateInfo | undefined;
@@ -464,7 +476,7 @@ export class SessionService {
     },
   ): Promise<SessionLive> {
     const opts = withChosenOptions(
-      this.startOptionsFor(harnessId, start.presetId),
+      this.startOptionsFor(harnessId, start.presetId, start.remoteControl),
       start.configOptions,
     );
     // #212: a legacy mode chosen in New Session is no config option: it is set once the session exists.
@@ -519,6 +531,7 @@ export class SessionService {
       ...base,
       ...Object.fromEntries(Object.entries(origin).filter(([, v]) => v !== undefined)),
       ...(start.presetId ? { startPresetId: start.presetId } : {}),
+      ...(start.remoteControl !== undefined ? { startRemoteControl: start.remoteControl } : {}),
       ...(start.configOptions?.length ? { startConfigOptions: start.configOptions } : {}),
       // #34: new sessions keep the title they were created with; the agent's title is not used.
       ...(start.title?.trim() ? { titleOverride: start.title.trim() } : {}),
@@ -621,9 +634,16 @@ export class SessionService {
     return { state: { status: 'unsupported', text } };
   }
 
-  private startOptionsFor(harnessId: string, presetId: string | undefined): StartOptions {
+  private startOptionsFor(
+    harnessId: string,
+    presetId: string | undefined,
+    remoteControl?: boolean,
+  ): StartOptions {
     return (
-      this.options.startOptions?.(harnessId, presetId) ?? { configOptions: [], startupCommands: [] }
+      this.options.startOptions?.(harnessId, presetId, remoteControl) ?? {
+        configOptions: [],
+        startupCommands: [],
+      }
     );
   }
 
@@ -675,6 +695,7 @@ export class SessionService {
     const { startupCommands } = this.startOptionsFor(
       node.record.harnessId,
       node.record.startPresetId,
+      storedRemoteControl(node.record),
     );
     const commands = options.reconnect
       ? startupCommands.filter((c) => c.rerunOnReconnect)
@@ -974,7 +995,11 @@ export class SessionService {
     }
     const roots = { cwd, additionalDirectories };
     // `_meta` again: the agent starts a new process for the session (Claude Code reads its options then).
-    const { meta } = this.startOptionsFor(harnessId, node.record.startPresetId);
+    const { meta } = this.startOptionsFor(
+      harnessId,
+      node.record.startPresetId,
+      storedRemoteControl(node.record),
+    );
     // ACP: send the same system prompt again on load/resume (Claude Agent keeps the one recorded with the
     // conversation until the next compaction).
     const instructions = this.agentInstructionsFor(harnessId, connection, id);
@@ -1103,6 +1128,7 @@ export class SessionService {
         // A delegate (#29) stays one, under the same caller.
         {
           presetId: old.startPresetId,
+          remoteControl: storedRemoteControl(old),
           title: old.titleOverride,
           delegate: delegateOf(old),
           configOptions: recordStartConfig(old),

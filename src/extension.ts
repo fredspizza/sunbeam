@@ -284,8 +284,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     startBlocked: (harnessId) => registry.startBlocked(harnessId),
     newConversation: (id, firstPrompt, how) =>
       late.startInPlaceOf?.(id, firstPrompt, how) ?? Promise.resolve(),
-    startOptions: (harnessId, presetId) =>
-      resolveStartOptions(registry.get(harnessId) ?? {}, presetId),
+    startOptions: (harnessId, presetId, remoteControl) =>
+      resolveStartOptions(registry.get(harnessId) ?? {}, presetId, remoteControl),
     agentInstructions: (harnessId) =>
       resolveAgentInstructions(
         registry.get(harnessId)?.agentInstructions,

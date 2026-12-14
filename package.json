@@ -1507,9 +1507,13 @@
                   }
                 }
               },
+              "remoteControlCommand": {
+                "type": "string",
+                "markdownDescription": "The command that starts Remote Control (continue the session from another device), offered as the **Remote Control** checkbox in New Session and sent again after every reconnect. Claude Agent: `/remote-control` (built in). `\"\"` turns the checkbox off."
+              },
               "presets": {
                 "type": "array",
-                "markdownDescription": "Named start options offered in **New Session**. A preset adds to `startOptions`: its config options and `meta` win, its commands run after the defaults'. A preset with the id of a built-in one (Claude Agent: `remote-control`) replaces it.",
+                "markdownDescription": "Named start options offered in **New Session** (also saved from there with **Save as Start Option…**). A preset adds to `startOptions`: its config options and `meta` win, its commands run after the defaults'. A preset with the id of a built-in one replaces it.",
                 "items": {
                   "type": "object",
                   "required": [
