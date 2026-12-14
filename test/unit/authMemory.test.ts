@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   AUTH_METHODS_KEY,
   mementoAuthStore,
+  rememberedOnlyAuthHandler,
   rememberingAuthHandler,
   type AuthUi,
 } from '../../src/acp/authMemory';
@@ -148,6 +149,22 @@ suite('remembered sign-in methods (#13)', () => {
     assert.equal(await handler(new FakeConnection('codex'), [agent('key')]), true);
     assert.ok(Date.now() - started < 150, 'codex did not wait for the anti picker');
     await slow;
+  });
+
+  test('probes (#212): the remembered method only; never asks, never forgets', async () => {
+    const memento = new FakeMemento();
+    const store = mementoAuthStore(memento);
+    const handler = rememberedOnlyAuthHandler(store);
+    const conn = new FakeConnection('agy', new Set(['bad']));
+    assert.equal(await handler(conn, [agent('oauth')]), false, 'nothing remembered: fails');
+    assert.deepEqual(conn.calls, []);
+    await store.set('agy', 'oauth');
+    assert.equal(await handler(conn, [agent('oauth')]), true, 'remembered: signs in');
+    assert.deepEqual(conn.calls, ['oauth']);
+    assert.equal(await handler(conn, [terminal('oauth')]), false, 'not an agent method');
+    await store.set('agy', 'bad');
+    assert.equal(await handler(conn, [agent('bad')]), false, 'failed sign-in');
+    assert.equal(store.get('agy'), 'bad', 'a failing probe keeps the remembered method');
   });
 
   test('stored data is validated', () => {

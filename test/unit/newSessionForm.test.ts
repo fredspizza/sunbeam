@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { inheritedOrigin, replacementPatches } from '../../src/model/replaceSession';
 import { type SessionRecord } from '../../src/model/types';
+import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
+import { type HarnessProbeResult, type HarnessProbeState } from '../../src/model/harnessProbe';
 import { type RepoInfo } from '../../src/git/WorktreeService';
 import {
   type FormContext,
@@ -38,12 +40,16 @@ function lookups(extra: Partial<FormLookups> = {}): FormLookups {
     exists: (p) => Promise.resolve(p === '/taken'),
     worktreeLocation: (root, branch) => `${root}.worktrees/${branch.replace(/\//g, '-')}`,
     now: () => new Date(2026, 11, 8, 9, 5),
+    probe: () => ({ running: false }),
     ...extra,
   };
 }
 
-async function model(prefill?: ConstructorParameters<typeof NewSessionFormModel>[2]) {
-  const m = new NewSessionFormModel(context, lookups(), prefill);
+async function model(
+  prefill?: ConstructorParameters<typeof NewSessionFormModel>[2],
+  extra: Partial<FormLookups> = {},
+) {
+  const m = new NewSessionFormModel(context, lookups(extra), prefill);
   await m.init();
   return m;
 }
@@ -217,6 +223,120 @@ suite('New Session form model (#32)', () => {
     });
     assert.equal(gone.view().fields.harness.value, 'codex', 'an unknown harness falls back');
     assert.equal(gone.toPlan().presetId, undefined, 'its preset too');
+  });
+
+  test('settings (#212): from the probe, the preset fills them in, choices go into the plan', async () => {
+    const select = (id: string, category: 'model' | 'mode', current: string, values: string[]) => ({
+      id,
+      name: id,
+      category,
+      type: 'select',
+      currentValue: current,
+      choices: values.map((value) => ({ value, name: value })),
+      grouped: false,
+    });
+    const result: HarnessProbeResult = {
+      harnessId: 'codex',
+      probedAt: '2026-12-14T00:00:00.000Z',
+      protocolVersion: 1,
+      options: [
+        select('model', 'model', 'gpt', ['gpt', 'mini']),
+        select('mode', 'mode', 'auto', ['auto', 'read']),
+      ],
+    };
+    const states: Record<string, HarnessProbeState> = {
+      codex: { running: false, result },
+      claude: { running: false, error: 'needs sign-in' },
+    };
+    const presetContext: FormContext = {
+      ...context,
+      harnesses: [
+        context.harnesses[0]!,
+        {
+          ...context.harnesses[1]!,
+          startPresets: [
+            {
+              id: 'rc',
+              label: 'Read only',
+              configOptions: [{ configId: 'mode', value: 'read' }],
+              startupCommands: [],
+            },
+          ],
+        },
+      ],
+    };
+    const m = new NewSessionFormModel(
+      presetContext,
+      lookups({ probe: (id) => states[id] ?? { running: true } }),
+    );
+    await m.init();
+    assert.deepEqual(
+      m.view().settings.map((f) => [f.label, f.value]),
+      [
+        ['Model', 'gpt'],
+        ['Mode', 'auto'],
+      ],
+    );
+    assert.equal(m.view().settingsNote, undefined);
+    m.changeSetting('model', 'mini');
+    assert.deepEqual(m.toPlan().configOptions, [{ configId: 'model', value: 'mini' }]);
+    await m.change('preset', 'rc');
+    assert.deepEqual(
+      m.view().settings.map((f) => f.value),
+      ['gpt', 'read'],
+      'a preset fills the fields in again',
+    );
+    assert.deepEqual(m.toPlan().configOptions, [{ configId: 'mode', value: 'read' }]);
+
+    await m.change('harness', 'claude');
+    assert.deepEqual(m.view().settings, []);
+    assert.deepEqual(m.view().settingsNote, {
+      text: "Settings unavailable: needs sign-in. The session starts with the agent's defaults.",
+      retry: true,
+    });
+    assert.equal(m.toPlan().configOptions, undefined, 'no settings: the agent decides');
+    states['claude'] = { running: true };
+    assert.deepEqual(m.view().settingsNote, {
+      text: 'Loading the settings of Claude Agent…',
+      retry: false,
+    });
+    states['claude'] = {
+      running: false,
+      result: { ...result, harnessId: 'claude' },
+      error: 'timed out',
+    };
+    assert.match(
+      m.view().settingsNote?.text ?? '',
+      /^Settings from 2026-12-14; checking again failed: timed out/,
+    );
+  });
+
+  test('settings (#212): "new session from this one" starts with the old settings', async () => {
+    const result: HarnessProbeResult = {
+      harnessId: 'codex',
+      probedAt: '2026-12-14T00:00:00.000Z',
+      protocolVersion: 1,
+      options: [],
+      modes: {
+        current: 'ask',
+        available: [
+          { id: 'ask', name: 'Ask' },
+          { id: 'code', name: 'Code' },
+        ],
+      },
+    };
+    const m = await model(
+      {
+        harnessId: 'codex',
+        folder: '/repo',
+        settings: [{ configId: LEGACY_MODE_OPTION_ID, value: 'code' }],
+        replaces: { sessionId: 'old', title: 'Old' },
+      },
+      { probe: () => ({ running: false, result }) },
+    );
+    assert.deepEqual(m.toPlan().configOptions, [
+      { configId: LEGACY_MODE_OPTION_ID, value: 'code' },
+    ]);
   });
 });
 

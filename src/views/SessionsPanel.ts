@@ -11,8 +11,15 @@ import {
 import { searchEmptyItem, searchPickItems } from './sessionSearch';
 import { type WorktreeService } from '../git/WorktreeService';
 import { type HarnessRegistry, showLaunchError } from '../harness/HarnessRegistry';
+import { type HarnessProbes } from '../model/harnessProbe';
 import { type KeyValueStore } from '../model/persistence';
-import { getConfig, getOtherConfig, LEGACY_MODE_OPTION_ID, type ConfigView } from '../model/config';
+import {
+  getConfig,
+  getOtherConfig,
+  LEGACY_MODE_OPTION_ID,
+  recordStartConfig,
+  type ConfigView,
+} from '../model/config';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
 import { turnActive } from '../model/stateDeriver';
@@ -81,6 +88,8 @@ export interface SessionsPanelDeps {
   workspaceState: KeyValueStore;
   /** Recently used harnesses (persisted globally). */
   globalState: KeyValueStore;
+  /** #212: what each harness offers (the New Session form's settings). */
+  harnessProbes: HarnessProbes;
   /** For the New Session form's webview (#32). */
   extensionUri: vscode.Uri;
   /** Integration tests: the New Session form reports what it renders. */
@@ -89,6 +98,23 @@ export interface SessionsPanelDeps {
   temporary?: { cancel(id: string): Promise<void>; delete(id: string): Promise<void> } | undefined;
   /** Delegates (#29): Cancel Turn also stops a turn waiting for its delegate to reconnect. */
   delegates?: { cancel(id: string): Promise<void> } | undefined;
+}
+
+/**
+ * #212: a session's settings as config id → value: what it was started with (persisted, so a session restored
+ * disconnected after a reload still has them), overlaid with the live select and boolean values and legacy mode.
+ */
+function currentSettings(session: SessionLive): { configId: string; value: string | boolean }[] {
+  const values = new Map<string, string | boolean>();
+  for (const o of recordStartConfig(session.record) ?? []) values.set(o.configId, o.value);
+  for (const o of session.configOptions)
+    if (
+      (o.type === 'select' && typeof o.currentValue === 'string') ||
+      (o.type === 'boolean' && typeof o.currentValue === 'boolean')
+    )
+      values.set(o.id, o.currentValue);
+  if (session.modes) values.set(LEGACY_MODE_OPTION_ID, session.modes.current);
+  return [...values].map(([configId, value]) => ({ configId, value }));
 }
 
 /** A command argument: a tree element (menus), a session id (internal calls) or nothing (palette, keys). */
@@ -115,6 +141,7 @@ export class SessionsPanel implements vscode.Disposable {
       store,
       worktrees: deps.worktrees,
       memory: deps.globalState,
+      probes: deps.harnessProbes,
       prompter: deps.prompter,
       log: deps.log,
       testMode: deps.testMode,
@@ -677,6 +704,8 @@ export class SessionsPanel implements vscode.Disposable {
       harnessId: session.record.harnessId,
       presetId: session.record.startPresetId,
       folder: session.record.cwd,
+      // #212: the form starts with the settings the session had.
+      settings: currentSettings(session),
       replaces: { sessionId: session.id, title: sessionTitle(session) },
     });
   }
@@ -738,6 +767,7 @@ export class SessionsPanel implements vscode.Disposable {
           sessions.startSession(plan.harnessId, cwd, [], origin, {
             presetId: plan.presetId,
             title: plan.title,
+            configOptions: plan.configOptions,
           }),
       );
       sessionId = session.id;

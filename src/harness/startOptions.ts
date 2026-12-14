@@ -12,7 +12,7 @@ interface StartupCommand {
   rerunOnReconnect: boolean;
 }
 
-interface InitialConfigOption {
+export interface InitialConfigOption {
   configId: string;
   value: string | boolean;
 }
@@ -170,4 +170,17 @@ export function resolveStartOptions(
     ...(meta ? { meta } : {}),
     startupCommands: [...defaults.startupCommands, ...preset.startupCommands],
   };
+}
+
+/**
+ * #212: the start options with the settings chosen in New Session. `chosen` is the complete list of config options
+ * to start with (the form already merged the defaults and preset into it, and dropped what the chosen model does not
+ * offer), so it replaces theirs; `_meta` and startup commands stay. Undefined: the defaults and preset as they are.
+ */
+export function withChosenOptions(
+  options: StartOptions,
+  chosen: readonly InitialConfigOption[] | undefined,
+): StartOptions {
+  if (chosen === undefined) return options;
+  return { ...options, configOptions: [...chosen] };
 }

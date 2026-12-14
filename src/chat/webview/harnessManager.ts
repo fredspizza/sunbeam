@@ -468,6 +468,13 @@ function harnessRow(harness: ManagerHarness): HTMLElement {
       h('span', { class: 'muted mono' }, harness.id),
       h('span', { class: 'badge' }, harness.source),
       harness.version ? h('span', { class: 'muted' }, `v${harness.version}`) : null,
+      harness.agent
+        ? h(
+            'span',
+            { class: 'muted', title: 'Reported by the agent when Sunbeam last checked it' },
+            `· ${harness.agent}`,
+          )
+        : null,
       harness.disabled ? h('span', { class: 'badge warn' }, 'Disabled') : null,
       h('span', { class: 'spacer' }),
       ...actions,

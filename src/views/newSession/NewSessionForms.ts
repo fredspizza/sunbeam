@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { type WorktreeService } from '../../git/WorktreeService';
 import { worktreePath } from '../../git/worktrees';
 import { type HarnessRegistry } from '../../harness/HarnessRegistry';
+import { type HarnessProbes } from '../../model/harnessProbe';
 import { type KeyValueStore } from '../../model/persistence';
 import { type SessionStore } from '../../model/SessionStore';
 import { errorMessage, type Logger } from '../../util/logger';
@@ -26,6 +27,8 @@ import {
   type FormMessage,
   type HostMessage,
   type RenderedField,
+  type RenderedSetting,
+  type TestAction,
 } from './webview/protocol';
 
 const VIEW_TYPE = 'sunbeam.newSession';
@@ -49,6 +52,8 @@ export interface NewSessionFormsDeps {
   worktrees: WorktreeService;
   /** Recently used harnesses (globalState). */
   memory: KeyValueStore;
+  /** #212: harness probes (the settings fields; Retry). */
+  probes: HarnessProbes;
   prompter: () => Prompter;
   log: Logger;
   testMode?: boolean | undefined;
@@ -61,6 +66,8 @@ export type SubmitPlan = (plan: NewSessionPlan) => Promise<boolean>;
 /** What the webview last reported (integration tests). */
 export interface RenderedForm {
   fields: Record<FieldName, RenderedField>;
+  settings: RenderedSetting[];
+  settingsNote: string;
   replaces: string;
   busy: boolean;
   formError: string;
@@ -117,7 +124,12 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
     case 'create':
     case 'cancel':
     case 'manageHarnesses':
+    case 'retryProbe':
       return { type: m['type'] };
+    case 'setting':
+      return typeof m['configId'] === 'string' && typeof m['value'] === 'string'
+        ? { type: 'setting', configId: m['configId'], value: m['value'] }
+        : undefined;
     case 'change':
       return FIELDS.includes(m['field'] as FieldName) && typeof m['value'] === 'string'
         ? { type: 'change', field: m['field'] as FieldName, value: m['value'] }
@@ -128,6 +140,8 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
         ? {
             type: 'rendered',
             fields: m['fields'] as Record<FieldName, RenderedField>,
+            settings: Array.isArray(m['settings']) ? (m['settings'] as RenderedSetting[]) : [],
+            settingsNote: String(m['settingsNote']),
             replaces: String(m['replaces']),
             busy: m['busy'] === true,
             formError: String(m['formError']),
@@ -141,7 +155,7 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
 /** One open form. */
 class NewSessionForm implements vscode.Disposable {
   rendered: RenderedForm | undefined;
-  private readonly disposables: vscode.Disposable[] = [];
+  private readonly disposables: { dispose(): unknown }[] = [];
   /** Messages are handled one at a time, in order (each may await git or the file system). */
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
@@ -170,6 +184,12 @@ class NewSessionForm implements vscode.Disposable {
           .catch((err: unknown) => {
             deps.log.error(`New Session form: ${errorMessage(err)}`);
           });
+      }),
+      // #212: a probe finished (or started): the settings fields follow.
+      deps.probes.onDidChange(() => {
+        this.queue = this.queue.then(() => {
+          this.sendView();
+        });
       }),
       panel.webview.onDidReceiveMessage((raw: unknown) => {
         const msg = parseFormMessage(raw);
@@ -211,6 +231,16 @@ class NewSessionForm implements vscode.Disposable {
         await this.model.change(msg.field, msg.value);
         this.sendView();
         return;
+      case 'setting':
+        this.model.changeSetting(msg.configId, msg.value);
+        this.sendView();
+        return;
+      case 'retryProbe':
+        // Not awaited: a probe may take minutes, and the queue must keep serving the form. `probes.onDidChange`
+        // re-renders it when the probe starts and ends.
+        void this.deps.probes.probe(this.model.harnessId);
+        this.sendView();
+        return;
       case 'browse': {
         const folder = await this.deps.prompter().browseFolder('New Session — Working Directory');
         if (!folder) return;
@@ -249,7 +279,7 @@ class NewSessionForm implements vscode.Disposable {
   }
 
   /** Test mode: act in the webview like a user would. */
-  sendTest(message: Extract<HostMessage, { type: 'testSet' | 'testClick' }>): void {
+  sendTest(message: Extract<HostMessage, { type: 'testSet' | 'testSetting' | 'testClick' }>): void {
     this.post(message);
   }
 
@@ -351,7 +381,12 @@ export class NewSessionForms implements vscode.Disposable {
     this.current?.sendTest({ type: 'testSet', field, value });
   }
 
-  testClick(action: 'create' | 'cancel' | 'browse' | 'manageHarnesses'): void {
+  /** Test mode: choose a setting (#212). */
+  testSetting(configId: string, value: string): void {
+    this.current?.sendTest({ type: 'testSetting', configId, value });
+  }
+
+  testClick(action: TestAction): void {
     this.current?.sendTest({ type: 'testClick', action });
   }
 
@@ -393,6 +428,7 @@ export class NewSessionForms implements vscode.Disposable {
           os.homedir(),
         ),
       now: this.deps.now ?? (() => new Date()),
+      probe: (id) => this.deps.probes.get(id),
     };
   }
 

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { type RenderedForm } from '../../src/views/newSession/NewSessionForms';
-import { type FieldName } from '../../src/views/newSession/webview/protocol';
+import { type FieldName, type TestAction } from '../../src/views/newSession/webview/protocol';
 import { waitFor } from './fakes';
 
 /**
@@ -41,8 +41,21 @@ export class FormDriver {
     return this.until((r) => r.fields[field].value === value, `${field} = ${value}`);
   }
 
-  click(action: 'create' | 'cancel' | 'browse' | 'manageHarnesses'): void {
+  click(action: TestAction): void {
     this.forms.testClick(action);
+  }
+
+  /** Chooses a setting (#212), once the form offers the value, and waits for the update. */
+  async setting(configId: string, value: string): Promise<RenderedForm> {
+    await this.until(
+      (r) => !!r.settings.find((s) => s.configId === configId)?.choices.includes(value),
+      `${configId} offers ${value}`,
+    );
+    this.forms.testSetting(configId, value);
+    return this.until(
+      (r) => r.settings.find((s) => s.configId === configId)?.value === value,
+      `${configId} = ${value}`,
+    );
   }
 
   /** Clicks Create and waits for the new session; the form closes when it started. */

@@ -13,6 +13,7 @@ import {
   type StartPreset,
 } from '../../src/harness/startOptions';
 import { RecordPersistence } from '../../src/model/persistence';
+import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
@@ -351,6 +352,68 @@ suite('session start options (#28): against the mock agent', function () {
     assert.equal(sent(r.sink, 'session/set_config_option'), 2, 'model and fast, not unknown');
     assert.equal(current(r.store, node.id, 'model'), 'sonnet');
     assert.equal(current(r.store, node.id, 'fast'), true);
+  });
+
+  test("New Session settings (#212): the chosen list replaces the preset's config, legacy mode after creation, kept on the record", async () => {
+    const r = rig(() => REMOTE);
+    open.push(r);
+    const chosen = [
+      { configId: 'fast', value: false },
+      { configId: LEGACY_MODE_OPTION_ID, value: 'plan' },
+    ];
+    const node = await r.service.startSession(
+      'start-v1-plain',
+      dir,
+      [],
+      {},
+      { presetId: 'rc', configOptions: chosen },
+    );
+    assert.equal(sent(r.sink, 'session/set_config_option'), 1, 'only fast');
+    assert.equal(current(r.store, node.id, 'fast'), false, 'the form wins over the preset');
+    assert.equal(
+      current(r.store, node.id, 'model'),
+      'opus',
+      "the preset's model was left out by the form",
+    );
+    assert.deepEqual(
+      sentParams(r.sink, 'session/new')?.['_meta'],
+      META,
+      "the preset's _meta stays",
+    );
+    assert.equal(sent(r.sink, 'session/set_mode'), 1);
+    assert.equal(r.store.getSession(node.id)?.modes?.current, 'plan');
+    assert.deepEqual(r.store.getSession(node.id)?.record.startConfigOptions, chosen);
+  });
+
+  test("New Session settings (#212): a chosen legacy mode replaces a preset's `mode`, never sent in session/new", async () => {
+    const r = rig(() => ({
+      configOptions: [
+        { configId: 'model', value: 'sonnet' },
+        { configId: 'mode', value: 'default' },
+      ],
+      startupCommands: [],
+    }));
+    open.push(r);
+    // A list that kept the preset's `mode` next to the chosen legacy mode (records from before the form merged them).
+    const node = await r.service.startSession(
+      'start-v1',
+      dir,
+      [],
+      {},
+      {
+        presetId: 'rc',
+        configOptions: [
+          { configId: 'model', value: 'sonnet' },
+          { configId: 'mode', value: 'default' },
+          { configId: LEGACY_MODE_OPTION_ID, value: 'plan' },
+        ],
+      },
+    );
+    assert.deepEqual(sentParams(r.sink, 'session/new')?.['configOptions'], [
+      { configId: 'model', value: 'sonnet' },
+    ]);
+    assert.equal(sent(r.sink, 'session/set_mode'), 1, 'only the chosen mode');
+    assert.equal(r.store.getSession(node.id)?.modes?.current, 'plan');
   });
 
   test('v2: entries carry type id / boolean', async () => {

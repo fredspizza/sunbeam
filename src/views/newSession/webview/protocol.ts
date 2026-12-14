@@ -30,11 +30,32 @@ export interface FieldView {
   error?: string | undefined;
 }
 
+/** #212: one harness setting (Model, Effort, Mode, …) as the harness probe reported it. */
+export interface SettingField {
+  configId: string;
+  label: string;
+  type: 'select' | 'boolean';
+  /** Booleans: `true` / `false`. */
+  value: string;
+  choices: Choice[];
+  hint?: string | undefined;
+}
+
+/** #212: why settings are missing or may be out of date. */
+export interface SettingsNote {
+  text: string;
+  /** Offer Retry (probe the harness again). */
+  retry: boolean;
+}
+
 export interface FormView {
   title: string;
   /** "New session from this one" (#33): the session that will be archived. */
   replaces?: string | undefined;
   fields: Record<FieldName, FieldView>;
+  /** #212: the harness's settings, after the preset. */
+  settings: SettingField[];
+  settingsNote?: SettingsNote | undefined;
   /** Creating: fields and buttons are disabled. */
   busy: boolean;
   /** An error that belongs to no field (starting the session failed). */
@@ -57,14 +78,30 @@ export type HostMessage =
   | { type: 'view'; view: FormView }
   /** Test mode only: set a field like a user would (fires `change`). */
   | { type: 'testSet'; field: FieldName; value: string }
+  /** Test mode only: choose a setting like a user would. */
+  | { type: 'testSetting'; configId: string; value: string }
   /** Test mode only: press a button. */
-  | { type: 'testClick'; action: 'create' | 'cancel' | 'browse' | 'manageHarnesses' };
+  | { type: 'testClick'; action: TestAction };
+
+export type TestAction = 'create' | 'cancel' | 'browse' | 'manageHarnesses' | 'retryProbe';
+
+/** What the form shows for one setting (integration tests). */
+export interface RenderedSetting {
+  configId: string;
+  label: string;
+  value: string;
+  choices: string[];
+}
 
 // ---------------- webview → host ----------------
 
 export type FormMessage =
   | { type: 'ready' }
   | { type: 'change'; field: FieldName; value: string }
+  /** #212: a setting changed. */
+  | { type: 'setting'; configId: string; value: string }
+  /** #212: probe the harness again. */
+  | { type: 'retryProbe' }
   | { type: 'browse' }
   /** #160: open Manage Harnesses. */
   | { type: 'manageHarnesses' }
@@ -74,6 +111,8 @@ export type FormMessage =
   | {
       type: 'rendered';
       fields: Record<FieldName, RenderedField>;
+      settings: RenderedSetting[];
+      settingsNote: string;
       replaces: string;
       busy: boolean;
       formError: string;

@@ -52,6 +52,36 @@ export function mementoAuthStore(memento: {
 }
 
 /**
+ * #212: an `AuthHandler` for harness probes. It signs in with the harness's remembered method only and never asks
+ * the user. A failure leaves the remembered method alone (a background probe must not make the next session ask);
+ * the next real session's handler deals with it.
+ */
+export function rememberedOnlyAuthHandler(
+  store: Pick<AuthMethodStore, 'get'>,
+  log: (message: string) => void = () => undefined,
+): (connection: AuthConnection, methods: AuthMethodInfo[]) => Promise<boolean> {
+  return async (connection, methods) => {
+    const harnessId = connection.harnessId;
+    const rememberedId = store.get(harnessId);
+    const method =
+      rememberedId === undefined
+        ? undefined
+        : methods.find((m) => m.id === rememberedId && m.type === 'agent');
+    if (!method) return false;
+    try {
+      await connection.authenticate(method.id);
+      log(`${harnessId}: probe signed in with the remembered method "${method.id}"`);
+      return true;
+    } catch (err) {
+      log(
+        `${harnessId}: probe sign-in with the remembered method "${method.id}" failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
+  };
+}
+
+/**
  * An `AuthHandler` that signs in with the harness's remembered method first. Requests are queued per harness,
  * so connections that start together (startup reconnect) show one picker, then reuse what it remembered. A
  * cancelled picker also cancels the requests that were waiting behind it.

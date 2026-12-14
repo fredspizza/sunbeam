@@ -9,7 +9,7 @@
  * echoed back as `agent_message_chunk` text (`permission:<optionId>`, `read:<content>`, …) so tests can check them.
  * Strings in steps may use `${cwd}` and `${sessionId}`.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -109,6 +109,13 @@ export interface Scenario {
   /** v1 config options returned by `session/new`; `session/set_config_option` updates and returns them. */
   configOptions?: Json[] | undefined;
   /**
+   * #212: config options after switching to a model (v1), by model value: `session/set_config_option` for the
+   * `model`-category option replaces the session's options with a copy of the entry (its model set to the value).
+   */
+  configByModel?: Record<string, Json[]> | undefined;
+  /** #212: `session/set_config_option` answers with an empty option list (and sends no update). */
+  configAnswerEmpty?: boolean | undefined;
+  /**
    * Advertise initial `configOptions` (#28; v1 `sessionCapabilities.options`, v2 `session.options`). `session/new`
    * then applies them to `configOptions` in order, skipping unknown ids.
    */
@@ -154,6 +161,8 @@ export interface Scenario {
   resumeError?: string | undefined;
   /** Ignores `session/cancel`: a prompt waiting for a cancel never ends (an agent that hangs, #29). */
   ignoreCancel?: boolean | undefined;
+  /** #212: never answers `initialize` (v1): an agent that hangs while starting. */
+  initializeHangs?: boolean | undefined;
 }
 
 const scenarioPath = process.argv[2];
@@ -163,6 +172,9 @@ if (!scenarioPath) {
 }
 const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8')) as Scenario;
 if (scenario.stderr) process.stderr.write(`${scenario.stderr}\n`);
+// #212: tests that must see whether the process ended read its PID from here.
+const pidFile = process.env['MOCK_AGENT_PID_FILE'];
+if (pidFile) writeFileSync(pidFile, String(process.pid));
 
 const sessions = new Map<
   string,
@@ -683,7 +695,8 @@ function afterSetup(
 
 const v1Agent = v1
   .agent({ name: 'mock-agent-v1' })
-  .onRequest(v1.methods.agent.initialize, () => ({
+  .onRequest(v1.methods.agent.initialize, async () => ({
+    ...(scenario.initializeHangs ? await new Promise<never>(() => undefined) : {}),
     protocolVersion: scenario.misreportVersion ? 2 : 1,
     agentInfo: scenario.agentInfo ?? { name: 'mock-agent', title: 'Mock Agent', version: '1.0.0' },
     agentCapabilities: v1Capabilities(),
@@ -782,9 +795,18 @@ const v1Agent = v1
   .onRequest(v1.methods.agent.session.setMode, () => ({}))
   .onRequest(v1.methods.agent.session.setConfigOption, ({ params }) => {
     // Update the tracked option and answer with the full set (the client replaces its options with it).
-    const config = sessions.get(params.sessionId)?.config ?? [];
+    const session = sessions.get(params.sessionId);
+    let config = session?.config ?? [];
     const option = config.find((o) => o['id'] === params.configId);
-    if (option) option['currentValue'] = params.value;
+    const perModel =
+      option?.['category'] === 'model' ? scenario.configByModel?.[String(params.value)] : undefined;
+    if (session && perModel) {
+      config = JSON.parse(JSON.stringify(perModel)) as Json[];
+      session.config = config;
+    }
+    const target = config.find((o) => o['id'] === params.configId);
+    if (target) target['currentValue'] = params.value;
+    if (scenario.configAnswerEmpty) return { configOptions: [] };
     return { configOptions: config as unknown as v1.SessionConfigOption[] };
   })
   .onRequest(v1.methods.agent.session.prompt, async ({ params, client }) => {

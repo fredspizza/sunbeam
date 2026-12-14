@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { errorMessage } from '../util/logger';
 import { type AcpConnection, type AuthHandler } from './AcpConnection';
-import { mementoAuthStore, rememberingAuthHandler } from './authMemory';
+import { mementoAuthStore, rememberedOnlyAuthHandler, rememberingAuthHandler } from './authMemory';
 import { type AuthMethodInfo } from './types';
 
 const CONTINUE = 'I have logged in';
@@ -20,6 +20,14 @@ export function createAuthHandler(
     { pick: pickAuthMethod, run: runAuthMethod },
     log,
   );
+}
+
+/** #212: harness probes sign in with the remembered method only; they never ask the user. */
+export function createProbeAuthHandler(
+  globalState: vscode.Memento,
+  log: (message: string) => void,
+): AuthHandler {
+  return rememberedOnlyAuthHandler(mementoAuthStore(globalState), log);
 }
 
 async function pickAuthMethod(

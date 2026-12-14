@@ -21,11 +21,15 @@ import {
   settingsCommand,
 } from './commands';
 import { normalizeConfigOptions } from './adapters/common';
-import { type StartOptions } from '../harness/startOptions';
+import {
+  type InitialConfigOption,
+  type StartOptions,
+  withChosenOptions,
+} from '../harness/startOptions';
 import { type McpServerSpec, type SessionRoots } from '../acp/types';
 import { filterBySupport, type SkippedMcpServer } from '../mcp/mcpServers';
 import { type ResolvedMcpServers } from '../mcp/resolveMcpServers';
-import { LEGACY_MODE_OPTION_ID } from './config';
+import { LEGACY_MODE_OPTION_ID, recordStartConfig } from './config';
 import {
   cacheSnapshot,
   DEFAULT_TRANSCRIPT_CACHE_ITEMS,
@@ -434,6 +438,8 @@ export class SessionService {
       temporary?: TemporaryInfo | undefined;
       /** A delegate session (#29). */
       delegate?: DelegateInfo | undefined;
+      /** #212: settings chosen in New Session; they win over the preset's per option. */
+      configOptions?: InitialConfigOption[] | undefined;
     } = {},
   ): Promise<SessionLive> {
     const blocked = this.options.startBlocked?.(harnessId);
@@ -454,9 +460,21 @@ export class SessionService {
       title?: string | undefined;
       temporary?: TemporaryInfo | undefined;
       delegate?: DelegateInfo | undefined;
+      configOptions?: InitialConfigOption[] | undefined;
     },
   ): Promise<SessionLive> {
-    const opts = this.startOptionsFor(harnessId, start.presetId);
+    const opts = withChosenOptions(
+      this.startOptionsFor(harnessId, start.presetId),
+      start.configOptions,
+    );
+    // #212: a legacy mode chosen in New Session is no config option: it is set once the session exists.
+    // A chosen legacy mode is the final word on the mode: a preset's `mode` (the same setting under the presets'
+    // name) is neither sent in `session/new` nor applied before it.
+    const legacyMode = opts.configOptions.filter((o) => o.configId === LEGACY_MODE_OPTION_ID);
+    const initialOptions = opts.configOptions.filter(
+      (o) =>
+        o.configId !== LEGACY_MODE_OPTION_ID && !(legacyMode.length > 0 && o.configId === 'mode'),
+    );
     const instructions = this.agentInstructionsFor(harnessId, connection);
     // The built-in MCP server learns the session's id once `session/new` answers.
     const created: { id?: string } = {};
@@ -477,7 +495,7 @@ export class SessionService {
       setup = await connection.newSession({
         cwd,
         additionalDirectories,
-        configOptions: opts.configOptions,
+        configOptions: initialOptions,
         meta: opts.meta,
         systemPrompt: instructions.systemPrompt,
         mcpServers,
@@ -501,6 +519,7 @@ export class SessionService {
       ...base,
       ...Object.fromEntries(Object.entries(origin).filter(([, v]) => v !== undefined)),
       ...(start.presetId ? { startPresetId: start.presetId } : {}),
+      ...(start.configOptions?.length ? { startConfigOptions: start.configOptions } : {}),
       // #34: new sessions keep the title they were created with; the agent's title is not used.
       ...(start.title?.trim() ? { titleOverride: start.title.trim() } : {}),
       ...(start.temporary ? { temporary: start.temporary } : {}),
@@ -530,8 +549,9 @@ export class SessionService {
     buffering.dispose();
     this.attach(connection, setup, early);
     // Agents without initial `configOptions` (RFD "Session options"): set them one by one, as the user would.
-    if (!connection.capabilities.sessionOptions && opts.configOptions.length)
-      await this.applyConfigOptions(node.id, opts.configOptions);
+    if (!connection.capabilities.sessionOptions && initialOptions.length)
+      await this.applyConfigOptions(node.id, initialOptions);
+    if (legacyMode.length) await this.applyConfigOptions(node.id, legacyMode);
     return node;
   }
 
@@ -622,7 +642,11 @@ export class SessionService {
       try {
         if (node.configOptions.some((o) => o.id === entry.configId))
           await this.setConfig(id, entry.configId, entry.value);
-        else if (entry.configId === 'mode' && node.modes && typeof entry.value === 'string')
+        else if (
+          (entry.configId === 'mode' || entry.configId === LEGACY_MODE_OPTION_ID) &&
+          node.modes &&
+          typeof entry.value === 'string'
+        )
           await this.setConfig(id, LEGACY_MODE_OPTION_ID, entry.value);
         else logger.info(`Session ${id}: start option "${entry.configId}" is not offered; skipped`);
       } catch (err) {
@@ -1077,7 +1101,12 @@ export class SessionService {
           worktreeRepo: old.worktreeRepo,
         },
         // A delegate (#29) stays one, under the same caller.
-        { presetId: old.startPresetId, title: old.titleOverride, delegate: delegateOf(old) },
+        {
+          presetId: old.startPresetId,
+          title: old.titleOverride,
+          delegate: delegateOf(old),
+          configOptions: recordStartConfig(old),
+        },
       );
     } catch (err) {
       logger.warn(`Starting a new session in place of ${old.id} failed: ${errorMessage(err)}`);

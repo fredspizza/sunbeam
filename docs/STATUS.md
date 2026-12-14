@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Harness probe; settings in New Session (overview §4, §5, §6.5, §8; phase 7 spec §1; #212)
+
+- Overview §8: new **Harness probe** paragraph (when it runs, what it sends, closing, caching, failures). §4: the
+  short-lived connection is also used for probes. §5: `SessionRecord.startConfigOptions`. §6.5: Manage Harnesses
+  shows the probed agent name and version. §8 Persistence: a never-prompted session starts fresh with its settings.
+- Phase 7 spec §1: New Session field 2a, Settings (Model, Effort, Mode, then speed / model config / other).
+
 ### 2026-12-14 — File cards for files agents return (chat spec §2, §3; overview §8 settings; #187)
 
 - Chat spec §2: `image`, `resource_link` and `resource` blocks in tool calls and agent/thought messages are file
@@ -488,6 +495,79 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #212 — Harness probe at startup; Model / Effort / Mode in New Session ✅
+
+Branch: `feature/212-harness-probe`. Decisions by the user on 2026-12-14, recorded on #212: probe every enabled
+harness at startup and when a harness changes; probe every model for its effort and mode lists; first workspace
+folder (else home); cache in `globalState`, used until a new probe succeeds; a preset prefills the fields and the
+user can override them; on failure use the cache, else hide the fields with a Retry note; downloads allowed; also
+speed / model config / other options and the agent's name and version in Manage Harnesses.
+
+- **Probe (`src/model/harnessProbe.ts`):** `HarnessProbes` runs one probe per harness at a time (a Retry or change
+  while one runs probes once more afterwards), 3 harnesses at once, 2-minute limit (the agent is ended on timeout,
+  also when it connects late). `gather` subscribes to updates before `session/new`, applies the setup through the
+  protocol adapter, then sets each model of the agent's model option and records the answer (or the
+  `config_option_update` that follows, 150 ms settle) per model. It closes the session (`session/close`, else
+  `session/delete`, 2 s limit) and disposes the connection. `sync(ids)` probes the harnesses whose launch fingerprint
+  (`launchFingerprint` in `src/harness/resolve.ts`) changed and forgets cached results of harnesses no longer
+  enabled. The fingerprint is read again after connecting, so the registry load during the first probe does not
+  cause a second one.
+- **Connections (`src/acp/ConnectionManager.ts`, `TrafficLog`):** `connect(…, { probe: true })` uses the probe auth
+  handler (`rememberedOnlyAuthHandler`: the remembered #13 method only; without one, or when it fails, the probe fails
+  instead of prompting, and the remembered method is kept) and logs to one pooled `ACP: <harness> (probe)` channel per
+  harness.
+- **Activation (`src/extension.ts`):** probes start right away, on a trust grant, and 1 s after harness changes
+  (registry load, settings edits). Not in test mode: integration tests call `api.harnessProbes` themselves, since the
+  built-in harnesses would launch real agents.
+- **New Session form:** `settingsFields.ts` builds the fields (model first, then effort, mode, speed, model config,
+  other; legacy modes stand in for a missing mode option) and `chosenOptions` the plan's `configOptions`.
+  `NewSessionFormModel` keeps the user's choices, cleared when the harness or preset changes; the view has
+  `settings` and `settingsNote`. The form re-renders when a probe starts or ends.
+- **Session start (`SessionService`):** `startSession(…, { configOptions })`: the form's list is complete and
+  replaces the defaults' and preset's config options (`withChosenOptions`; `_meta` and commands stay). A legacy mode
+  is never sent in `session/new` (nor a preset `mode` next to it); it is set with `session/set_mode` after creation.
+  The choice is kept on the record (`startConfigOptions`) for the #152 fresh start.
+- **Manage Harnesses:** the row shows `· <agent title> <version>` from the last probe.
+- Own decisions:
+  - Probe sessions get no MCP servers and no agent instructions (fast, no side effects).
+  - No setting to turn probing off; it follows workspace trust like reconnecting.
+  - A value equal to the agent's own is not sent, unless the harness defaults or the preset set that option (then
+    it is sent, so it replaces the preset's).
+  - A cached result shows with a note ("Settings from `<date>`; checking again failed: …") and Retry.
+- Not verified with real agents: Claude Agent, Codex and Antigravity model lists, per-model effort, and whether
+  switching models on the probe session has side effects (e.g. writing a default model) → #213.
+- Review fixes (PR #214):
+  - Retry in the form no longer waits for the probe inside the form's message queue (it blocked Create and Cancel).
+  - Probes sign in with the remembered method (agents such as Antigravity ask for `authenticate` on every process).
+  - On timeout the agent is ended at once, also when it connects later, and the probe stops before its next request.
+  - Per-model options are kept in a `Map` and looked up as own properties only (`constructor`, `__proto__`).
+  - A model is recorded only when the agent reported options for it (their model value is the chosen one); else the
+    form uses the default options for it.
+  - Cached results are validated in depth (options, choices, per-model lists, modes, agent info).
+- Review fixes, second round (PR #214):
+  - Cancellation reaches the launch: `ConnectionManager.connect(…, { signal })` and `AcpConnection.start` end the
+    agent process when aborted, also while it initializes (a timed-out probe no longer leaks an agent stuck in
+    `initialize`); a disposed connection never spawns again (v2 → v1 retry).
+  - `sync` records the enabled harnesses: a queued probe of a harness disabled meanwhile never launches, a running
+    one is aborted and records nothing, and Retry for a disabled harness does nothing.
+  - The fingerprint recorded is the one of the definition the launch used (`onLaunch`, read by `connect` before it
+    prepares the launch); a change during the launch is probed again when the probe ends.
+  - Everything about a removed harness is forgotten (also errors and fingerprints of harnesses that never succeeded),
+    so enabling it again probes it.
+  - Probes have their own broker (`ProbeInteractionBroker`): permission requests are cancelled and elicitations
+    declined, logged, never shown.
+  - The form's config list is complete: values the chosen model does not offer are left out (they could make an agent
+    with initial options refuse the session); preset entries for options the probe never saw pass on. A chosen
+    legacy mode drops the preset's `mode`.
+  - "New session from this one" falls back to the record's `startConfigOptions` (`recordStartConfig`) for sessions
+    restored disconnected, overlaid with live values.
+- **Tests:** unit tests in `test/unit/harnessProbe.test.ts` (per-model options, close and process end, cache,
+  failures, sign-in, fingerprint sync, Retry while running, timeout; fields and chosen options),
+  `newSessionForm.test.ts` (settings, preset prefill, notes, replaced session) and `startOptions.test.ts` (chosen over
+  preset, legacy mode, record). Mock agent: `configByModel` and the `probe-models` scenario. Integration test
+  `test/integration/harnessProbe.test.ts`: no probe session in the store, per-model fields in the form, the session
+  starts with them, Retry for a missing agent.
 
 ## #187 — File cards: images and files agents return, with actions ✅
 
