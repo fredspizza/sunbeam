@@ -392,9 +392,10 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     message and Open when the session exists; cancelled; interrupted (window reload). A finished review shows
     "Review from \<harness>" with the finding cards of §4 (plain Markdown when the answer has none); their fix
     buttons and Fix All / Fix Selected submit to the original agent. A transform shows its outcome ("Prompt replaced").
-  - **Transform (Improve):** Sunbeam appends an instruction to answer inside `<result>…</result>` and takes the last
-    such block; without one the run fails and the text is left. While it runs the editor is read-only with a
-    progress label and Cancel; on success the text is replaced as one undoable change. Several transform prompts:
+  - **Transform (Improve):** Sunbeam appends an instruction to answer inside `<result>…</result>` and takes the text
+    from the first `<result>` to the last `</result>` (#139); without one the run fails and the text is left. From
+    the click on Improve (before its QuickPicks, #139) until the run ends the editor is read-only with a progress
+    label and Cancel; on success the text is replaced as one undoable change. Several transform prompts:
     a QuickPick asks which. Default target: the session's own harness with its defaults.
   - Its cost shows on its own row, never added to the original; it raises no notifications. Closing or deleting
     the original cancels its runs ("Cancelled").

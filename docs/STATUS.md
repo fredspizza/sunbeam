@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
+
+- Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename, Archive,
+  Close and Delete Session refuse temporary sessions; the keep cap also applies at startup and on a setting change.
+- Chat spec §4a Transform: the result is the first `<result>` to the last `</result>`; the prompt editor locks
+  when Improve is clicked, before its QuickPicks.
+
 ### 2026-12-14 — Harness probe checked with real agents (overview §8; #213)
 
 - Overview §8 Harness probe: every model is switched to from the default session (drifted options are set back
@@ -515,6 +522,29 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #139 — Temporary sessions: review follow-ups ✅
+
+Branch: `fix/139-temporary-review-followups`. Decisions (user, recorded in #139 on 2026-12-14) for the five P3
+findings from the #134 review:
+
+- **Improve:** `PromptEditor.improve` locks the editor (`improveState` with the label "Improve…") before the prompt
+  and target QuickPicks and unlocks it in `finally`, so text typed after the input was taken can't be replaced; a
+  cancelled pick runs nothing.
+- **`extractResult`:** the first `<result>` to the last `</result>`, so a result that mentions the markers stays whole.
+  Two separate blocks now come back as one span (previously the last block).
+- **Cap:** `TemporarySessions.prune` also runs after `restore` / `markInterrupted` at startup and when
+  `sunbeam.temporarySessions.keep` changes (`extension.ts`). Calls are chained, so overlapping ones don't forget a
+  session twice.
+- **Palette commands:** Rename, Archive, Close and Delete Session resolve their session through
+  `SessionsPanel.userSession`, which refuses a temporary one with an information message (any argument source).
+- **Elapsed time:** `temporaryDescription` shows `running` instead of the duration while the run is in progress.
+- **Small decisions (Claude):** the lock label while the pickers are open is "Improve…"; Cancel shows then too but has
+  no run to cancel (Escape on the QuickPick does). `ScriptedPrompter.pickWith` may return a promise, so a test can
+  look at the UI while a QuickPick is open.
+- **Tests:** unit `temporarySessions.test.ts` (nested markers, the running description, a lowered cap applied by
+  overlapping prunes); integration `temporarySessions.test.ts` (the editor is locked during the target pick and
+  unlocked after a cancel; palette Rename, Archive and Delete leave a temporary session alone).
 
 ## #213 — Harness probe checked with real agents ✅
 

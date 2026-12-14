@@ -229,11 +229,14 @@ whatever the grouping, filter or archive toggle. The group starts collapsed and 
 counts the running ones ("Temporary (1 running)"). Row: title `<prompt> · <harness>`, the status icon of the run
 (live while it runs; then done or cancelled `debug-disconnect` like any disconnected session, labelled
 "Disconnected — done" / "Disconnected — cancelled" (#156); failed or interrupted `error`), description
-`for <original> · <duration> · <cost>` (`—` when unknown), tooltip with the preset and the result ("2 findings",
-"Prompt replaced" or the error). Context menu: Open Chat, Reveal Original Session, Cancel Temporary Session (inline too,
-while it runs), Delete Temporary Session… (Sunbeam forgets it). No Archive, Group, Rename or drag and drop. Only the
-newest `sunbeam.temporarySessions.keep` (default 10) closed ones are kept; older ones are forgotten (Sunbeam created
-them). Temporary sessions are never reconnected and raise no attention signals (§8): the card in the original chat
+`for <original> · <duration> · <cost>` (`—` when unknown; `running` instead of the duration while it runs, #139),
+tooltip with the preset and the result ("2 findings", "Prompt replaced" or the error). Context menu: Open Chat,
+Reveal Original Session, Cancel Temporary Session (inline too, while it runs), Delete Temporary Session… (Sunbeam
+forgets it). No Archive, Group, Rename or drag and drop; from the Command Palette or a keybinding, Rename, Archive,
+Close and Delete Session refuse a temporary session with a message (#139). Only the newest
+`sunbeam.temporarySessions.keep` (default 10) closed ones are kept; older ones are forgotten (Sunbeam created them)
+when a run ends, at startup and when the setting changes (#139). Temporary sessions are never reconnected and raise
+no attention signals (§8): the card in the original chat
 covers them.
 
 **Delegates** (#29): a delegate session (a task the caller handed to another harness, §6.3) is not a root row while
