@@ -190,7 +190,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     per card; Save As and Copy Path do not ask). The host re-checks the path with symlinks resolved before opening.
   - Inline limit: `sunbeam.chat.inlineContentLimit` (MB, default 5, the #59 image limit, measured as base64). Larger
     images get no thumbnail and larger embedded text is not shown inline; the card is flagged "Too large to show" and
-    keeps its actions.
+    keeps its actions. Only such cards are flagged: an image inside the session's folders, embedded image data or
+    embedded text. Other files (a PDF, an archive, a non-image blob) are never shown inline and get no flag (#211).
   - `send_file` (Sunbeam MCP server, `uiControl` group): an agent shows existing files (absolute or relative to the
     session folder, at most 20, files outside the folders allowed) with an optional caption. Sunbeam inserts a
     transcript item right after the `send_file` tool call (a call of the current turn named `send_file` or
