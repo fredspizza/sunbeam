@@ -531,9 +531,10 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   harness with a short-lived **probe session** in the first workspace folder (else the home folder): `initialize`,
   `session/new` without MCP servers or agent instructions, then `session/set_config_option` to each model of the
   agent's `model` option to record the options per model, then `session/close` (else `session/delete`) and the
-  process ends. A probe session never enters the `SessionStore` (no row, chat, attention or quota). Probes never ask
-  the user to sign in, may download a registry binary, run 3 at a time with a 2-minute limit, and log to one
-  `ACP: <harness> (probe)` protocol log channel. Results (options, legacy modes, `agentInfo`) are cached in
+  process ends. A probe session never enters the `SessionStore` (no row, chat, attention or quota). Probes sign in
+  only with the harness's remembered method (#13), never asking the user, may download a registry binary, run 3 at a
+  time with a 2-minute limit (the agent is ended on timeout), and log to one `ACP: <harness> (probe)` protocol log
+  channel. Results (options, legacy modes, `agentInfo`) are cached in
   `globalState` and used until a new probe succeeds; failures are only logged. The New Session form's settings and
   Manage Harnesses' agent version come from them.
 - **Persistence:** `SessionRecord`s in `workspaceState` (global option later). On activation sessions

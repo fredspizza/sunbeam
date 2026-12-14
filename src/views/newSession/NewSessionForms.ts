@@ -235,12 +235,12 @@ class NewSessionForm implements vscode.Disposable {
         this.model.changeSetting(msg.configId, msg.value);
         this.sendView();
         return;
-      case 'retryProbe': {
-        const done = this.deps.probes.probe(this.model.harnessId);
+      case 'retryProbe':
+        // Not awaited: a probe may take minutes, and the queue must keep serving the form. `probes.onDidChange`
+        // re-renders it when the probe starts and ends.
+        void this.deps.probes.probe(this.model.harnessId);
         this.sendView();
-        await done;
         return;
-      }
       case 'browse': {
         const folder = await this.deps.prompter().browseFolder('New Session — Working Directory');
         if (!folder) return;

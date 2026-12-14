@@ -18,6 +18,8 @@ export interface ConnectionManagerOptions {
   files: FileAccess;
   broker: InteractionBroker;
   authHandler?: AuthHandler | undefined;
+  /** #212: harness probes: the remembered sign-in method only, never a prompt. */
+  probeAuthHandler?: AuthHandler | undefined;
   clientInfo: { name: string; title: string; version: string };
   sinkFactory?: LogSinkFactory | undefined;
 }
@@ -96,8 +98,8 @@ export class ConnectionManager implements vscode.Disposable {
    * `variant` picks the implementation that created the session (#150); a settings command still wins.
    * `options.skipReadyWait` skips the initial registry/local-CLI wait when the caller already awaited
    * `ensureHarnessReady` (e.g. `SessionService.reconnect` before acquiring a concurrency slot, #182).
-   * `options.probe` (#212): a harness probe never asks the user to sign in, and every probe of a harness logs to one
-   * `ACP: <harness> (probe)` channel.
+   * `options.probe` (#212): a harness probe signs in only with a remembered method, never asking, and every probe
+   * of a harness logs to one `ACP: <harness> (probe)` channel.
    */
   async connect(
     harnessId: string,
@@ -136,7 +138,7 @@ export class ConnectionManager implements vscode.Disposable {
       files: this.options.files,
       broker: () => this.broker,
       logger: this.options.logger,
-      authHandler: options?.probe ? undefined : this.options.authHandler,
+      authHandler: options?.probe ? this.options.probeAuthHandler : this.options.authHandler,
     });
     this.connections.add(connection);
     connection.onDisconnected((e) => {

@@ -17,6 +17,7 @@ import { normalizeConfigOptions } from './adapters/common';
 import { type InternalEvent } from './events';
 import { type KeyValueStore } from './persistence';
 import { type ConfigOption, type ModesState } from './types';
+import { toText } from '../util/text';
 
 /** globalState key of the cached probe results, by harness id. */
 export const PROBE_CACHE_KEY = 'sunbeam.harnessProbes';
@@ -87,31 +88,90 @@ export function optionsForModel(
   result: HarnessProbeResult,
   model: string | undefined,
 ): ConfigOption[] {
-  return (model !== undefined ? result.byModel?.[model] : undefined) ?? result.options;
+  const byModel = result.byModel;
+  // Model values come from the agent: only own properties count (`constructor`, `__proto__` …).
+  return model !== undefined && byModel && Object.hasOwn(byModel, model)
+    ? (byModel[model] ?? result.options)
+    : result.options;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+const isString = (v: unknown): v is string => typeof v === 'string';
+const optionalString = (v: unknown) => v === undefined || typeof v === 'string';
+
+/** A cached config option in the shape `normalizeConfigOptions` produces. */
+function isOption(o: unknown): boolean {
+  return (
+    isRecord(o) &&
+    isString(o['id']) &&
+    isString(o['name']) &&
+    isString(o['category']) &&
+    isString(o['type']) &&
+    typeof o['grouped'] === 'boolean' &&
+    optionalString(o['description']) &&
+    Array.isArray(o['choices']) &&
+    o['choices'].every(
+      (c) =>
+        isRecord(c) &&
+        isString(c['value']) &&
+        isString(c['name']) &&
+        optionalString(c['description']) &&
+        optionalString(c['groupName']),
+    )
+  );
+}
+
+const isOptions = (v: unknown) => Array.isArray(v) && v.every(isOption);
+
+/** A cached probe result, checked in depth: the form renders it without further checks. */
+function isResult(id: string, r: unknown): r is HarnessProbeResult {
+  if (!isRecord(r)) return false;
+  const { byModel, modes, agentInfo } = r;
+  return (
+    r['harnessId'] === id &&
+    isString(r['probedAt']) &&
+    (r['protocolVersion'] === 1 || r['protocolVersion'] === 2) &&
+    isOptions(r['options']) &&
+    (byModel === undefined || (isRecord(byModel) && Object.values(byModel).every(isOptions))) &&
+    (modes === undefined ||
+      (isRecord(modes) &&
+        isString(modes['current']) &&
+        Array.isArray(modes['available']) &&
+        modes['available'].every(
+          (m) =>
+            isRecord(m) &&
+            isString(m['id']) &&
+            isString(m['name']) &&
+            optionalString(m['description']),
+        ))) &&
+    (agentInfo === undefined ||
+      (isRecord(agentInfo) &&
+        isString(agentInfo['name']) &&
+        optionalString(agentInfo['title']) &&
+        optionalString(agentInfo['version'])))
+  );
+}
+
 /** Cached results come from storage: keep only well-formed entries. */
 function readCache(raw: unknown): Map<string, HarnessProbeResult> {
   const out = new Map<string, HarnessProbeResult>();
   if (!isRecord(raw)) return out;
-  for (const [id, r] of Object.entries(raw)) {
-    if (
-      isRecord(r) &&
-      r['harnessId'] === id &&
-      typeof r['probedAt'] === 'string' &&
-      (r['protocolVersion'] === 1 || r['protocolVersion'] === 2) &&
-      Array.isArray(r['options'])
-    )
-      out.set(id, r as unknown as HarnessProbeResult);
-  }
+  for (const [id, r] of Object.entries(raw)) if (isResult(id, r)) out.set(id, r);
   return out;
 }
 
 class TimeoutError extends Error {}
+
+/** What a probe's task gets from `withTimeout`. */
+interface ProbeRun {
+  /** The agent is connected (ended at once when the probe already timed out). */
+  onConnected(connection: AcpConnection): void;
+  /** The probe timed out or the service was disposed: stop before the next request. */
+  cancelled(): boolean;
+}
 
 /** Runs and caches harness probes. */
 export class HarnessProbes {
@@ -200,8 +260,8 @@ export class HarnessProbes {
           // Updated once connected (the registry may load meanwhile); a probe that fails earlier keeps this one.
           used = this.options.fingerprint(harnessId);
           try {
-            const result = await this.withTimeout(harnessId, (onConnected) =>
-              this.gather(harnessId, onConnected, (fp) => (used = fp)),
+            const result = await this.withTimeout(harnessId, (run) =>
+              this.gather(harnessId, run, (fp) => (used = fp)),
             );
             if (this.isStopped()) return;
             this.results.set(harnessId, result);
@@ -228,32 +288,35 @@ export class HarnessProbes {
     }
   }
 
-  /** Runs `task` with the probe timeout; on timeout the connection (once there is one) is ended. */
-  private async withTimeout<T>(
-    harnessId: string,
-    task: (onConnected: (c: AcpConnection) => void) => Promise<T>,
-  ): Promise<T> {
+  /**
+   * Runs `task` with the probe timeout. On timeout the agent is ended at once, also when it connects only later, and
+   * the task stops at its next step (`run.cancelled`).
+   */
+  private async withTimeout<T>(harnessId: string, task: (run: ProbeRun) => Promise<T>): Promise<T> {
     let connection: AcpConnection | undefined;
+    let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ms = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        timedOut = true;
+        connection?.dispose();
         reject(new TimeoutError(`no answer within ${Math.round(ms / 1000)} s`));
       }, ms);
     });
-    const work = task((c) => (connection = c));
+    const work = task({
+      onConnected: (c) => {
+        connection = c;
+        if (timedOut) c.dispose();
+      },
+      cancelled: () => timedOut || this.isStopped(),
+    });
+    // After a timeout the task still settles (its agent is gone); nobody waits for it.
+    work.catch(() => undefined);
     try {
       return await Promise.race([work, timeout]);
     } catch (err) {
-      if (err instanceof TimeoutError) {
-        connection?.dispose();
-        // The task may still connect after the timeout: end that agent too.
-        void work.then(
-          () => undefined,
-          () => undefined,
-        );
-        this.options.logger.info(`Probing ${harnessId} timed out`);
-      }
+      if (err instanceof TimeoutError) this.options.logger.info(`Probing ${harnessId} timed out`);
       throw err;
     } finally {
       clearTimeout(timer);
@@ -263,7 +326,7 @@ export class HarnessProbes {
   /** Starts the agent, opens the probe session, switches through the models, then closes it. */
   private async gather(
     harnessId: string,
-    onConnected: (c: AcpConnection) => void,
+    run: ProbeRun,
     usedFingerprint: (fp: string | undefined) => void,
   ): Promise<HarnessProbeResult> {
     const { connections, logger } = this.options;
@@ -273,18 +336,28 @@ export class HarnessProbes {
     });
     // Read after the launch was prepared (the registry may have loaded while connecting).
     usedFingerprint(this.options.fingerprint(harnessId));
-    onConnected(connection);
-    if (this.isStopped()) {
+    run.onConnected(connection);
+    /** Every step checks first: a timed-out or stopped probe sends nothing more. */
+    const step = () => {
+      if (run.cancelled()) throw new Error('probe stopped');
+    };
+    try {
+      step();
+    } catch (err) {
       connection.dispose();
-      throw new Error('stopped');
+      throw err;
     }
     const adapter = createAdapter(connection.protocolVersion, logger);
     let options: ConfigOption[] = [];
+    /** Whether the agent sent options since the last model switch (reset before each switch). */
+    let received: boolean;
     let modes: ModesState | undefined;
     const apply = (events: InternalEvent[]) => {
       for (const e of events) {
-        if (e.type === 'ConfigOptionsReplaced') options = e.options;
-        else if (e.type === 'ModesReplaced') modes = e.modes;
+        if (e.type === 'ConfigOptionsReplaced') {
+          options = e.options;
+          received = true;
+        } else if (e.type === 'ModesReplaced') modes = e.modes;
         else if (e.type === 'ModeChanged' && modes) modes = { ...modes, current: e.modeId };
       }
     };
@@ -299,27 +372,44 @@ export class HarnessProbes {
       sessionId = setup.sessionId;
       apply(adapter.adaptSetup(setup));
       for (const e of early) if (e.sessionId === sessionId) apply(adapter.adapt(e.update));
+      step();
       await connection.settle(SETTLE_MS);
       const defaults = options;
       const model = modelOption(defaults);
-      let byModel: Record<string, ConfigOption[]> | undefined;
+      // A Map: model values come from the agent (`constructor`, `__proto__` must not hit Object's own keys).
+      const perModel = new Map<string, ConfigOption[]>();
       if (model) {
-        byModel = { [String(model.currentValue)]: defaults };
+        perModel.set(toText(model.currentValue), defaults);
         for (const choice of model.choices) {
-          if (choice.value in byModel) continue;
+          if (perModel.has(choice.value)) continue;
+          step();
+          received = false;
           try {
             const answer = await connection.setConfigOption(sessionId, model.id, choice.value);
             // The answer is the full option list; agents that answer nothing send `config_option_update`.
-            if (answer) options = normalizeConfigOptions(answer, logger);
+            if (answer) {
+              options = normalizeConfigOptions(answer, logger);
+              received = true;
+            }
             await connection.settle(SETTLE_MS);
-            byModel[choice.value] = options;
           } catch (err) {
+            step();
             logger.info(
               `Probing ${harnessId}: model "${choice.value}" refused: ${errorMessage(err)}`,
             );
+            continue;
           }
+          // Only options the agent sent for this model: never the previous model's.
+          const now = received ? modelOption(options) : undefined;
+          if (now && toText(now.currentValue) === choice.value) perModel.set(choice.value, options);
+          else
+            logger.info(
+              `Probing ${harnessId}: no settings reported for model "${choice.value}"; its defaults are used`,
+            );
         }
       }
+      step();
+      const byModel = model ? Object.fromEntries(perModel) : undefined;
       return {
         harnessId,
         probedAt: (this.options.now?.() ?? new Date()).toISOString(),

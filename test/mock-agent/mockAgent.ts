@@ -113,6 +113,8 @@ export interface Scenario {
    * `model`-category option replaces the session's options with a copy of the entry (its model set to the value).
    */
   configByModel?: Record<string, Json[]> | undefined;
+  /** #212: `session/set_config_option` answers with an empty option list (and sends no update). */
+  configAnswerEmpty?: boolean | undefined;
   /**
    * Advertise initial `configOptions` (#28; v1 `sessionCapabilities.options`, v2 `session.options`). `session/new`
    * then applies them to `configOptions` in order, skipping unknown ids.
@@ -798,6 +800,7 @@ const v1Agent = v1
     }
     const target = config.find((o) => o['id'] === params.configId);
     if (target) target['currentValue'] = params.value;
+    if (scenario.configAnswerEmpty) return { configOptions: [] };
     return { configOptions: config as unknown as v1.SessionConfigOption[] };
   })
   .onRequest(v1.methods.agent.session.prompt, async ({ params, client }) => {

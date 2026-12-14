@@ -1,6 +1,6 @@
 import os from 'node:os';
 import * as vscode from 'vscode';
-import { createAuthHandler, forgetAuthMethods } from './acp/authentication';
+import { createAuthHandler, createProbeAuthHandler, forgetAuthMethods } from './acp/authentication';
 import { ConnectionManager } from './acp/ConnectionManager';
 import { QuickPickInteractionBroker } from './acp/QuickPickInteractionBroker';
 import { VscodeFileAccess } from './acp/VscodeFileAccess';
@@ -191,6 +191,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     files: new VscodeFileAccess(),
     broker,
     authHandler: createAuthHandler(globalState, (message) => {
+      log.info(message);
+    }),
+    probeAuthHandler: createProbeAuthHandler(globalState, (message) => {
       log.info(message);
     }),
     clientInfo: { name: 'sunbeam', title: 'Sunbeam', version },

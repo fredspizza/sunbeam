@@ -8,12 +8,19 @@ import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
 import {
   type HarnessProbeResult,
   HarnessProbes,
+  optionsForModel,
   PROBE_CACHE_KEY,
 } from '../../src/model/harnessProbe';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
 import { SessionStore } from '../../src/model/SessionStore';
 import { chosenOptions, settingsFields } from '../../src/views/newSession/settingsFields';
-import { MemoryLogger, MemorySink, NodeFileAccess, ScriptedBroker } from '../support/fakes';
+import {
+  MemoryLogger,
+  MemorySink,
+  NodeFileAccess,
+  ScriptedBroker,
+  waitFor,
+} from '../support/fakes';
 import { mockLaunch } from '../support/mockAgent';
 
 interface ProbeRig {
@@ -184,15 +191,86 @@ suite('Harness probes (#212)', function () {
     assert.equal(rig.connects, 5, 'sync while running, launch unchanged: no second probe');
   });
 
-  test('a probe that does not finish in time fails and ends the agent', async () => {
+  test('a probe that does not finish in time fails; an agent connecting later is ended at once', async () => {
     rig = probeRig(dir, { mock: 'basic-v1' }, { timeoutMs: 20, connectDelayMs: 100 });
     await rig.probes.probe('mock');
     assert.match(rig.probes.get('mock').error ?? '', /no answer within/);
-    await new Promise((res) => setTimeout(res, 2000));
-    assert.ok(
-      rig.connections.every((c) => !c.isConnected),
+    await waitFor(() => rig!.connections.length === 1, 5000, 'the late connection');
+    await waitFor(
+      () => rig!.connections.every((c) => !c.isConnected),
+      2000,
       'the late connection was ended',
     );
+    assert.ok(
+      !rig.sink.lines.some((l) => l.includes('session/new')),
+      'nothing sent after the timeout',
+    );
+  });
+
+  test("a model switch the agent answers without settings is not recorded with the previous model's", async () => {
+    rig = probeRig(dir, { mock: 'probe-silent' });
+    await rig.probes.sync(['mock']);
+    const result = rig.probes.get('mock').result;
+    assert.ok(result);
+    assert.deepEqual(Object.keys(result.byModel ?? {}), ['default'], 'only the default model');
+  });
+
+  test('model values that are Object keys (constructor, __proto__) never resolve to inherited properties', () => {
+    const result: HarnessProbeResult = {
+      harnessId: 'h',
+      probedAt: '2026-12-14T00:00:00.000Z',
+      protocolVersion: 1,
+      options: [],
+      byModel: {},
+    };
+    assert.equal(optionsForModel(result, 'constructor'), result.options);
+    assert.equal(optionsForModel(result, '__proto__'), result.options);
+    assert.equal(optionsForModel(result, 'toString'), result.options);
+  });
+
+  test('cached results are validated in depth; malformed ones are dropped', () => {
+    const option = {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'a',
+      grouped: false,
+      choices: [{ value: 'a', name: 'A' }],
+    };
+    const entry = (extra: Record<string, unknown>) => ({
+      probedAt: '2026-12-14T00:00:00.000Z',
+      protocolVersion: 1,
+      options: [option],
+      ...extra,
+    });
+    rig = probeRig(
+      dir,
+      {},
+      {
+        cached: {
+          good: entry({
+            harnessId: 'good',
+            byModel: { a: [option] },
+            modes: { current: 'ask', available: [{ id: 'ask', name: 'Ask' }] },
+            agentInfo: { name: 'x', version: '1' },
+          }),
+          noChoices: entry({
+            harnessId: 'noChoices',
+            options: [{ ...option, choices: undefined }],
+          }),
+          badByModel: entry({ harnessId: 'badByModel', byModel: { a: 'nope' } }),
+          badModes: entry({ harnessId: 'badModes', modes: { current: 'ask' } }),
+          badChoice: entry({
+            harnessId: 'badChoice',
+            options: [{ ...option, choices: [{ value: 1 }] }],
+          }),
+        },
+      },
+    );
+    assert.ok(rig.probes.get('good').result);
+    for (const id of ['noChoices', 'badByModel', 'badModes', 'badChoice'])
+      assert.equal(rig.probes.get(id).result, undefined, id);
   });
 });
 

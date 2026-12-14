@@ -513,9 +513,10 @@ speed / model config / other options and the agent's name and version in Manage 
   (`launchFingerprint` in `src/harness/resolve.ts`) changed and forgets cached results of harnesses no longer
   enabled. The fingerprint is read again after connecting, so the registry load during the first probe does not
   cause a second one.
-- **Connections (`src/acp/ConnectionManager.ts`, `TrafficLog`):** `connect(…, { probe: true })` passes no auth
-  handler (an agent that needs sign-in fails the probe instead of prompting) and logs to one pooled
-  `ACP: <harness> (probe)` channel per harness.
+- **Connections (`src/acp/ConnectionManager.ts`, `TrafficLog`):** `connect(…, { probe: true })` uses the probe auth
+  handler (`rememberedOnlyAuthHandler`: the remembered #13 method only; without one, or when it fails, the probe fails
+  instead of prompting, and the remembered method is kept) and logs to one pooled `ACP: <harness> (probe)` channel per
+  harness.
 - **Activation (`src/extension.ts`):** probes start right away, on a trust grant, and 1 s after harness changes
   (registry load, settings edits). Not in test mode: integration tests call `api.harnessProbes` themselves, since the
   built-in harnesses would launch real agents.
@@ -536,6 +537,14 @@ speed / model config / other options and the agent's name and version in Manage 
   - A cached result shows with a note ("Settings from `<date>`; checking again failed: …") and Retry.
 - Not verified with real agents: Claude Agent, Codex and Antigravity model lists, per-model effort, and whether
   switching models on the probe session has side effects (e.g. writing a default model) → #213.
+- Review fixes (PR #214):
+  - Retry in the form no longer waits for the probe inside the form's message queue (it blocked Create and Cancel).
+  - Probes sign in with the remembered method (agents such as Antigravity ask for `authenticate` on every process).
+  - On timeout the agent is ended at once, also when it connects later, and the probe stops before its next request.
+  - Per-model options are kept in a `Map` and looked up as own properties only (`constructor`, `__proto__`).
+  - A model is recorded only when the agent reported options for it (their model value is the chosen one); else the
+    form uses the default options for it.
+  - Cached results are validated in depth (options, choices, per-model lists, modes, agent info).
 - **Tests:** unit tests in `test/unit/harnessProbe.test.ts` (per-model options, close and process end, cache,
   failures, sign-in, fingerprint sync, Retry while running, timeout; fields and chosen options),
   `newSessionForm.test.ts` (settings, preset prefill, notes, replaced session) and `startOptions.test.ts` (chosen over
