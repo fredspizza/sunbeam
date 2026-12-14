@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { type ChangedFile, type GitService } from '../../src/git/GitService';
 import { SessionStore } from '../../src/model/SessionStore';
+import { type SessionRecord } from '../../src/model/types';
 import { infoFileUri, InfoFileDecorations } from '../../src/views/FileDecorations';
 import { type InfoElement, InfoTreeProvider } from '../../src/views/InfoTreeProvider';
 import { SelectionService } from '../../src/views/SelectionService';
@@ -587,7 +588,7 @@ suite('Modified Files letters (integration, #175)', () => {
 });
 
 suite('Environment directories (integration, #203)', () => {
-  test('working and additional directories, missing ones flagged; copy actions use the row', async () => {
+  test('working and additional directories (repeats once), missing ones flagged; copy actions use the row', async () => {
     const ext = vscode.extensions.getExtension<SunbeamApi>(EXTENSION_ID);
     assert.ok(ext);
     await ext.activate();
@@ -602,7 +603,8 @@ suite('Environment directories (integration, #203)', () => {
         id,
         harnessId: 'mock',
         cwd,
-        additionalDirectories: [extra, gone],
+        // A repeated path (imported sessions, subagent updates) gets one row: tree item ids must be unique.
+        additionalDirectories: [extra, gone, extra],
         archived: false,
         createdAt: at,
         lastSeenAt: at,
@@ -667,6 +669,102 @@ suite('Environment directories (integration, #203)', () => {
       provider.dispose();
       decorations.dispose();
       await fs.rm(extra, { recursive: true, force: true });
+    }
+  });
+  /** A provider over a plain store, focused on `focus`. */
+  function standalone(store: SessionStore, focus: string[]) {
+    const selection = new SelectionService();
+    selection.set(focus[0]);
+    for (const id of focus.slice(1)) selection.drill(id);
+    const decorations = new InfoFileDecorations();
+    const git = { branchInfo: () => Promise.resolve(undefined) };
+    const provider = new InfoTreeProvider(
+      store,
+      selection,
+      // A stub with only the method Environment reads; the provider's type is the whole service.
+      git as unknown as GitService,
+      decorations,
+      () => false,
+    );
+    return {
+      provider,
+      dispose: () => {
+        provider.dispose();
+        decorations.dispose();
+      },
+    };
+  }
+
+  function record(id: string, cwd: string, extra: Partial<SessionRecord> = {}): SessionRecord {
+    const at = new Date().toISOString();
+    return {
+      id,
+      harnessId: 'mock',
+      cwd,
+      additionalDirectories: [],
+      archived: false,
+      createdAt: at,
+      lastSeenAt: at,
+      ...extra,
+    };
+  }
+
+  test('a drilled-in subagent follows the directories its parent changes', async () => {
+    const cwd = await fs.realpath(os.tmpdir());
+    const id = `inherit-${Date.now()}`;
+    const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    store.addSession(record(id, cwd), { connected: true });
+    store.apply(id, [
+      { type: 'SubagentUpsert', childId: `${id}-p`, patch: { additionalDirectories: ['/a'] } },
+    ]);
+    store.apply(`${id}-p`, [{ type: 'SubagentUpsert', childId: `${id}-c`, patch: {} }]);
+    store.flush();
+    const { provider, dispose } = standalone(store, [id, `${id}-p`, `${id}-c`]);
+    let refreshes = 0;
+    provider.onDidChangeTreeData(() => refreshes++);
+    const dirs = async () =>
+      (await infoRows(provider, infoSection(`${id}-c`, 'environment')))
+        .filter((r) => r.element.type === 'directory')
+        .map((r) => r.item.label);
+    try {
+      await provider.getChildren();
+      assert.deepEqual(await dirs(), [cwd, '/a'], 'inherited from the parent subagent');
+      store.apply(id, [{ type: 'SubagentUpsert', childId: `${id}-p`, patch: { title: 'Parent' } }]);
+      store.flush();
+      assert.equal(refreshes, 0, "an ancestor's other changes do not refresh");
+      store.apply(id, [
+        { type: 'SubagentUpsert', childId: `${id}-p`, patch: { additionalDirectories: ['/b'] } },
+      ]);
+      store.flush();
+      await waitFor(() => refreshes > 0, 2000, 'refresh after the inherited roots changed');
+      await provider.getChildren();
+      assert.deepEqual(await dirs(), [cwd, '/b']);
+    } finally {
+      dispose();
+    }
+  });
+
+  test('read-only Settings: Agent Instructions does not open the setting for a delegate', async () => {
+    const cwd = await fs.realpath(os.tmpdir());
+    const caller = `caller-${Date.now()}`;
+    const id = `delegate-${Date.now()}`;
+    const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    store.addSession(record(caller, cwd), { connected: true });
+    store.addSession(record(id, cwd, { delegate: { callerId: caller } }), {
+      connected: true,
+      agentInstructions: { status: 'sent', text: 'Keep a checklist' },
+    });
+    store.flush();
+    const { provider, dispose } = standalone(store, [id]);
+    try {
+      const [other] = await settingsRows(provider, id);
+      assert.equal(other?.item.contextValue, 'sunbeam.readOnlyField.other');
+      const [instructions] = await infoRows(provider, other.element);
+      assert.equal(instructions?.item.label, 'Agent Instructions');
+      assert.equal(instructions.item.contextValue, 'sunbeam.readOnlyField.agentInstructions');
+      assert.equal(instructions.item.command, undefined, 'no link to the editable setting');
+    } finally {
+      dispose();
     }
   });
 });

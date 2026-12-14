@@ -107,10 +107,14 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       selection.onDidChange(() => {
         this.refresh();
       }),
-      // Only changes to the focused node or its descendants matter (events are already debounced).
+      // Only changes to the focused node or its descendants matter (events are already debounced), and an
+      // ancestor's change that alters the directories the focused node inherits (#203).
       store.onDidChangeSession((c) => {
         const focused = this.selection.focusedId;
-        if (focused && this.store.subtree(focused).includes(c.sessionId)) this.refresh();
+        if (!focused) return;
+        if (this.store.subtree(focused).includes(c.sessionId)) this.refresh();
+        else if (this.isAncestor(c.sessionId, focused) && this.rootsChanged(focused))
+          this.refresh();
       }),
       // Removed sessions and subagents (deleted, gone on reconnect): forget their letters and reads (#175).
       store.onDidChangeTree(() => {
@@ -119,6 +123,26 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         for (const id of this.filesRead.keys()) if (!present(id)) this.filesRead.delete(id);
       }),
     );
+  }
+
+  /** The focused node's effective roots as last rendered, to spot inherited changes (#203). */
+  private shownRoots: { nodeId: string; key: string } | undefined;
+
+  private rootsKey(nodeId: string): string {
+    return JSON.stringify(this.store.effectiveRoots(nodeId) ?? null);
+  }
+
+  /** Whether the node's effective roots differ from the ones last rendered. */
+  private rootsChanged(nodeId: string): boolean {
+    return this.shownRoots?.nodeId !== nodeId || this.shownRoots.key !== this.rootsKey(nodeId);
+  }
+
+  private isAncestor(ancestorId: string, nodeId: string): boolean {
+    for (let node = this.store.get(nodeId); node?.kind === 'subagent';) {
+      if (node.parentId === ancestorId) return true;
+      node = this.store.get(node.parentId);
+    }
+    return false;
   }
 
   /** Whether the selected session's Modified Files show all branch changes (else agent changes). */
@@ -222,8 +246,9 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     const exists = await isDirectory(roots.cwd);
     const branch =
       exists && (await this.safely('branch', () => this.git.branchInfo(nodeId))) !== undefined;
+    // Imported sessions and subagent updates can repeat a path; one row each, so the ids stay unique.
     const additional = await Promise.all(
-      roots.additionalDirectories.map(async (dir): Promise<InfoElement> => ({
+      [...new Set(roots.additionalDirectories)].map(async (dir): Promise<InfoElement> => ({
         type: 'directory',
         nodeId,
         path: dir,
@@ -256,6 +281,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     if (!node) return [];
     const nodeId = node.id;
     const sections: InfoElement[] = [];
+    this.shownRoots = { nodeId, key: this.rootsKey(nodeId) };
     const cwd = this.store.effectiveRoots(nodeId)?.cwd;
     // Environment whenever there is a working directory (#203); a missing folder is flagged on its row.
     if (cwd) {
@@ -514,6 +540,11 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     item.id = `${node.id}/settings/instructions`;
     item.description = row.description;
     item.tooltip = row.tooltip;
+    // Read-only Settings (delegate and temporary sessions, #203): no link to the editable setting.
+    if (this.readOnly(node)) {
+      item.contextValue = 'sunbeam.readOnlyField.agentInstructions';
+      return item;
+    }
     item.contextValue = 'sunbeam.field.agentInstructions';
     item.command = {
       command: 'workbench.action.openSettings',

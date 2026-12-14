@@ -94,6 +94,31 @@ suite('harness icons (#24)', () => {
     assert.match(noViewBox.light, /fill="#f00"/);
     assert.notEqual(noViewBox.light, noViewBox.dark, 'slash is themed even for fixed-color SVGs');
 
+    // The root is found after the prolog (#200 review): an `<svg>` inside a leading comment, a doctype and a `>` in a
+    // quoted attribute do not cut the wrapper short.
+    const tricky = [
+      '<?xml version="1.0"?>',
+      '<!-- exported from <svg> editor -->',
+      '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd" [<!ENTITY a "b">]>',
+      '<svg xmlns="http://www.w3.org/2000/svg" data-note="a > b" width="24" height="24"><path d="M0 0h24"/></svg>',
+    ].join('\n');
+    for (const variant of Object.values(archivedSvgFromSvg(tricky))) {
+      assert.doesNotMatch(
+        variant,
+        /<!--|<!DOCTYPE|editor/,
+        'nothing of the prolog inside the wrapper',
+      );
+      assert.match(
+        variant,
+        /<g [^>]*><svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" data-note="a > b" viewBox="0 0 24 24" x="0" y="0" width="16" height="16"><path d="M0 0h24"\/><\/svg><\/g>/,
+      );
+    }
+    // A self-closing root stays self-closing.
+    assert.match(
+      archivedSvgFromSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"/>').light,
+      /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 8 8" x="0" y="0" width="16" height="16"\/><\/g>/,
+    );
+
     const pngArchived = archivedSvgFromPng(PNG);
     assert.match(pngArchived.light, /href="data:image\/png;base64,/);
     assert.match(pngArchived.light, /id="sunbeam-archived-mask"/);

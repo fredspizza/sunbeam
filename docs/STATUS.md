@@ -511,6 +511,16 @@ Branch: `feature/203-session-info-settings`. Decisions by the user on 2026-12-14
   `test/support/infoTree.ts`. The merge-base "empty list after push" git test failed once in a combined run and
   passed alone (timing flake, see #109).
 
+- **Review fixes:** repeated additional directories (imported sessions, subagent updates) get one row, so tree item
+  ids stay unique. A drilled-in subagent refreshes when an ancestor's change alters the roots it inherits (the
+  provider remembers the focused node's effective roots from the last render; other ancestor changes still do not
+  refresh). In read-only Settings the Agent Instructions row uses `sunbeam.readOnlyField.agentInstructions` and does
+  not open the editable setting. Also fixed in `harnessIcons.ts` (#200): the archived SVG wrapper finds the root
+  `<svg>` with a small scanner that skips the prolog (XML declaration, comments, processing instructions, doctype)
+  and honours quoted attribute values, so an `<svg>` inside a leading comment no longer yields a malformed icon.
+  Tests: integration (`infoPanel`: repeated path, inherited roots refresh, read-only Agent Instructions) and unit
+  (`harnessIcons`: comment, doctype, quoted `>`, self-closing root).
+
 ## #200 — Crossed-out harness icon on archived chat tabs ✅
 
 Branch: `feature/200-archived-tab-icon`. Decisions by the user on 2026-12-12; recorded on #200.

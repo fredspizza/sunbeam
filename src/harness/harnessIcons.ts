@@ -116,15 +116,69 @@ function wrapArchivedIcon(content: string, slashColor: string): string {
   ].join('');
 }
 
+/** The index after the first `>` at or after `from` that is outside quotes (and, for a doctype, outside `[…]`). */
+function tagEnd(text: string, from: number, brackets = false): number | undefined {
+  let quote = '';
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'") quote = c;
+    else if (brackets && c === '[') depth++;
+    else if (brackets && c === ']') depth--;
+    else if (c === '>' && depth <= 0) return i + 1;
+  }
+  return undefined;
+}
+
+/**
+ * The root `<svg>` start tag of a document: the prolog (XML declaration, comments, processing instructions, doctype)
+ * is skipped, so an `<svg>` inside a leading comment is not taken for the root, and quoted attribute values may hold
+ * `>` (#200 review). Undefined when the first element is not `<svg>` or the markup is cut off.
+ */
+function svgRootTag(
+  svg: string,
+): { start: number; end: number; attrs: string; selfClosing: boolean } | undefined {
+  let i = 0;
+  for (;;) {
+    const lt = svg.indexOf('<', i);
+    if (lt < 0) return undefined;
+    let next: number | undefined;
+    if (svg.startsWith('<!--', lt)) {
+      const close = svg.indexOf('-->', lt + 4);
+      next = close < 0 ? undefined : close + 3;
+    } else if (svg.startsWith('<?', lt)) {
+      const close = svg.indexOf('?>', lt + 2);
+      next = close < 0 ? undefined : close + 2;
+    } else if (/^<!doctype\b/i.test(svg.slice(lt, lt + 10))) {
+      next = tagEnd(svg, lt + 9, true);
+    } else if (/^<svg[\s/>]/i.test(svg.slice(lt, lt + 5))) {
+      const end = tagEnd(svg, lt + 4);
+      if (end === undefined) return undefined;
+      const inner = svg.slice(lt + 4, end - 1);
+      const selfClosing = /\/\s*$/.test(inner);
+      return {
+        start: lt,
+        end,
+        attrs: selfClosing ? inner.replace(/\/\s*$/, '') : inner,
+        selfClosing,
+      };
+    } else {
+      return undefined;
+    }
+    if (next === undefined) return undefined;
+    i = next;
+  }
+}
+
 /** Prepares an SVG document to sit inside a 16×16 parent `<svg>`, synthesizing a `viewBox` when needed. */
 function normalizeNestedSvg(svg: string): string {
-  const start = svg.search(/<svg[\s>]/i);
-  const body = start >= 0 ? svg.slice(start) : svg;
-  const match = /^<svg(\s[^>]*)?(\/?)>/i.exec(body);
-  if (!match) return body;
-  const rawAttrs = match[1] ?? '';
-  const selfClosing = match[2] ?? '';
-  const rest = body.slice(match[0].length);
+  const root = svgRootTag(svg);
+  if (!root) return svg;
+  const rawAttrs = root.attrs;
+  const selfClosing = root.selfClosing ? '/' : '';
+  const rest = svg.slice(root.end);
   let viewBox = '';
   if (!/\bviewBox\s*=/i.test(rawAttrs)) {
     const w = positiveSvgPx(readSvgAttr(rawAttrs, 'width'));
