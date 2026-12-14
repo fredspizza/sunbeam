@@ -69,10 +69,12 @@ above are deliberate policy, not suppressions.
 
 ### 2026-12-14 — Temporary sessions review follow-ups (overview §6.1; chat spec §4a; #139)
 
-- Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename, Archive,
-  Close and Delete Session refuse temporary sessions; the keep cap also applies at startup and on a setting change.
-- Chat spec §4a Transform: the result is the first `<result>` to the last `</result>`; the prompt editor locks
-  when Improve is clicked, before its QuickPicks.
+- Overview §6.1 Temporary group: a running row shows `running` instead of a duration; palette Rename and Archive
+  refuse temporary sessions, Close cancels a running one and Delete is the row's own Delete; the keep cap also
+  applies at startup and 2 s after the setting last changed.
+- Chat spec §4a Transform: the result runs from the first line that is just `<result>` to the last line that is just
+  `</result>` (else the first `<result>` to the last `</result>`); the prompt editor locks when Improve is clicked,
+  before its QuickPicks.
 
 ### 2026-12-14 — Harness probe checked with real agents (overview §8; #213)
 
@@ -528,23 +530,30 @@ above are deliberate policy, not suppressions.
 Branch: `fix/139-temporary-review-followups`. Decisions (user, recorded in #139 on 2026-12-14) for the five P3
 findings from the #134 review:
 
-- **Improve:** `PromptEditor.improve` locks the editor (`improveState` with the label "Improve…") before the prompt
-  and target QuickPicks and unlocks it in `finally`, so text typed after the input was taken can't be replaced; a
-  cancelled pick runs nothing.
-- **`extractResult`:** the first `<result>` to the last `</result>`, so a result that mentions the markers stays whole.
-  Two separate blocks now come back as one span (previously the last block).
-- **Cap:** `TemporarySessions.prune` also runs after `restore` / `markInterrupted` at startup and when
-  `sunbeam.temporarySessions.keep` changes (`extension.ts`). Calls are chained, so overlapping ones don't forget a
-  session twice.
-- **Palette commands:** Rename, Archive, Close and Delete Session resolve their session through
-  `SessionsPanel.userSession`, which refuses a temporary one with an information message (any argument source).
+- **Improve:** the webview locks the editor on the click ("Improve…"), and `PromptEditor.improve` keeps it locked
+  through the prompt and target QuickPicks and the run, unlocking it in `finally` (or at once when it can't improve),
+  so text typed after the input was taken can't be replaced; a cancelled pick runs nothing.
+- **`extractResult`:** markers on their own lines win: the first line that is just `<result>` to the last line that is
+  just `</result>`, so neither a preamble that mentions the tag nor a result that contains the markers breaks it.
+  Without such lines, the first `<result>` to the last `</result>`.
+- **Cap:** `TemporarySessions.prune` also runs after `restore` / `markInterrupted` at startup, and `pruneSoon` runs it
+  2 s after `sunbeam.temporarySessions.keep` last changed (the Settings editor saves the number while it is typed,
+  and forgetting can't be undone). Calls are chained, so overlapping ones don't forget a session twice; a failed
+  prune is logged and doesn't stop later ones.
+- **Palette commands:** Rename and Archive resolve their session through `SessionsPanel.userSession`, which refuses a
+  temporary one with an information message (any argument source). Close on a temporary session cancels a running
+  run (an ended one is already closed); Delete runs `sunbeam.temporary.delete` (its own confirmation).
 - **Elapsed time:** `temporaryDescription` shows `running` instead of the duration while the run is in progress.
 - **Small decisions (Claude):** the lock label while the pickers are open is "Improve…"; Cancel shows then too but has
   no run to cancel (Escape on the QuickPick does). `ScriptedPrompter.pickWith` may return a promise, so a test can
   look at the UI while a QuickPick is open.
-- **Tests:** unit `temporarySessions.test.ts` (nested markers, the running description, a lowered cap applied by
-  overlapping prunes); integration `temporarySessions.test.ts` (the editor is locked during the target pick and
-  unlocked after a cancel; palette Rename, Archive and Delete leave a temporary session alone).
+- **Review fixes (same PR):** the debounced setting prune, line-anchored result markers, the prune chain's catch,
+  the webview's own lock on the click, and Close / Delete routed to the temporary row's Cancel / Delete.
+- **Tests:** unit `temporarySessions.test.ts` (nested markers, a preamble that mentions the tag, the running
+  description, a lowered cap applied by overlapping prunes, a cap that passes through a lower value while it changes,
+  a failed prune followed by a working one); integration `temporarySessions.test.ts` (the editor is locked during the
+  target pick and unlocked after a cancel; palette Rename and Archive leave a temporary session alone, Close leaves an
+  ended one, Delete asks the temporary row's question).
 
 ## #213 — Harness probe checked with real agents ✅
 

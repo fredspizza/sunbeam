@@ -108,6 +108,17 @@ suite('Temporary sessions: prompt variables (#134)', () => {
       'Use <result>x</result> here.',
     );
     assert.equal(extractResult('</result> <result>'), undefined);
+    // #139 review: a preamble that mentions the tag stays out (markers on their own lines win).
+    assert.equal(
+      extractResult('Here it is inside <result> tags:\n<result>\nNew text\n</result>\nDone.'),
+      'New text',
+    );
+    assert.equal(
+      extractResult(
+        'Wrapped in <result></result>:\n  <result>\nA <result> inside\n</result>\n  </result>  \n',
+      ),
+      'A <result> inside\n</result>',
+    );
     assert.equal(extractResult('<result>\r\n  x\r\n</result>'), '  x');
     assert.equal(extractResult('No marker here'), undefined);
     assert.equal(extractResult('<result>unterminated'), undefined);
@@ -447,6 +458,33 @@ suite('Temporary sessions: runs (#134, mock agent)', function () {
       'only the newest stays',
     );
     assert.ok(r.store.getSession(origin.id), 'normal sessions are never pruned');
+  });
+
+  test('a cap that is still changing applies only once it settles; a failed prune does not stop later ones (#139)', async () => {
+    let keep: () => number = () => 3;
+    r = tempRig(kv, path.join(dir, '.cache'), () => keep());
+    const origin = await r.service.startSession('temp-no-marker', dir);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++)
+      ids.push((await r.temps.start(request(origin.id, 'temp-review', 'review')).done).tempId!);
+    const { store } = r;
+    const kept = () => ids.map((id) => store.getSession(id) !== undefined);
+
+    // Typing 10 → 15 in the Settings editor passes through 1: only the settled value counts.
+    keep = () => 1;
+    r.temps.pruneSoon(50);
+    keep = () => 3;
+    r.temps.pruneSoon(50);
+    await new Promise((res) => setTimeout(res, 150));
+    assert.deepEqual(kept(), [true, true, true], 'the passing value forgot nothing');
+
+    keep = () => {
+      throw new Error('boom');
+    };
+    await r.temps.prune();
+    keep = () => 2;
+    await r.temps.prune();
+    assert.deepEqual(kept(), [false, true, true], 'the next prune still runs');
   });
 
   test('a reload marks a running temporary session and its card interrupted, and does not reconnect it', async () => {

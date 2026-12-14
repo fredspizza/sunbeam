@@ -232,11 +232,11 @@ counts the running ones ("Temporary (1 running)"). Row: title `<prompt> · <harn
 `for <original> · <duration> · <cost>` (`—` when unknown; `running` instead of the duration while it runs, #139),
 tooltip with the preset and the result ("2 findings", "Prompt replaced" or the error). Context menu: Open Chat,
 Reveal Original Session, Cancel Temporary Session (inline too, while it runs), Delete Temporary Session… (Sunbeam
-forgets it). No Archive, Group, Rename or drag and drop; from the Command Palette or a keybinding, Rename, Archive,
-Close and Delete Session refuse a temporary session with a message (#139). Only the newest
-`sunbeam.temporarySessions.keep` (default 10) closed ones are kept; older ones are forgotten (Sunbeam created them)
-when a run ends, at startup and when the setting changes (#139). Temporary sessions are never reconnected and raise
-no attention signals (§8): the card in the original chat
+forgets it). No Archive, Group, Rename or drag and drop; from the Command Palette or a keybinding, Rename and
+Archive refuse a temporary session with a message; Close cancels a running one and Delete is the row's own Delete
+(#139). Only the newest `sunbeam.temporarySessions.keep` (default 10) closed ones are kept; older ones are forgotten
+(Sunbeam created them) when a run ends, at startup and 2 s after the setting last changed (#139). Temporary sessions
+are never reconnected and raise no attention signals (§8): the card in the original chat
 covers them.
 
 **Delegates** (#29): a delegate session (a task the caller handed to another harness, §6.3) is not a root row while

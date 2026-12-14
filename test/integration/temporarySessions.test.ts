@@ -286,18 +286,25 @@ suite('Temporary sessions (integration, #134)', function () {
     assert.equal(editor()?.text, 'fix login');
     assert.equal(cards(origin).length, 1, 'no run');
 
-    // #139: palette session commands refuse a temporary session.
+    // #139: palette Rename and Archive refuse a temporary session; Close leaves an ended one alone; Delete is the
+    // temporary row's own Delete (declined here).
     prompter.reset();
     prompter.inputValue = 'Renamed';
+    prompter.confirmAnswer = false;
     const title = api.store.getSession(temp.id)?.record.titleOverride;
     await vscode.commands.executeCommand('sunbeam.renameSession', temp.id);
     await vscode.commands.executeCommand('sunbeam.archiveSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.closeSession', temp.id);
     await vscode.commands.executeCommand('sunbeam.deleteSession', temp.id);
     const kept = api.store.getSession(temp.id);
     assert.ok(kept, 'not deleted');
     assert.equal(kept.record.titleOverride, title, 'not renamed');
     assert.ok(!kept.record.archived, 'not archived');
-    assert.deepEqual(prompter.confirms, [], 'not asked');
+    assert.deepEqual(
+      prompter.confirms.map((c) => c.detail),
+      ['Sunbeam forgets this temporary session and its chat. The card in the original chat stays.'],
+      "Delete asks with the temporary row's question",
+    );
 
     // Run With… a harness whose answer has no marker: the text stays, an error card shows.
     prompter.pickWith = pickTargetThen('mock-temp-no-marker');
