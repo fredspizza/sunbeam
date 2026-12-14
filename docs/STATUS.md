@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — File cards for files agents return (chat spec §2, §3; overview §8 settings; #187)
+
+- Chat spec §2: `image`, `resource_link` and `resource` blocks in tool calls and agent/thought messages are file
+  cards with actions (Preview, Open, Open to the Side, Save As, Reveal in Explorer / File Manager, Copy Path), placed
+  where the block came in the message. New setting `sunbeam.chat.inlineContentLimit`. New `send_file` tool.
+- Chat spec §3: the `fileAction` webview message.
+- Overview: `mcp.uiControl` now also covers `send_file`.
+
 ### 2026-12-14 — Session settings move to Session Info (overview §6.1, §6.2; specs 03, 04; #203)
 
 - §6.1: the Sessions panel's Config node is gone; session and subagent rows expand to Subagents and Delegates only.
@@ -480,6 +488,49 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #187 — File cards: images and files agents return, with actions ✅
+
+Branch: `feature/187-file-cards`. Decisions by the user on 2026-12-12 and 2026-12-14 are recorded on #187: both ACP
+blocks and a `send_file` MCP tool; preview in VS Code editor tabs (no lightbox); images and ordinary files only
+(audio #188, video #189); cards point to the path and keep no copy; a `sunbeam.chat` inline limit; files outside the
+session's folders get a card with a marker, no thumbnail, and a confirmation once per card before opening;
+`send_file` items are standalone transcript items; cards sit inline where their block came.
+
+- **Model:** `blocksText` (`src/model/adapters/common.ts`) no longer writes `[name](uri)` or embedded text for file
+  blocks. Each file attachment gets `sunbeamOffset`, its position in the message text, and `MessageChunk` shifts it
+  by the text already there. `textWithFileLinks` puts the links back for plain-text uses (`{{transcript}}`).
+  Attachments cached before #187 have no offset and keep the old rendering (text links; agent images after the text).
+- **Cards** (`src/chat/fileCards.ts`): `fileSource` reads a block into a local file / http(s) link / other link /
+  embedded content. `fileCard` builds the view. `FileFactsCache` keeps `fs.stat` (size, missing) and thumbnails behind
+  synchronous lookups and re-renders the chats when they change, like `FileExistenceCache` (#24). Thumbnails are read
+  only inside the roots (symlinks resolved), within the limit, and go through the #59 image registry. Images in tool
+  calls are now cards too; the user's own prompt images are unchanged.
+- **Actions** (`src/chat/fileActions.ts`): the webview sends `fileAction` (item id, card index, action), validated
+  in `webviewMessages.ts`. The host resolves the block from the transcript (`fileCardSource`), never from the
+  webview. The outside-folders confirmation and the Save As dialog go through `Prompter` (new `saveFile`) so tests
+  can script them. A "yes" is remembered by the chat manager for the window, so reopening the tab does not ask again.
+- **`send_file`** (`src/mcp/ui/uiTools.ts`, `uiControl` group): existing files only (absolute, or relative to the
+  session folder), at most 20, all or nothing. `SessionStore.addSentFiles` adds a `files` transcript item right after
+  the caller's latest tool call whose title or input names `send_file` (else at the end). On a replay
+  (`beginReconnect('replay')`) these items are set aside and go back after their tool call when it is replayed, or at
+  the end when it is not. Search finds them by caption and path.
+- Own decisions:
+  - Preview vs Open: Preview opens Markdown in the Markdown preview and anything else with `vscode.open` in a preview
+    tab. Open and Open to the Side open a pinned tab. PDFs use `vscode.open` (VS Code has no built-in PDF viewer; a
+    PDF extension takes over when installed).
+  - Reveal in Explorer outside the workspace folders offers Reveal in File Manager instead (the Explorer cannot show
+    the file).
+  - The inline limit is in MB, measured as base64 like the #59 image limit (default 5, 0.1–50).
+  - Embedded content opens from `<tmpdir>/sunbeam-files/<hash>/<safe name>`; Save As defaults to the session folder.
+  - Like other chat links, opening a file uses the active editor group, so it covers the chat tab.
+- Not verified with a real agent: that Claude Agent and Codex title the MCP tool call so that it contains
+  `send_file` (the card then goes after it; otherwise at the end of the transcript) → #205.
+- **Tests:** unit tests in `test/unit/fileCards.test.ts` (offsets, chunk shifts, links in plain text, sources, card
+  flags, chat items, `fileCardSource`, `send_file` placement and replay, message validation, safe names), `send_file`
+  in `uiControlMcp.test.ts`, updated `images.test.ts`. Integration test `test/integration/chatFiles.test.ts` with the
+  new `files-v1` mock scenario: cards in order, flags and actions, Preview, Open, Copy Path, Save As, and the
+  outside-folders confirmation. `chatImages.test.ts` now expects the agent's image to open from `sunbeam-files`.
 
 ## #203 — Session Info: Environment and Settings sections (config moves out of the Sessions panel) ✅
 
