@@ -313,6 +313,11 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     turnTimeoutMs: () =>
       Math.max(0, settings().get<number>('delegation.turnTimeoutMinutes', 0)) * 60_000,
   });
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('sunbeam.temporarySessions.keep')) void temps.prune();
+    }),
+  );
   context.subscriptions.push({
     dispose: () => {
       temps.dispose();
@@ -331,6 +336,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const restoreAndReconnect = async (): Promise<{ reconnected: Promise<ReconnectOutcome[]> }> => {
     await sessionService.restore();
     temps.markInterrupted();
+    // #139: a cap lowered since the last run applies now, not only when the next run ends.
+    void temps.prune();
     if (!settings().get<boolean>('reconnectOnStartup', true))
       return { reconnected: Promise.resolve([]) };
     if (!vscode.workspace.isTrusted) {

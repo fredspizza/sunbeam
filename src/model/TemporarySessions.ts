@@ -121,6 +121,7 @@ export function temporaryToForget(sessions: readonly SessionLive[], keep: number
 export class TemporarySessions {
   private readonly runs = new Map<string, Run>();
   private readonly disposables: Disposable[] = [];
+  private pruning: Promise<void> = Promise.resolve();
   private readonly now: () => Date;
 
   constructor(private readonly options: TemporarySessionsOptions) {
@@ -346,8 +347,16 @@ export class TemporarySessions {
     if (this.options.store.getSession(tempId)) await this.options.sessions.forget(tempId);
   }
 
-  /** Forgets the closed temporary sessions beyond the cap. */
-  async prune(): Promise<void> {
+  /**
+   * Forgets the closed temporary sessions beyond the cap: when a run ends, at startup and when the cap changes
+   * (#139). Calls run one after the other, so overlapping ones don't forget the same session twice.
+   */
+  prune(): Promise<void> {
+    this.pruning = this.pruning.then(() => this.pruneNow());
+    return this.pruning;
+  }
+
+  private async pruneNow(): Promise<void> {
     const keep = this.options.keep?.() ?? DEFAULT_TEMPORARY_KEEP;
     for (const id of temporaryToForget(this.options.store.topLevel(), keep)) {
       try {
