@@ -4,7 +4,8 @@
  * - Built-ins ship with Sunbeam. An edited built-in is stored in the user library under the built-in's id and
  *   always wins over the shipped text; an unedited one follows the shipped text. Optional built-ins can be
  *   deleted (remembered), required ones cannot.
- * - The user's own prompts live in the user library (VS Code extension state, synced).
+ * - The user's own prompts live in the user library (VS Code extension state, synced). One with an optional
+ *   built-in's name (compared case-insensitively) replaces that built-in (#223).
  * - Repository prompts (`.sunbeam/prompts/*.md`) win over a user-level prompt with the same name (compared
  *   case-insensitively). One that would replace a required prompt is used only in a trusted workspace.
  */
@@ -60,9 +61,25 @@ function currentId(id: string): string {
   return Object.hasOwn(RENAMED_BUILTIN_IDS, id) ? (RENAMED_BUILTIN_IDS[id] ?? id) : id;
 }
 
+/** A current id as it is stored: a renamed built-in keeps its old id in extension state (#223). */
+function storedId(id: string): string {
+  return Object.entries(RENAMED_BUILTIN_IDS).find(([, to]) => to === id)?.[0] ?? id;
+}
+
+/**
+ * The user library as written to extension state: renamed built-ins under their old ids (#223), which every
+ * Sunbeam version knows. `parseUserLibrary` maps them back.
+ */
+export function storedUserLibrary(state: UserLibraryState): UserLibraryState {
+  return {
+    prompts: state.prompts.map((p) => ({ ...p, id: storedId(p.id) })),
+    deletedBuiltins: state.deletedBuiltins.map(storedId),
+  };
+}
+
 /**
  * The user library from extension state (untrusted: anything malformed is dropped). Renamed built-ins' old ids
- * are read as the new ones; the next write stores them so.
+ * are read as the new ones.
  */
 export function parseUserLibrary(raw: unknown): UserLibraryState {
   if (typeof raw !== 'object' || raw === null) return EMPTY_USER_LIBRARY;
@@ -131,15 +148,23 @@ function userLevel(user: UserLibraryState, builtins: readonly BuiltinPrompt[]): 
       edited: edit !== undefined,
     });
   }
-  for (const p of user.prompts)
-    if (isUserPromptId(p.id))
-      out.push({
-        ...p,
-        overrides: { ...p.overrides },
-        source: 'user',
-        required: false,
-        edited: false,
-      });
+  for (const p of user.prompts) {
+    if (!isUserPromptId(p.id)) continue;
+    // The user's own prompt with an optional built-in's name replaces it (#223), like a repository prompt does:
+    // it may predate the built-in, and `/<command>` should reach the user's prompt.
+    const replaced = out.find(
+      (b) => b.source === 'builtin' && !b.required && !b.shadowedBy && key(b.name) === key(p.name),
+    );
+    if (replaced) replaced.shadowedBy = p.id;
+    out.push({
+      ...p,
+      overrides: { ...p.overrides },
+      source: 'user',
+      required: false,
+      builtinId: replaced?.builtinId,
+      edited: false,
+    });
+  }
   return out;
 }
 
@@ -167,7 +192,9 @@ export function effectiveLibrary(input: {
       });
       continue;
     }
-    const replaced = prompts.find((p) => p.source !== 'workspace' && key(p.name) === k);
+    const replaced = prompts.find(
+      (p) => p.source !== 'workspace' && !p.shadowedBy && key(p.name) === k,
+    );
     if (replaced?.required && !input.trusted) {
       ignored.push({
         name: f.prompt.name,
@@ -235,10 +262,16 @@ export function nameError(
 ): string | undefined {
   if (!name.trim()) return 'Enter a name.';
   if (/[\n\r]/.test(name)) return 'The name must be one line.';
+  // The user's own prompt may take an optional built-in's name: it replaces the built-in (#223).
+  const editing = exceptId === undefined ? undefined : lib.prompts.find((p) => p.id === exceptId);
+  const own = target === 'user' && (editing === undefined || editing.source === 'user');
+  const optionalBuiltin = editing?.source === 'builtin' && !editing.required;
   const clash = lib.prompts.find(
     (p) =>
       p.id !== exceptId &&
       (target === 'workspace' ? p.source === 'workspace' : p.source !== 'workspace') &&
+      !(own && p.source === 'builtin' && !p.required) &&
+      !(optionalBuiltin && p.source === 'user') &&
       key(p.name) === key(name),
   );
   return clash

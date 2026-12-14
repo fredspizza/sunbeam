@@ -431,6 +431,60 @@ suite('Code review (integration, #82)', function () {
     await api.sessions.close(id);
   });
 
+  test('slash-command fallback: order, attachments, a cancelled question, no chat tab (#223 review)', async () => {
+    const id = await start('mock-review-plain'); // Advertises no commands.
+    api.chat.open(id);
+    const file = vscode.Uri.file(path.join(repo, 'math.ts')).toString();
+    const rendered = () => api.chat.rendered(id);
+    await waitFor(() => rendered() !== undefined, 10_000, 'chat rendered');
+    // The commit question is open while a second message is sent: the command still goes first, with the chip.
+    let answer = (): void => undefined;
+    prompter.pickWith = (items) =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(items.find((i) => i.value === featureCommit));
+        };
+      });
+    api.chat.attach(id, { uri: file, name: 'math.ts' });
+    await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(() => rendered()?.attachments.length === 0, 5000, 'chip taken at once');
+    api.chat.sendPrompt(id, 'second');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(userPrompts(id).length, 0, 'the second message waits for the command');
+    answer();
+    await agentDone(id, 2);
+    const messages = api.store
+      .getSession(id)!
+      .transcript.flatMap((t) => (t.kind === 'message' && t.role === 'user' ? [t] : []));
+    assert.ok(messages[0]?.text.startsWith('Review commit `'), messages[0]?.text);
+    assert.equal(messages[0]?.attachments?.length, 1, 'the chip went with the command');
+    const second = messages[1];
+    assert.ok(second);
+    assert.equal(second.text, 'second');
+    assert.equal((second.attachments ?? []).length, 0, 'no chip');
+
+    // A cancelled question sends nothing and gives back the command and its chip.
+    prompter.pickWith = () => undefined;
+    api.chat.attach(id, { uri: file, name: 'math.ts' });
+    await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown again');
+    api.chat.sendPrompt(id, '/review-commit');
+    await waitFor(
+      () => rendered()?.input === '/review-commit' && rendered()?.attachments.length === 1,
+      5000,
+      'command and chip given back',
+    );
+    assert.equal(userPrompts(id).length, 2, 'nothing sent');
+
+    // The prompt editor's Send without a chat tab uses the fallback too.
+    api.chat.panelFor(id)?.dispose();
+    await waitFor(() => api.chat.panelFor(id) === undefined, 5000, 'chat closed');
+    api.chat.sendPrompt(id, '/grill-me the plan');
+    await agentDone(id, 3);
+    assert.ok(userPrompts(id)[2]?.startsWith('Grill me about this plan'), userPrompts(id)[2]);
+    await api.sessions.close(id);
+  });
+
   test('Review Commit… with a typed SHA; a disconnected session is refused', async () => {
     const id = await start('mock-review-plain');
     prompter.pickWith = (items) => items.find((i) => i.value === 'enter-sha');

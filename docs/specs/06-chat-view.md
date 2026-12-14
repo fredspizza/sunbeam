@@ -364,7 +364,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     `ultrareview`, `security-review`, `simplify`, `verify`, `debug`, `init`, `recap`, `deep-research`, `grill-me`,
     `learn`, `improve-prompt`); edits stored under a renamed id (`review-uncommitted`) carry over.
   - The user library, in extension state (`sunbeam.promptLibrary`), synced with Settings Sync (`setKeysForSync`).
-    An edited built-in is stored whole and keeps the user's text when Sunbeam's default changes. **Reset to
+    An edited built-in is stored whole and keeps the user's text when Sunbeam's default changes; a renamed built-in
+    stays stored under its old id (#223). The user's own prompt with an optional built-in's name replaces that
+    built-in (#223). **Reset to
     Default** in the editor (with confirmation) discards the edit.
   - Repository prompts: `.sunbeam/prompts/*.md` in each workspace folder, one file per prompt: front matter
     (`name`, `description`) and the default body, then each override after a
@@ -386,7 +388,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   replacing it) by id, else a prompt whose name becomes the same slug (`Grill me` → `grill-me`; repository before
   user before built-in). Case-insensitive; a `namespace:` prefix is dropped. Transforms never answer. The text
   after the command fills `{{parameters}}`, or is appended as a paragraph when the body does not use it. No match:
-  the text is sent as typed. A cancelled question (commit, file) sends nothing and puts the command back.
+  the text is sent as typed. A cancelled question (commit, file) sends nothing and puts the command and its
+  attachments back; sends start in the order they were made. The prompt editor's Send uses it with or without a
+  chat tab.
 - **Temporary sessions (#134):**
   - **Run With…:** right-click on the composer's Review button (`webview/context`, section `review`; also the
     command Run Review With…) or on the prompt editor's Improve button (section `improve`) opens a QuickPick of the

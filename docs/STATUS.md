@@ -544,9 +544,9 @@ to the command names and match by id or name slug; the fallback setting on by de
 candidate list of new prompts, all optional.
 
 - **Ids (`src/prompts/builtins.ts`):** `review-uncommitted` → `review` (Codex `/review`); the other review ids
-  already matched. `RENAMED_BUILTIN_IDS` maps old ids, and `parseUserLibrary` reads stored edits and deletions under
-  the old id as the new one (the next write stores the new id). Display names are unchanged, so the view, its search
-  and the Review actions (`REVIEW_PROMPT_IDS`) behave as before.
+  already matched. `RENAMED_BUILTIN_IDS` maps old ids: `parseUserLibrary` reads them as the new ones, and
+  `storedUserLibrary` writes the old ones back, so extension state keeps `review-uncommitted`. Display names are
+  unchanged, so the view, its search and the Review actions (`REVIEW_PROMPT_IDS`) behave as before.
 - **New built-ins (optional):** `code-review`, `ultrareview`, `security-review` (review turns: `{{findings}}`),
   `simplify`, `verify`, `debug`, `init` (writes `AGENTS.md`; a `claude-agent` override writes `CLAUDE.md`), `recap`
   (`{{transcript}}`), `deep-research`, `grill-me`, `learn`. Checked against the probe data in #223 (Claude Agent
@@ -564,14 +564,30 @@ candidate list of new prompts, all optional.
     given (they target the agent, not the user's typing).
   - Until the agent's first `available_commands_update` arrives, no command counts as advertised, so a command typed
     in that window may get the library prompt even where the agent would run it.
-  - Settings Sync with an older Sunbeam: an edit stored under `review` is dropped there as an unknown id (the older
-    version keeps its default text); no data is lost on this machine.
+  - Settings Sync with an older Sunbeam: the renamed built-in stays stored under its old id, which every version
+    knows, so an older Sunbeam neither drops the edit nor deletes it everywhere when it writes the library.
+- **Review fixes (same PR):**
+  - The renamed built-in is stored under its old id (see Ids); before, a Settings Sync round trip through an older
+    Sunbeam could delete the user's edit.
+  - The user's own prompt with an optional built-in's name replaces that built-in, as a repository prompt does
+    (`shadowedBy`, `builtinId`; "User (replaces a built-in)", "replaced by your prompt"), so users whose prompts
+    predate the new built-ins (Debug, Init, …) can still save them and reach them with `/debug`. `nameError` lets
+    the user's own prompts take an optional built-in's name, never a required one's.
+  - `ChatPanel.submit` takes the attachments before the fallback, gives them back with the command when its question
+    is cancelled, and starts sends in the order they were made (`sendOrder`; only the fallback and the start of the
+    send are chained, not the turn). The prompt editor's Send without a chat tab uses the fallback too.
+  - Empty `{{parameters}}`: `dropEmptyParameterLines` removes lines holding only the placeholder (with the blank
+    lines after them) from the body before the other variables are filled in; values such as `{{selection}}` and
+    `{{transcript}}` keep their blank lines.
+  - A unit test checks that every `RENAMED_BUILTIN_IDS` target is a built-in.
 - **Tests:** unit `slashFallback.test.ts` (parsing, slugs, id and name matching, priorities, advertised commands,
   transforms and deleted built-ins, parameters, the built-ins' presence in `//`, the id migration);
   `promptLibrary.test.ts` narrowed to the review and transform built-ins. Integration `review.test.ts`: against the
   Codex-like mock (advertises `review`, `review-branch`, `review-commit`) `/review` runs natively, `/grill-me …` and
   `/review-file …` send the library prompts with their parameters, and with the setting off `/learn …` is sent as
-  typed.
+  typed; against a mock without commands, a message sent while `/review-commit` asks for the commit goes after it
+  and the chip goes with the command, a cancelled question gives back the command and chip, and the prompt
+  editor's Send without a chat tab uses the fallback.
 
 ## #139 — Temporary sessions: review follow-ups ✅
 

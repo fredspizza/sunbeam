@@ -23,7 +23,10 @@ export const REVIEW_PROMPT_IDS = {
   file: 'review-file',
 } as const;
 
-/** Built-in ids that were renamed (#223): stored edits and deletions under the old id carry over. */
+/**
+ * Built-in ids that were renamed (#223): old id → new id. The user library keeps storing the old id, so an older
+ * Sunbeam on the same Settings Sync account still knows the edit and doesn't drop it when it writes the library.
+ */
 export const RENAMED_BUILTIN_IDS: Readonly<Record<string, string>> = {
   'review-uncommitted': REVIEW_PROMPT_IDS.uncommitted,
 };

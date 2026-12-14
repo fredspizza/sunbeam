@@ -315,6 +315,8 @@ class ChatPanel implements vscode.Disposable {
   private readonly sentImages = new Set<string>();
   private readonly attachments = new Map<string, { label: string; attachment: PromptAttachment }>();
   private attachmentSeq = 0;
+  /** Settles when the last `submit` has started its send (#223: fallbacks may ask a question first). */
+  private sendOrder: Promise<void> = Promise.resolve();
   private pendingScroll: ScrollTarget | undefined;
   /** Composer text to set once the webview is ready (#94). */
   private pendingInput: { text: string; onlyIfEmpty: boolean } | undefined;
@@ -563,20 +565,44 @@ class ChatPanel implements vscode.Disposable {
    * turn like its Steer button (#84).
    */
   async submit(text: string, attachmentIds?: string[], steer = false): Promise<void> {
-    const fallback = await this.deps.slashFallback?.(this.sessionId, text);
-    if (fallback === 'cancelled') {
-      // The composer emptied on Send: give the command back, attachments stay as they are.
-      this.setInput(text, true);
-      return;
-    }
-    if (fallback !== undefined) text = fallback.text;
+    // Taken at once, so a message sent while a slash-command fallback asks a question (#223) can't take them.
     const attachments = (attachmentIds ?? [...this.attachments.keys()])
       .map((id) => this.attachments.get(id)?.attachment)
       .filter((a): a is PromptAttachment => a !== undefined);
     this.attachments.clear();
     this.postAttachments();
-    if (steer) await this.deps.sessions.steer(this.sessionId, text, attachments);
-    else await this.deps.sessions.submit(this.sessionId, text, attachments);
+    // Sends start in the order they were made, also when a fallback's question is still open (#223); the turns
+    // themselves are not waited for (the session queues them).
+    const started = this.sendOrder.then(async () => {
+      const resolved = await this.resolveFallback(text, attachments);
+      if (resolved === undefined) return undefined;
+      return {
+        done: steer
+          ? this.deps.sessions.steer(this.sessionId, resolved, attachments)
+          : this.deps.sessions.submit(this.sessionId, resolved, attachments),
+      };
+    });
+    this.sendOrder = started.then(
+      () => undefined,
+      () => undefined,
+    );
+    const send = await started;
+    if (send) await send.done;
+  }
+
+  /**
+   * The text to send for `text` (#223): the library prompt's for an unadvertised slash command, else `text`;
+   * undefined when the prompt's question was cancelled, and the command and its attachments are given back.
+   */
+  private async resolveFallback(
+    text: string,
+    attachments: PromptAttachment[],
+  ): Promise<string | undefined> {
+    const fallback = await this.deps.slashFallback?.(this.sessionId, text);
+    if (fallback !== 'cancelled') return fallback?.text ?? text;
+    for (const a of attachments) this.addAttachment(a);
+    this.setInput(text, true);
+    return undefined;
   }
 
   /** Puts a prompt back into the composer: its text above what is typed, its attachments as chips. */
@@ -1323,12 +1349,22 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     this.pendingInputs.delete(sessionId);
     const sent = chat
       ? chat.submit(text, undefined, steer)
-      : steer
-        ? this.deps.sessions.steer(sessionId, text, [])
-        : this.deps.sessions.submit(sessionId, text, []);
+      : this.submitWithoutChat(sessionId, text, steer);
     sent.catch((err: unknown) => {
       this.deps.reportError(sessionId, err);
     });
+  }
+
+  /** `sendPrompt` for a session without a chat tab, with the slash-command fallback (#223) like the chat's. */
+  private async submitWithoutChat(sessionId: string, text: string, steer: boolean): Promise<void> {
+    const fallback = await this.deps.slashFallback?.(sessionId, text);
+    if (fallback === 'cancelled') {
+      this.setInput(sessionId, text, { onlyIfEmpty: true });
+      return;
+    }
+    const resolved = fallback?.text ?? text;
+    if (steer) await this.deps.sessions.steer(sessionId, resolved, []);
+    else await this.deps.sessions.submit(sessionId, resolved, []);
   }
 
   chatColumn(sessionId: string): vscode.ViewColumn | undefined {

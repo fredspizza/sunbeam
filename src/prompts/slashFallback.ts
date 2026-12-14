@@ -69,11 +69,32 @@ export function fallbackPrompt(
 }
 
 /**
- * The prompt's text with the command's parameters: already filled in when the body uses `{{parameters}}` (an empty
- * one leaves no run of blank lines behind), else appended as a paragraph (nothing when there are none).
+ * The prompt's text with the command's parameters appended as a paragraph when the body does not use
+ * `{{parameters}}` (nothing when there are none).
  */
 export function withParameters(text: string, used: readonly string[], parameters: string): string {
-  if (used.includes('parameters')) return parameters ? text : text.replace(/\n{3,}/g, '\n\n');
-  if (!parameters) return text;
+  if (!parameters || used.includes('parameters')) return text;
   return text ? `${text}\n\n${parameters}` : parameters;
+}
+
+const PARAMETERS_LINE = /^[ \t]*\{\{\s*parameters\s*\}\}[ \t]*$/;
+
+/**
+ * A body for empty parameters: each line that holds only `{{parameters}}` is removed with the blank lines after it
+ * when a blank line precedes it, so no run of blank lines is left. Only the body is changed, before the other
+ * variables are filled in, so their values (a selection, the transcript) keep their blank lines.
+ */
+export function dropEmptyParameterLines(body: string): string {
+  const out: string[] = [];
+  let skipBlank = false;
+  for (const line of body.split('\n')) {
+    if (PARAMETERS_LINE.test(line)) {
+      skipBlank = out.length === 0 || out[out.length - 1]?.trim() === '';
+      continue;
+    }
+    if (skipBlank && line.trim() === '') continue;
+    skipBlank = false;
+    out.push(line);
+  }
+  return out.join('\n');
 }

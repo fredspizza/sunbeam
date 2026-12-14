@@ -9,7 +9,7 @@ import { type SessionStore } from '../model/SessionStore';
 import { transcriptForPrompt } from '../model/transcriptText';
 import { bodyFor } from '../prompts/libraryModel';
 import { type LibraryPrompt } from '../prompts/types';
-import { withParameters } from '../prompts/slashFallback';
+import { dropEmptyParameterLines, withParameters } from '../prompts/slashFallback';
 import { expandVariables, type PromptVariable, usedVariables } from '../prompts/variables';
 import { type Prompter } from '../views/Prompter';
 import { type PickItem } from '../views/sessionPresentation';
@@ -72,8 +72,10 @@ export class PromptRunner implements vscode.Disposable {
   ): Promise<string | undefined> {
     const session = this.deps.store.getSession(sessionId);
     if (!session) return undefined;
-    const body = bodyFor(prompt, ctx.harnessId ?? session.record.harnessId);
-    const used = usedVariables(body);
+    const parameters = ctx.parameters?.trim() ?? '';
+    const full = bodyFor(prompt, ctx.harnessId ?? session.record.harnessId);
+    const used = usedVariables(full);
+    const body = parameters ? full : dropEmptyParameterLines(full);
     const values: Partial<Record<PromptVariable, string>> = {};
     if (used.some((v) => v === 'branch' || v === 'base' || v === 'mergeBase')) {
       const git = await this.gitValues(sessionId);
@@ -112,8 +114,8 @@ export class PromptRunner implements vscode.Disposable {
       values.input = ctx.input;
     }
     if (used.includes('transcript')) values.transcript = transcriptForPrompt(session.transcript);
-    values.parameters = ctx.parameters?.trim() ?? '';
-    return withParameters(expandVariables(body, values).trimEnd(), used, values.parameters);
+    values.parameters = parameters;
+    return withParameters(expandVariables(body, values).trimEnd(), used, parameters);
   }
 
   private async gitValues(
