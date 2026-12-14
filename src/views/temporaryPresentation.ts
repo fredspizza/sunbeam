@@ -76,7 +76,10 @@ function cost(session: SessionLive, info: TemporaryInfo, locale?: string): strin
   return c ? formatCost(c, locale) : '—';
 }
 
-/** `for Fix login · 2m · $0.04` (the time so far while it runs; `—` when the cost is unknown). */
+/**
+ * `for Fix login · 2m · $0.04` (`running` instead of the time while it runs, since the row isn't refreshed as the
+ * time passes (#139); `—` when the cost is unknown).
+ */
 export function temporaryDescription(
   store: SessionStore,
   session: SessionLive,
@@ -86,7 +89,10 @@ export function temporaryDescription(
   const info = temporaryOf(session.record);
   if (!info) return '';
   const end = info.finishedAt ? Date.parse(info.finishedAt) : now.getTime();
-  const duration = formatDuration(end - Date.parse(session.record.createdAt));
+  const duration =
+    info.state === 'running'
+      ? 'running'
+      : formatDuration(end - Date.parse(session.record.createdAt));
   return `for ${originTitle(store, info)} · ${duration} · ${cost(session, info, locale)}`;
 }
 
