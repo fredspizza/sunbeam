@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
+  commonDirOf,
   parseUntracked,
+  parseUpstream,
   resolveMergeBase,
   scmStatus,
   shownBase,
@@ -189,6 +191,29 @@ suite('merge-base resolution (overview §7)', () => {
       parseUntracked('new.txt\0dir/with space "q".txt\0nested-repo/\0', '/r'),
       ['/r/new.txt', '/r/dir/with space "q".txt', '/r/nested-repo'],
       'NUL-separated, unquoted, relative to the root; an embedded repository loses its slash',
+    );
+  });
+
+  test('upstream from `git rev-parse @{upstream} --abbrev-ref @{upstream}` (#170)', () => {
+    const sha = 'a'.repeat(40);
+    assert.deepEqual(
+      parseUpstream(`${sha}\norigin/main\n`),
+      { name: 'origin/main', sha },
+      'remote',
+    );
+    assert.deepEqual(parseUpstream(`${sha}\nother\n`), { name: 'other', sha }, 'local upstream');
+    assert.equal(parseUpstream(''), undefined, 'none');
+    assert.equal(parseUpstream(`${sha}\n`), undefined, 'no name');
+    assert.equal(parseUpstream('@{upstream}\norigin/main\n'), undefined, 'not a sha');
+  });
+
+  test('common git dir of a repository or linked worktree (#170)', () => {
+    assert.equal(commonDirOf('/r/.git', undefined), '/r/.git', 'main repository');
+    assert.equal(commonDirOf('/r/.git/worktrees/w', '../..\n'), '/r/.git', 'relative commondir');
+    assert.equal(
+      commonDirOf('/r/.git/worktrees/w', '/abs/.git\n'),
+      '/abs/.git',
+      'absolute commondir',
     );
   });
 });

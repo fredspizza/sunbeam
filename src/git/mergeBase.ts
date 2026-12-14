@@ -135,3 +135,24 @@ export function parseUntracked(output: string, root: string): string[] {
     .filter((p) => p !== '')
     .map((p) => path.join(root, p.replace(/\/$/, '')));
 }
+
+/**
+ * The upstream from `git rev-parse @{upstream} --abbrev-ref @{upstream}` (#170): its commit sha, then its short
+ * name (`origin/main`, or the branch name of a local upstream). Undefined when either line is missing.
+ */
+export function parseUpstream(output: string): { name: string; sha: string } | undefined {
+  const [sha, name] = output
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  return sha && name && /^[0-9a-f]{40,64}$/.test(sha) ? { name, sha } : undefined;
+}
+
+/**
+ * The common git directory of a repository's git dir (#170): a linked worktree's git dir names it in its
+ * `commondir` file (relative to the git dir); otherwise the git dir itself. Remote and branch refs live there.
+ */
+export function commonDirOf(gitDir: string, commondirFile: string | undefined): string {
+  const rel = commondirFile?.trim();
+  return rel ? path.resolve(gitDir, rel) : gitDir;
+}

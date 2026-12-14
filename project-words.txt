@@ -9,6 +9,7 @@ codicon
 codicons
 collab
 commitish
+commondir
 customview
 cwds
 cytoscape
