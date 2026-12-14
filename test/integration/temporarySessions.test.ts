@@ -268,6 +268,37 @@ suite('Temporary sessions (integration, #134)', function () {
     api.promptEditors.testKey(origin, 'z', true);
     await waitFor(() => editor()?.text === 'fix login', 5000, 'one undo restores the text');
 
+    // #139: the editor is locked while the pickers are open (nothing typed then can be replaced), and a
+    // cancelled pick unlocks it without a run.
+    let lockedDuringPick = false;
+    prompter.pickWith = async () => {
+      await waitFor(() => editor()?.readOnly === true, 5000, 'locked during the pick');
+      lockedDuringPick = true;
+      return undefined;
+    };
+    await vscode.commands.executeCommand('sunbeam.promptEditor.improveWith', {
+      webview: 'sunbeam.promptEditor',
+      webviewSection: 'improve',
+      sessionId: origin,
+    });
+    await waitFor(() => lockedDuringPick, 10_000, 'target pick');
+    await waitFor(() => editor()?.readOnly === false, 5000, 'unlocked after cancel');
+    assert.equal(editor()?.text, 'fix login');
+    assert.equal(cards(origin).length, 1, 'no run');
+
+    // #139: palette session commands refuse a temporary session.
+    prompter.reset();
+    prompter.inputValue = 'Renamed';
+    const title = api.store.getSession(temp.id)?.record.titleOverride;
+    await vscode.commands.executeCommand('sunbeam.renameSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.archiveSession', temp.id);
+    await vscode.commands.executeCommand('sunbeam.deleteSession', temp.id);
+    const kept = api.store.getSession(temp.id);
+    assert.ok(kept, 'not deleted');
+    assert.equal(kept.record.titleOverride, title, 'not renamed');
+    assert.ok(!kept.record.archived, 'not archived');
+    assert.deepEqual(prompter.confirms, [], 'not asked');
+
     // Run With… a harness whose answer has no marker: the text stays, an error card shows.
     prompter.pickWith = pickTargetThen('mock-temp-no-marker');
     await vscode.commands.executeCommand('sunbeam.promptEditor.improveWith', {
