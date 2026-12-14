@@ -346,7 +346,13 @@ export class PromptEditors implements vscode.Disposable {
    */
   private async improve(panel: PromptPanel, text: string, runWith: boolean): Promise<void> {
     const improve = this.deps.improve;
-    if (!improve || panel.isImproving() || !text.trim()) return;
+    // Already running: the webview's lock is that run's, so leave it.
+    if (panel.isImproving()) return;
+    if (!improve || !text.trim()) {
+      // The webview locked itself on the click (#139): release it.
+      panel.post({ type: 'improveState', running: false });
+      return;
+    }
     const { sessionId } = panel;
     panel.improving = true;
     panel.post({ type: 'improveState', running: true, label: 'Improve…' });

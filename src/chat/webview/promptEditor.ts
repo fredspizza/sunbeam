@@ -337,6 +337,8 @@ document.body.append(toolbar, editorHost, preview, bottomBar);
 function improve(runWith: boolean): void {
   const text = view.state.doc.toString();
   if (improving || !status.canImprove || !text.trim()) return;
+  // Lock now (#139): keys typed before the host's improveState arrives aren't in `text` and would be replaced.
+  setImproving(true, 'Improve…');
   post({ type: 'improve', text, ...(runWith ? { runWith: true } : {}) });
 }
 
