@@ -24,7 +24,7 @@ import { LoopbackMcpServer } from './mcp/LoopbackMcpServer';
 import { VscodeIdeContext } from './mcp/ide/VscodeIdeContext';
 import { RecordPersistence, TranscriptCache } from './model/persistence';
 import { QuotaTracker } from './model/QuotaTracker';
-import { SessionService } from './model/SessionService';
+import { type ReconnectOutcome, SessionService } from './model/SessionService';
 import { DEFAULT_MAX_TERMINAL_OUTPUT, SessionStore } from './model/SessionStore';
 import { TrackingBroker } from './model/TrackingBroker';
 import { type InteractionBroker } from './acp/InteractionBroker';
@@ -112,8 +112,12 @@ export interface SunbeamApi {
    * Tests: what a window reload does to sessions — every agent process stops, the store forgets all sessions,
    * then they are restored from the persisted records and cache and (per `reconnectOnStartup`) reconnected.
    * Resolves when the restore is done; the returned reconnects can be awaited too.
+   * With `resetRegistry`, also resets `HarnessRegistry` to cold-start state and kicks off `refresh()` without
+   * awaiting it (#182).
    */
-  simulateReload(): Promise<{ reconnected: Promise<unknown> }>;
+  simulateReload(options?: {
+    resetRegistry?: boolean;
+  }): Promise<{ reconnected: Promise<ReconnectOutcome[]>; registryRefreshed?: Promise<unknown> }>;
 }
 
 let manager: ConnectionManager | undefined;
@@ -276,14 +280,14 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   });
   // Persisted sessions appear disconnected (`unknown`) with their cached transcript, then reconnect (phase 8).
   const sessionService = sessions;
-  const restoreAndReconnect = async (): Promise<{ reconnected: Promise<unknown> }> => {
+  const restoreAndReconnect = async (): Promise<{ reconnected: Promise<ReconnectOutcome[]> }> => {
     await sessionService.restore();
     temps.markInterrupted();
     if (!settings().get<boolean>('reconnectOnStartup', true))
-      return { reconnected: Promise.resolve() };
+      return { reconnected: Promise.resolve([]) };
     if (!vscode.workspace.isTrusted) {
       log.info('Reconnecting sessions waits for workspace trust.');
-      return { reconnected: Promise.resolve() };
+      return { reconnected: Promise.resolve([]) };
     }
     const reconnected = sessionService.reconnectAll({ auto: true }).then((outcomes) => {
       const failed = outcomes.filter((o) => o === 'failed').length;
@@ -291,6 +295,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         void vscode.window.showWarningMessage(
           `${failed} session${failed === 1 ? '' : 's'} could not be reconnected. They are shown as disconnected.`,
         );
+      return outcomes;
     });
     return { reconnected };
   };
@@ -688,7 +693,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     workspaceState: context.workspaceState,
     log,
     errors,
-    simulateReload: async () => {
+    simulateReload: async (options) => {
       const ids = store.topLevel().map((s) => s.id);
       await Promise.all(ids.map((id) => sessionService.close(id).catch(() => undefined)));
       store.flush();
@@ -696,7 +701,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       await transcripts.flush();
       for (const id of ids) store.removeSession(id);
       store.flush();
-      return restoreAndReconnect();
+      const registryRefreshed = options?.resetRegistry ? registry.resetForTests() : undefined;
+      const result = await restoreAndReconnect();
+      return registryRefreshed ? { ...result, registryRefreshed } : result;
     },
   };
 }

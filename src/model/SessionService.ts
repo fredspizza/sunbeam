@@ -130,7 +130,13 @@ interface ConnectionProvider {
     sessionCwd: string,
     forSession?: string,
     variant?: LaunchVariant,
+    options?: { skipReadyWait?: boolean },
   ): Promise<AcpConnection>;
+  /**
+   * #182: waits for the harness's initial registry load / local CLI detection when needed, called before
+   * acquiring a reconnect concurrency slot so non-registry sessions never queue behind a slow fetch.
+   */
+  ensureHarnessReady?(harnessId: string, variant?: LaunchVariant): Promise<void>;
 }
 
 type LaunchVariant = NonNullable<SessionRecord['launchVariant']>;
@@ -867,16 +873,22 @@ export class SessionService {
     // One turn each (#134): a temporary session is never resumed. Return before it is marked reconnecting, which
     // nothing would clear.
     if (node?.record.temporary && !node.connected) return Promise.resolve('cannotReconnect');
-    // Shown as reconnecting while it waits for a launch slot too.
+    // Shown as reconnecting while it waits for the registry or a launch slot too.
     if (node && !node.connected) this.options.store.setIssue(id, { kind: 'reconnecting' });
-    const attempt = this.limiter
-      .run(() =>
-        this.doReconnect(id).catch((err: unknown): ReconnectOutcome => {
-          this.options.logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
-          this.options.store.setIssue(id, { kind: 'failed', message: errorMessage(err) });
-          return 'failed';
-        }),
-      )
+    const attempt = (async (): Promise<ReconnectOutcome> => {
+      if (node && !node.connected && this.options.connections.ensureHarnessReady) {
+        await this.options.connections.ensureHarnessReady(
+          node.record.harnessId,
+          launchVariantOf(node.record),
+        );
+      }
+      return this.limiter.run(() => this.doReconnect(id));
+    })()
+      .catch((err: unknown): ReconnectOutcome => {
+        this.options.logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
+        this.options.store.setIssue(id, { kind: 'failed', message: errorMessage(err) });
+        return 'failed';
+      })
       .finally(() => {
         this.reconnects.delete(id);
         this.deferredStartup.delete(id);
@@ -915,6 +927,10 @@ export class SessionService {
         cwd,
         id,
         recordedVariant ?? (legacyRetry ? 'registry' : undefined),
+        // #182: `reconnect()` already awaited `ensureHarnessReady` outside the limiter for the initial variant;
+        // skipping a second wait avoids doubling the 5 s cold-start bound or holding a slot. `legacyRetry`
+        // switches to `'registry'`, so it still waits if needed.
+        legacyRetry ? undefined : { skipReadyWait: true },
       );
     } catch (err) {
       logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
