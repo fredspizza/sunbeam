@@ -13,7 +13,8 @@ filter in the Sessions Panel (Pin removed, #102), and attention signals (badge, 
 
 ### 1. New Session flow (`sunbeam.newSession`)
 
-A **form in an editor-area webview tab** (#32), with all options on one page and Cancel / Create. It
+A **form in an editor-area webview tab** (#32), with all options on one page and Save as Start Option… / Cancel /
+Create. It
 replaced the original multi-step QuickPick, by user decision (2026-12-08): more options will be added,
 and a form shows them all at once. This is the one exception to "webviews only for the chat view". Fields:
 
@@ -29,6 +30,12 @@ and a form shows them all at once. This is the one exception to "webviews only f
    presets' `mode`. Without probe data the fields are hidden and a note says the settings are loading, or
    unavailable with **Retry**; cached data shows with a note when the latest check failed. "New session from this
    one" starts with the replaced session's settings (the ones it started with, overlaid with its live values).
+2b. Remote Control (#222), only for harnesses with a `remoteControlCommand` (built in: Claude Agent,
+   `/remote-control`; settings can add or clear one): a checkbox, ticked when the defaults or the chosen preset run
+   the command, else clear; choosing a harness or preset sets it again. Ticked, the session runs the command
+   before the initial prompt and again after every reconnect; cleared, the preset's form of the command is left
+   out. The choice is kept on the record (`startRemoteControl`). It replaced the built-in "Remote Control" preset;
+   sessions started with that preset keep Remote Control.
 3. Folder: workspace folders, recent session cwds, a typed path, or "Browse…".
 4. Isolation (only if the folder is in a git repo):
    - **Current branch** — work in the folder as is.
@@ -41,6 +48,14 @@ and a form shows them all at once. This is the one exception to "webviews only f
    again. Stored as `titleOverride` with `fixedTitle`: the agent's `session_info_update.title` never
    replaces it, and a later rename to empty falls back to the folder name, not the agent's title.
 6. Optional initial prompt (multi-line; empty = just create).
+
+**Save as Start Option…** (#222, bottom left; disabled with the reason as tooltip while the harness has no probe
+data): saves the settings as a start preset of the harness in user settings (`sunbeam.harnesses[].presets`, as the
+MCP `set_start_preset` does; refused when the workspace sets its own harness list or defines the harness). It saves
+every shown setting pinned (model first, also values equal to the agent's own), the Remote Control checkbox as the
+command re-run on reconnect, and the base preset's `_meta` and other startup commands. When the form started from
+one of the user's own presets, a QuickPick offers **Update "*label*"** or **Save as New…**; a new one is named in an
+input box (id derived from the name); an existing name asks before replacing. The form then chooses the saved preset.
 
 Fields validate live (branch name syntax, branch already exists, location already exists, folder is a
 directory); the host validates again on Create and shows errors at the field. Escape or Cancel closes
@@ -55,8 +70,8 @@ initial prompt if given.
 
 Context menu on a top-level session that is not connected (closed, disconnected, crashed or archived):
 **New Session from This One…**. It opens the form prefilled with the old session's harness, start
-preset, folder (its cwd) and isolation "current checkout", and says that the old session will be
-archived. On Create:
+preset and Remote Control checkbox, folder (its cwd) and isolation "current checkout", and says that
+the old session will be archived. On Create:
 
 - The new session starts first. If that fails, the old session is left as it was.
 - The old session is archived (transcript kept, reachable through Show Archived). Worktree cleanup is

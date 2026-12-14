@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Save as Start Option; Remote Control checkbox (spec 07 §1, overview §5, §9; #222)
+
+- Spec 07 §1: field 2b (Remote Control checkbox) and the **Save as Start Option…** button; §1a prefills the
+  checkbox. Overview: `startRemoteControl` on the record, `remoteControlCommand` in `sunbeam.harnesses`.
+- The built-in Claude Agent "Remote Control" preset is gone; the checkbox replaces it.
+
 ### 2026-12-14 — No Other Settings row in Session Info (overview §6.1; spec 04; #218)
 
 - §6.1 Settings rows: the collapsible Other Settings row is gone. Its options (Model Config, Speed, `other`) and the
@@ -509,6 +515,42 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #222 — Save as Start Option; Remote Control checkbox in New Session ✅
+
+Branch: `feature/save-start-option`. Decisions by the user on 2026-12-14, recorded on #222: the button sits next to
+Cancel / Create; it saves every shown setting pinned; the Remote Control checkbox is a normal form field driven by a
+harness field (`remoteControlCommand`, built in only for Claude Agent) and replaces the built-in preset; updating
+one of the user's own presets is offered first; the base preset's `_meta` and other commands are copied; the button
+is disabled without probe data; no "save as harness default".
+
+- **Start options (`src/harness/startOptions.ts`):** `resolveStartOptions(harness, presetId, remoteControl)` turns
+  the harness's command on (added with re-run on reconnect, or the preset's own form such as `/remote-control laptop`
+  marked to re-run) or off (every form removed). `LEGACY_REMOTE_CONTROL_PRESET`: a session whose `startPresetId` is
+  `remote-control` and no such preset exists now keeps Remote Control (`recordRemoteControl` for the form prefill).
+- **Harnesses:** `BuiltinHarness.remoteControlCommand` (Claude Agent: `/remote-control`) replaces the built-in
+  preset. Own decision: `sunbeam.harnesses[].remoteControlCommand` may set one for any harness (`""` clears a
+  built-in's), so Codex can get the checkbox from settings before #87 decides on a built-in, and integration tests
+  can use the mock agent.
+- **Session start (`SessionService`):** `startSession(…, { remoteControl })` keeps the choice on the record
+  (`startRemoteControl`); `runStartup`, reconnect `_meta`, the #152 fresh start and the Reset / new-in-place path
+  pass it on. Delegates and temporary runs leave it undefined (as the preset has it).
+- **Form:** `remoteControl` field (checkbox; `true`/`false` on the wire), placed after the settings. The model keeps
+  the user's tick, cleared when the harness or preset changes. `startOptionDraft()` builds the saved preset:
+  `pinnedOptions` (every shown value, then entries for options the probe never saw), the base preset's `_meta`, and
+  its commands with the checkbox applied (not added when the harness defaults run the command already).
+- **Saving (`NewSessionForms.saveStartOption`, `src/harness/presetSettings.ts`):** `presetToRaw`, `withUserPreset`
+  (replace by id or add; creates the entry; refuses duplicate entries or presets), `presetIdFromLabel`. The MCP
+  configuration tools share `idIndexes`, `isRecord` and the id pattern. The form waits until the registry offers the
+  saved preset (10 s), then chooses it. Own decisions: no confirmation beyond the replace question (the user started
+  it); refused when the workspace sets its own `sunbeam.harnesses` list (the user list would not show here) or the
+  harness lives only in workspace settings; a new name equal to an existing preset label (case-insensitive) replaces
+  that preset after asking; an updated preset keeps its description.
+- **Tests:** unit tests in `startOptions.test.ts` (checkbox over presets, legacy id, settings command, record and
+  reconnect), `newSessionForm.test.ts` (checkbox, prefill, draft, disabled button, chosen after saving) and
+  `presetSettings.test.ts`. Integration test in `test/integration/startOptions.test.ts`: save with Remote Control,
+  update it (Remote Control off), and start a session from it.
+- Not verified with the real Claude Agent (as for #28: #9).
 
 ## #212 — Harness probe at startup; Model / Effort / Mode in New Session ✅
 
