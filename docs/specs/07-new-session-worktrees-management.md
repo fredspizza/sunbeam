@@ -19,6 +19,13 @@ and a form shows them all at once. This is the one exception to "webviews only f
 
 1. Harness (last used first; shows launch problems).
 2. Start options (#28), only for harnesses with presets: Defaults or a preset, with its summary.
+2a. Settings (#212): **Model**, **Effort** (`thought_level`), **Mode**, then speed, model config and other
+   options (select and boolean), from the harness probe (overview §8). Effort and Mode follow the chosen model.
+   Choosing a preset fills them in from it (else the harness defaults, else the agent's own value); the user can
+   change any of them. Values that differ from the agent's own, or that the defaults or preset set, start the
+   session (model first), over the preset's per option. Without probe data the fields are hidden and a note says
+   the settings are loading, or unavailable with **Retry**; cached data shows with a note when the latest check
+   failed. "New session from this one" starts with the replaced session's settings.
 3. Folder: workspace folders, recent session cwds, a typed path, or "Browse…".
 4. Isolation (only if the folder is in a git repo):
    - **Current branch** — work in the folder as is.

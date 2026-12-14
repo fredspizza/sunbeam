@@ -139,7 +139,7 @@ Rules:
 
 - **One agent process per top-level session** (crash isolation, simple cwd). Keep `AcpConnection`
   able to host multiple sessions so this can change later. A short-lived connection per harness is
-  used for `session/list` discovery.
+  used for `session/list` discovery and for the harness probe (§8, #212).
 - All UI reads from `SessionStore` only; no view talks to a connection directly.
 - Protocol adapters translate v1/v2 messages into a **single internal event vocabulary**.
 - Use the official ACP TypeScript SDK (npm package published by the ACP project; at time of writing
@@ -162,6 +162,7 @@ interface SessionRecord {            // persisted
   baseRef?: string; startCommit?: string;
   createdWorktree?: string; createdBranch?: string; worktreeRepo?: string; // phase 7: only these are cleaned up
   startPresetId?: string;            // #28: start preset chosen in New Session (reconnect re-sends its _meta/commands)
+  startConfigOptions?: { configId: string; value: string | boolean }[]; // #212: settings chosen in New Session
   archived: boolean; group?: string; // #102: `pinned` removed; old records may still carry it (ignored)
   createdAt: string;
   lastSeenAt: string;                // last activity received from the session
@@ -483,7 +484,8 @@ in user settings (never workspace settings). When the workspace sets its own lis
 other workspaces.
 
 - **Configured Harnesses:** every harness with its source (Built-in, ACP Registry or Custom, plus "local CLI" or
-  "overridden"), version and launch line (env values never shown), or its launch error. Actions: **Edit** (form: name,
+  "overridden"), version, the agent name and version its last probe reported (§8, #212) and launch line (env values
+  never shown), or its launch error. Actions: **Edit** (form: name,
   command, arguments (one field each, kept exactly; a built-in or registry harness replaces its default agent arguments
   only when asked, and its package runner's stay), environment with values masked until revealed, working folder, agent
   instructions as global/own text/none, presets and MCP servers as validated JSON; emptied fields fall back to the
@@ -524,6 +526,16 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   needing action; OS-visible notification (`showInformationMessage` with "Open") when a session
   enters `requires_action` and the window is not focused or the session's chat is not visible.
   Setting `sunbeam.notifications`: `always | whenUnfocused | never` (default `whenUnfocused`).
+- **Harness probe** (#212): when Sunbeam starts (in a trusted workspace; after trust is granted) and when a
+  harness's launch changes (command, arguments, env, binary, variant, registry version), Sunbeam starts every enabled
+  harness with a short-lived **probe session** in the first workspace folder (else the home folder): `initialize`,
+  `session/new` without MCP servers or agent instructions, then `session/set_config_option` to each model of the
+  agent's `model` option to record the options per model, then `session/close` (else `session/delete`) and the
+  process ends. A probe session never enters the `SessionStore` (no row, chat, attention or quota). Probes never ask
+  the user to sign in, may download a registry binary, run 3 at a time with a 2-minute limit, and log to one
+  `ACP: <harness> (probe)` protocol log channel. Results (options, legacy modes, `agentInfo`) are cached in
+  `globalState` and used until a new probe succeeds; failures are only logged. The New Session form's settings and
+  Manage Harnesses' agent version come from them.
 - **Persistence:** `SessionRecord`s in `workspaceState` (global option later). On activation sessions
   appear as `unknown` ("disconnected"); reconnect with `session/resume` (or `session/load` when only
   that is supported) — automatically for non-archived sessions if `sunbeam.reconnectOnStartup`
@@ -531,9 +543,9 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   available; otherwise a cached transcript (bounded) from storage is shown with a "history from
   cache" marker. #152: a session that never ran a prompt is not resumed (agents may keep nothing for it, e.g.
   codex-acp writes its rollout at the first turn): its reconnect runs `session/new` with the same folders, preset,
-  title, group and origin, and the new session takes its place (panel position, selection, chat tab). When the
-  agent refuses a resume/load (a JSON-RPC error), the failure is kept on the record: window loads and first open
-  no longer reconnect it, and the chat banner offers Reconnect, Start new session here and Archive; a successful
+  settings (#212), title, group and origin, and the new session takes its place (panel position, selection, chat
+  tab). When the agent refuses a resume/load (a JSON-RPC error), the failure is kept on the record: window loads and
+  first open no longer reconnect it, and the chat banner offers Reconnect, Start new session here and Archive; a successful
   reconnect clears it. Error messages and the protocol log include the reason from the error's `data`
   (`details` / `message`, redacted).
 - **Settings** (namespace `sunbeam`): `harnesses` (array of harness overrides, registry agents and custom commands;
