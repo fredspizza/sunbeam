@@ -77,6 +77,8 @@ export interface HarnessDefinition {
   launchVariant?: LaunchVariant | undefined;
   /** The registry option while the local CLI is preferred, for sessions the registry binary created (#150). */
   registryFallback?: LaunchOption | undefined;
+  /** #213: the local CLI's `probeLeftovers` (relative to home, `{sessionId}`), deleted after a harness probe. */
+  probeLeftovers?: readonly string[] | undefined;
   protocolPreference?: 1 | 2 | undefined;
   modelProvider?: ModelProviderDescriptor | undefined;
   registry?: RegistryInfo | undefined;

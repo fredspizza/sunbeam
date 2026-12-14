@@ -83,6 +83,11 @@ export interface HarnessProbesOptions {
   now?: (() => Date) | undefined;
   timeoutMs?: number | undefined;
   concurrency?: number | undefined;
+  /**
+   * #213: runs after the probe session is closed and its agent ended, to remove what the agent keeps of it
+   * (agents without `session/delete`). Failures are logged.
+   */
+  afterClose?: ((harnessId: string, sessionId: string) => Promise<void>) | undefined;
 }
 
 /** The model option a probe switches through: the first `select` option of category `model`. */
@@ -104,6 +109,31 @@ export function optionsForModel(
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * #213: the options after switching to a model, with the values the switch did not change taken from the agent's
+ * defaults. Switching earlier models can change other options on the probe session (Claude Agent drops the mode
+ * from `auto` to `default` for a model without `auto`), and that must not carry over to the models probed after
+ * it. A value the switch itself changed is the model's own and stays; a default the model does not offer is not
+ * used.
+ */
+export function withDefaultValues(
+  after: readonly ConfigOption[],
+  before: readonly ConfigOption[],
+  defaults: readonly ConfigOption[],
+): ConfigOption[] {
+  const same = (a: unknown, b: unknown) => toText(a) === toText(b);
+  return after.map((o) => {
+    if (o.category === 'model') return o;
+    const prior = before.find((b) => b.id === o.id);
+    const original = defaults.find((d) => d.id === o.id);
+    if (!prior || !original || !same(prior.currentValue, o.currentValue)) return o;
+    if (same(original.currentValue, o.currentValue)) return o;
+    const offered =
+      o.type !== 'select' || o.choices.some((c) => same(c.value, original.currentValue));
+    return offered ? { ...o, currentValue: original.currentValue } : o;
+  });
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -430,6 +460,7 @@ export class HarnessProbes {
           if (perModel.has(choice.value)) continue;
           step();
           received = false;
+          const before = options;
           try {
             const answer = await connection.setConfigOption(sessionId, model.id, choice.value);
             // The answer is the full option list; agents that answer nothing send `config_option_update`.
@@ -447,7 +478,8 @@ export class HarnessProbes {
           }
           // Only options the agent sent for this model: never the previous model's.
           const now = received ? modelOption(options) : undefined;
-          if (now && toText(now.currentValue) === choice.value) perModel.set(choice.value, options);
+          if (now && toText(now.currentValue) === choice.value)
+            perModel.set(choice.value, withDefaultValues(options, before, defaults));
           else
             logger.info(
               `Probing ${harnessId}: no settings reported for model "${choice.value}"; its defaults are used`,
@@ -469,6 +501,13 @@ export class HarnessProbes {
       updates.dispose();
       signal.removeEventListener('abort', end);
       await endProbe(connection, sessionId);
+      if (sessionId !== undefined && this.options.afterClose) {
+        try {
+          await this.options.afterClose(harnessId, sessionId);
+        } catch (err) {
+          logger.info(`Probing ${harnessId}: cleaning up failed: ${errorMessage(err)}`);
+        }
+      }
     }
   }
 

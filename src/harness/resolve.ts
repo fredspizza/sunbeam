@@ -333,6 +333,7 @@ export function buildHarnessDefinitions(
         install: undefined,
         launchError: undefined,
         registry: def.registry && { ...def.registry, distributionKind: undefined },
+        ...(b.localCli.probeLeftovers ? { probeLeftovers: b.localCli.probeLeftovers } : {}),
       };
     }
     const s = settingsById.get(b.id);
