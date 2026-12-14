@@ -529,18 +529,23 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   needing action; OS-visible notification (`showInformationMessage` with "Open") when a session
   enters `requires_action` and the window is not focused or the session's chat is not visible.
   Setting `sunbeam.notifications`: `always | whenUnfocused | never` (default `whenUnfocused`).
-- **Harness probe** (#212): when Sunbeam starts (in a trusted workspace; after trust is granted) and when a
-  harness's launch changes (command, arguments, env, binary, variant, registry version), Sunbeam starts every enabled
-  harness with a short-lived **probe session** in the first workspace folder (else the home folder): `initialize`,
+- **Harness probe** (#212): when Sunbeam starts (in a trusted workspace; after trust is granted) and when a harness's
+  launch changes (command, arguments, env, binary, variant, registry version), Sunbeam starts every enabled harness
+  with a short-lived **probe session** in the first workspace folder (else the home folder): `initialize`,
   `session/new` without MCP servers or agent instructions, then `session/set_config_option` to each model of the
-  agent's `model` option to record the options per model, then `session/close` (else `session/delete`) and the
-  process ends. A probe session never enters the `SessionStore` (no row, chat, attention or quota). Probes sign in
-  only with the harness's remembered method (#13), never asking the user; their permission and elicitation requests
-  are declined without asking. They may download a registry binary, run 3 at a time with a 2-minute limit (on timeout
-  the agent is ended, also while it initializes), and log to one `ACP: <harness> (probe)` protocol log channel. A
-  harness disabled or removed meanwhile is not launched by a queued probe, and a running one records nothing. Results
-  (options, legacy modes, `agentInfo`) are cached in `globalState` and used until a new probe succeeds; failures are
-  only logged. The New Session form's settings and Manage Harnesses' agent version come from them.
+  agent's `model` option to record the options per model, then `session/close` (else `session/delete`) and the process
+  ends. Every model is switched to from the default session: when an earlier switch left another option off its
+  default (e.g. the mode), the probe switches back to the default model and sets those options back first (#213). Once
+  the agent process has exited (3 s limit), files it keeps for the probe session that no ACP request removes are
+  deleted, only those named by the probe's session id (Antigravity `agy`:
+  `~/.gemini/antigravity-cli/conversations/<id>.db` and its `-wal` / `-shm` files, #213). A probe session never enters
+  the `SessionStore` (no row, chat, attention or quota). Probes sign in only with the harness's remembered method
+  (#13), never asking the user; their permission and elicitation requests are declined without asking. They may
+  download a registry binary, run 3 at a time with a 2-minute limit (on timeout the agent is ended, also while it
+  initializes), and log to one `ACP: <harness> (probe)` protocol log channel. A harness disabled or removed meanwhile
+  is not launched by a queued probe, and a running one records nothing. Results (options, legacy modes, `agentInfo`)
+  are cached in `globalState` and used until a new probe succeeds; failures are only logged. The New Session form's
+  settings and Manage Harnesses' agent version come from them.
 - **Persistence:** `SessionRecord`s in `workspaceState` (global option later). On activation sessions
   appear as `unknown` ("disconnected"); reconnect with `session/resume` (or `session/load` when only
   that is supported) — automatically for non-archived sessions if `sunbeam.reconnectOnStartup`

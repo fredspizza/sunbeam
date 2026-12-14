@@ -46,6 +46,9 @@ function probeRig(
     concurrency?: number;
     /** The mock agent writes its PID here. */
     pidFile?: string;
+    /** The mock agent exits this long after SIGTERM. */
+    exitDelayMs?: number;
+    afterClose?: (harnessId: string, sessionId: string) => Promise<void>;
   } = {},
 ): ProbeRig {
   const logger = new MemoryLogger();
@@ -78,6 +81,7 @@ function probeRig(
     fingerprint: () => fingerprint.value,
     timeoutMs: options.timeoutMs,
     concurrency: options.concurrency,
+    afterClose: options.afterClose,
     connections: {
       // Like `ConnectionManager.connect`: the launch's fingerprint first, then the (slow) launch, cancellable.
       connect: async (harnessId, cwd, _forSession, _variant, opts) => {
@@ -95,9 +99,16 @@ function probeRig(
           harnessId,
           harnessName: 'Mock',
           signal: opts.signal,
-          launch: options.pidFile
-            ? { ...launch, env: { ...launch.env, MOCK_AGENT_PID_FILE: options.pidFile } }
-            : launch,
+          launch: {
+            ...launch,
+            env: {
+              ...launch.env,
+              ...(options.pidFile ? { MOCK_AGENT_PID_FILE: options.pidFile } : {}),
+              ...(options.exitDelayMs
+                ? { MOCK_AGENT_EXIT_DELAY_MS: String(options.exitDelayMs) }
+                : {}),
+            },
+          },
           processCwd: cwd,
           preferV2: false,
           clientInfo: { name: 'test', title: 'Test', version: '0' },
@@ -285,6 +296,57 @@ suite('Harness probes (#212)', function () {
     const result = rig.probes.get('mock').result;
     assert.ok(result);
     assert.deepEqual(Object.keys(result.byModel ?? {}), ['default'], 'only the default model');
+  });
+
+  test('afterClose cleans up for the probe session once the agent process has exited (#213)', async () => {
+    const pidFile = path.join(dir, 'agent.pid');
+    const calls: [string, string, boolean][] = [];
+    // The agent takes 500 ms to exit after SIGTERM: cleaning up earlier could race its last writes.
+    rig = probeRig(
+      dir,
+      { mock: 'probe-models' },
+      {
+        pidFile,
+        exitDelayMs: 500,
+        afterClose: async (harnessId, sessionId) => {
+          const pid = Number(await fs.readFile(pidFile, 'utf8'));
+          let alive = true;
+          try {
+            process.kill(pid, 0);
+          } catch {
+            alive = false;
+          }
+          calls.push([harnessId, sessionId, alive]);
+          throw new Error('disk full');
+        },
+      },
+    );
+    await rig.probes.sync(['mock']);
+    assert.equal(calls.length, 1);
+    const [harnessId, sessionId, alive] = calls[0]!;
+    assert.equal(harnessId, 'mock');
+    assert.ok(sessionId, 'the probe session id');
+    assert.equal(alive, false, 'the agent process had exited');
+    assert.ok(rig.probes.get('mock').result, 'a failing cleanup does not fail the probe');
+  });
+
+  test('every model is probed from the default session: a value an earlier switch set is not carried over (#213)', async () => {
+    // The mode carries over model switches, and switching to Haiku drops it to `plan` (like Claude Agent's `auto`).
+    rig = probeRig(dir, { mock: 'probe-drift' });
+    await rig.probes.sync(['mock']);
+    const result = rig.probes.get('mock').result;
+    assert.ok(result);
+    const value = (model: string, id: string) =>
+      result.byModel?.[model]?.find((o) => o.id === id)?.currentValue;
+    assert.deepEqual(Object.keys(result.byModel ?? {}), ['default', 'haiku', 'sonnet']);
+    assert.equal(value('haiku', 'mode'), 'plan', "Haiku's own mode");
+    assert.equal(value('sonnet', 'mode'), 'default', "Sonnet does not get Haiku's mode");
+    assert.equal(value('sonnet', 'effort'), 'low', "a value the switch sets is the model's own");
+    assert.equal(result.options.find((o) => o.id === 'mode')?.currentValue, 'default');
+    const sent = rig.sink.lines.filter(
+      (l) => l.includes('→') && l.includes('session/set_config_option'),
+    );
+    assert.equal(sent.length, 4, 'haiku, back to default, mode back to default, sonnet');
   });
 
   test('model values that are Object keys (constructor, __proto__) never resolve to inherited properties', () => {

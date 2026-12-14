@@ -113,6 +113,10 @@ export interface Scenario {
    * `model`-category option replaces the session's options with a copy of the entry (its model set to the value).
    */
   configByModel?: Record<string, Json[]> | undefined;
+  /** #213: option ids whose value the session keeps across model switches (like Claude Agent's mode). */
+  keepOnModelSwitch?: string[] | undefined;
+  /** #213: values a switch to the model forces, by model value then option id (Claude Agent: Haiku drops `auto`). */
+  driftByModel?: Record<string, Record<string, Json>> | undefined;
   /** #212: `session/set_config_option` answers with an empty option list (and sends no update). */
   configAnswerEmpty?: boolean | undefined;
   /**
@@ -175,6 +179,12 @@ if (scenario.stderr) process.stderr.write(`${scenario.stderr}\n`);
 // #212: tests that must see whether the process ended read its PID from here.
 const pidFile = process.env['MOCK_AGENT_PID_FILE'];
 if (pidFile) writeFileSync(pidFile, String(process.pid));
+// #213: an agent that takes a while to shut down (flushing its session store): SIGTERM exits after this delay.
+const exitDelayMs = Number(process.env['MOCK_AGENT_EXIT_DELAY_MS'] ?? 0);
+if (exitDelayMs > 0)
+  process.on('SIGTERM', () => {
+    setTimeout(() => process.exit(0), exitDelayMs);
+  });
 
 const sessions = new Map<
   string,
@@ -801,7 +811,19 @@ const v1Agent = v1
     const perModel =
       option?.['category'] === 'model' ? scenario.configByModel?.[String(params.value)] : undefined;
     if (session && perModel) {
+      const previous = session.config;
       config = JSON.parse(JSON.stringify(perModel)) as Json[];
+      for (const id of scenario.keepOnModelSwitch ?? []) {
+        const kept = previous?.find((o) => o['id'] === id);
+        const next = config.find((o) => o['id'] === id);
+        if (kept && next) next['currentValue'] = kept['currentValue'];
+      }
+      for (const [id, value] of Object.entries(
+        scenario.driftByModel?.[String(params.value)] ?? {},
+      )) {
+        const next = config.find((o) => o['id'] === id);
+        if (next) next['currentValue'] = value;
+      }
       session.config = config;
     }
     const target = config.find((o) => o['id'] === params.configId);
