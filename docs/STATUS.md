@@ -73,6 +73,12 @@ above are deliberate policy, not suppressions.
   checkbox. Overview: `startRemoteControl` on the record, `remoteControlCommand` in `sunbeam.harnesses`.
 - The built-in Claude Agent "Remote Control" preset is gone; the checkbox replaces it.
 
+### 2026-12-14 — Harness probe checked with real agents (overview §8; #213)
+
+- Overview §8 Harness probe: every model is switched to from the default session (drifted options are set back
+  first); files an agent keeps for the probe session (Antigravity `agy`) are deleted by the probe's session id once
+  the agent has exited.
+
 ### 2026-12-14 — No Other Settings row in Session Info (overview §6.1; spec 04; #218)
 
 - §6.1 Settings rows: the collapsible Other Settings row is gone. Its options (Model Config, Speed, `other`) and the
@@ -570,6 +576,66 @@ is disabled without probe data; no "save as harness default".
     elsewhere) gets no new entry with only an id and presets: the save is refused. Built-ins may get a new entry.
   - The legacy `remote-control` fallback applies to Claude Agent sessions only, at start, on reconnect and in the
     prefill (`resolveStartOptions` takes the harness id; `recordRemoteControl` the record's).
+
+## #213 — Harness probe checked with real agents ✅
+
+Branch: `feature/213-real-agent-probe`. Decisions by the user on 2026-12-14, recorded on #213: an opt-in suite run
+by `npm run test:real-agent`; agent settings files backed up before each run, compared and restored if changed; reset
+the model before closing only if switching models has a lasting effect; leftover probe sessions worked around in code,
+and the test removes only the ones it created (by session id). After the first run: delete Antigravity's leftover
+conversation file, and fix the mode drift in #213.
+
+- **Suite (`test/integration/realAgentProbe.test.ts`):** one test per built-in harness. It backs up the settings
+  files (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/antigravity-acp/settings.json`,
+  `~/.gemini/config/config.json`; restored and reported when changed), lists the sessions (`session/list`, own
+  process) before and after, runs `HarnessProbes` with an instrumented connector (launch, `session/new`, every
+  `set_config_option`, close; one launch only), and looks for new files naming the probe session in the agents'
+  session folders. It prints the models and the effort / mode choices per model. One agent:
+  `MOCHA_GREP="harness probe codex" SUNBEAM_REAL_AGENT=1 node scripts/run-integration.mjs` after `npm run build`.
+- **Findings (2026-12-14):**
+
+  | Agent | Models | Settings changed | In `session/list` | Files left | Probe, launch to close |
+  | --- | --- | --- | --- | --- | --- |
+  | Claude Agent 0.117.1 (ACP v1) | 14 | no | no | none | ~10.2 s (switches to full `claude-*` IDs 0.5–1.8 s each) |
+  | Codex 2.15.0 (`codex-acp`) | 9 | no | no | none | ~2.4 s (`session/new` 0.6 s) |
+  | Antigravity `agy` 1.5.29 | 8 | no | no | `conversations/<id>.db` (~416 KB) → fixed | ~2.0 s |
+
+  With the review fixes (drift reset, waiting for the agent to exit): ~10.4 s, ~2.6 s and ~2.7 s.
+
+  - Switching models has no lasting effect for any of them, so the model is not reset before closing (the issue's
+    workaround was not needed). `session/close` works everywhere; Antigravity offers no `session/delete`.
+  - The lists match what a session offers: they come from the probe's own `session/new` and each model switch.
+    Effort differs per model (Claude Opus 4.6 / Sonnet 4.6 lack `xhigh`; Claude Haiku 4.5 has no effort or fast
+    mode; Codex `persistent` only on gpt-6.3-astra; Antigravity orchestrator models have no thought level).
+  - Downloads: none in these runs (the `npx` packages were cached); `initialize` took 60–450 ms.
+- **Fix: Antigravity leftovers.** `LocalCli.probeLeftovers` (`src/harness/builtins.ts`) names the files the CLI keeps
+  per session, relative to home with `{sessionId}`; `buildHarnessDefinitions` carries it onto the definition only
+  when the local CLI is launched (the registry binary left nothing in `~/.gemini/antigravity-acp`).
+  `HarnessProbes` has an `afterClose(harnessId, sessionId)` hook. It runs once the agent process has exited
+  (`AcpConnection.waitForExit`, 3 s limit, logged when it runs out), so an agent still shutting down cannot write the
+  files again. `activate` wires it to `removeProbeLeftovers` (`src/harness/probeLeftovers.ts`), which deletes exactly
+  those files and only for a plain session id (letters, digits, `-`, `_`). The patterns include the SQLite `-wal` and
+  `-shm` files. What was deleted and what was missing go in one log line; a failure is logged.
+- **Fix: Claude mode drift.** Switching the probe to `claude-haiku-4-5` drops the mode from `auto` to `default`, and
+  every later model recorded `default`. `gather` (`src/model/harnessProbe.ts`) now switches to every model from the
+  default session: when an option other than the model differs from its value after `session/new`, it first switches
+  back to the default model, then sets those options back (only to values the agent offers; any it cannot set back
+  are logged). Each recorded value is the agent's own answer, independent of the order. On the real agents this
+  costs one extra round for Claude Agent (after `claude-haiku-4-5`) and one for Antigravity (`thought_level` after
+  `claude-opus-5-5`). The result's legacy modes are the ones `session/new` reported (a switch can send
+  `current_mode_update`). A first version guessed instead (an option the switch did not change took the default's
+  value); review showed it recorded different values for models that behave the same.
+- Own decisions: leftover patterns live on the built-in's `localCli` (verified for `agy acp` only); cleanup runs for
+  any harness whose definition has patterns, also after a failed or timed-out probe that got a session id.
+- Cleanup: the run's one leftover Antigravity file (from before the fix) was deleted. A first run looped (the
+  suite's fake fingerprint never matched the launch's, so the probe ran ~57 times against Claude Agent in 9 minutes);
+  nothing was left behind (`settings.json` unchanged, no transcripts). The suite now uses the real fingerprint and
+  fails on a second launch.
+- Follow-up: #220 (Codex's `collaboration_mode` category is logged on every option update, 17 times per probe).
+- **Tests:** unit tests for the drift (mock `probe-drift`: `keepOnModelSwitch`, `driftByModel`), `afterClose` (only
+  after the agent process exited, with the mock's `MOCK_AGENT_EXIT_DELAY_MS`; a failure does not fail the probe),
+  `probeLeftovers.test.ts` (exact files, unsafe ids, missing files, errors) and the resolver (patterns only for the
+  local CLI). Both new tests fail without their fix. The real-agent suite passes for all three agents.
 
 ## #212 — Harness probe at startup; Model / Effort / Mode in New Session ✅
 

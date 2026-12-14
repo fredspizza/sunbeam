@@ -467,6 +467,19 @@ suite('harness resolution', () => {
     assert.equal(agy.registry.distributionKind, undefined);
     assert.equal(describeLaunch(agy), '/home/u/.local/bin/agy acp');
     assert.equal(defs[0]!.source, 'registry', 'harnesses without a local CLI are untouched');
+    assert.deepEqual(
+      agy.probeLeftovers,
+      [
+        '.gemini/antigravity-cli/conversations/{sessionId}.db',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-wal',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-shm',
+      ],
+      "the local CLI's probe leftovers (#213)",
+    );
+    const registryAgy = buildHarnessDefinitions(REGISTRY, [], 'darwin-aarch64').find(
+      (d) => d.id === 'antigravity',
+    );
+    assert.equal(registryAgy?.probeLeftovers, undefined, 'only for the local CLI');
 
     const windows = buildHarnessDefinitions(REGISTRY, [], 'windows-x86_64', undefined, local);
     assert.equal(windows[2]!.launchError, undefined, 'local CLI works where no binary exists');

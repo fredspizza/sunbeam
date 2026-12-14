@@ -10,6 +10,11 @@ export interface LocalCli {
   probeArgs: readonly string[];
   /** Install directories relative to the user's home, searched after PATH. */
   homeDirs: readonly string[];
+  /**
+   * #213: files the CLI keeps for a session after `session/close` and that no ACP request removes, relative to the
+   * user's home; `{sessionId}` stands for the session. A harness probe deletes them for its own session.
+   */
+  probeLeftovers?: readonly string[];
 }
 
 export interface BuiltinHarness {
@@ -57,6 +62,13 @@ export const BUILTIN_HARNESSES: readonly BuiltinHarness[] = [
       args: ['acp'],
       probeArgs: ['acp', '--help'],
       homeDirs: ['.local/bin'],
+      // agy 1.5.29 has no `session/delete`; `session/close` keeps the conversation (~400 KB per probe, #213). It is
+      // a SQLite file: its write-ahead log and shared-memory files go with it when the agent left them.
+      probeLeftovers: [
+        '.gemini/antigravity-cli/conversations/{sessionId}.db',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-wal',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-shm',
+      ],
     },
   },
 ];

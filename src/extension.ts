@@ -13,6 +13,7 @@ import {
 } from './harness/harnessIcons';
 import { HarnessRegistry } from './harness/HarnessRegistry';
 import { launchFingerprint } from './harness/resolve';
+import { removeProbeLeftovers } from './harness/probeLeftovers';
 import { HarnessProbes } from './model/harnessProbe';
 import { resolveStartOptions } from './harness/startOptions';
 import { DEFAULT_AGENT_INSTRUCTIONS, resolveAgentInstructions } from './harness/agentInstructions';
@@ -208,6 +209,11 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     logger: log,
     cwd: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir(),
     fingerprint: (id) => launchFingerprint(registry.get(id)),
+    // #213: agents without `session/delete` keep the probe's session files (Antigravity).
+    afterClose: (id, sessionId) =>
+      removeProbeLeftovers(registry.get(id)?.probeLeftovers ?? [], sessionId, os.homedir(), (m) => {
+        log.info(`${id}: ${m}`);
+      }),
   });
   context.subscriptions.push(harnessProbes);
   const syncProbes = () => {

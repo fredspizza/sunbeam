@@ -27,6 +27,7 @@ hubot
 IDAT
 IEND
 IHDR
+jetski
 katex
 keybd
 keymap
@@ -51,6 +52,7 @@ osascript
 outbase
 pandoc
 pathdata
+pbtxt
 pipenv
 prec
 qwen
@@ -76,5 +78,6 @@ valuenow
 vscodeignore
 worktree
 worktrees
+xhigh
 yerror
 YMWD
