@@ -19,6 +19,9 @@ import {
   temporaryOf,
 } from './types';
 
+/** How long `sunbeam.temporarySessions.keep` must stay unchanged before a lowered cap forgets sessions (#139). */
+const PRUNE_SETTLE_MS = 2000;
+
 /** Closed temporary sessions kept by default (setting `sunbeam.temporarySessions.keep`). */
 export const DEFAULT_TEMPORARY_KEEP = 10;
 
@@ -122,6 +125,7 @@ export class TemporarySessions {
   private readonly runs = new Map<string, Run>();
   private readonly disposables: Disposable[] = [];
   private pruning: Promise<void> = Promise.resolve();
+  private pruneTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => Date;
 
   constructor(private readonly options: TemporarySessionsOptions) {
@@ -352,8 +356,25 @@ export class TemporarySessions {
    * (#139). Calls run one after the other, so overlapping ones don't forget the same session twice.
    */
   prune(): Promise<void> {
-    this.pruning = this.pruning.then(() => this.pruneNow());
+    this.pruning = this.pruning
+      .then(() => this.pruneNow())
+      .catch((err: unknown) => {
+        // A failure must not stop later prunes (the chain stays resolved).
+        this.options.logger.warn(`Could not prune temporary sessions: ${errorMessage(err)}`);
+      });
     return this.pruning;
+  }
+
+  /**
+   * Prunes once the cap has stopped changing for `delayMs` (#139): the Settings editor saves a number while it is
+   * typed, so going from 10 to 15 passes through 1, and forgetting can't be undone.
+   */
+  pruneSoon(delayMs = PRUNE_SETTLE_MS): void {
+    if (this.pruneTimer) clearTimeout(this.pruneTimer);
+    this.pruneTimer = setTimeout(() => {
+      this.pruneTimer = undefined;
+      void this.prune();
+    }, delayMs);
   }
 
   private async pruneNow(): Promise<void> {
@@ -383,6 +404,8 @@ export class TemporarySessions {
   }
 
   dispose(): void {
+    if (this.pruneTimer) clearTimeout(this.pruneTimer);
+    this.pruneTimer = undefined;
     for (const d of this.disposables) d.dispose();
   }
 }

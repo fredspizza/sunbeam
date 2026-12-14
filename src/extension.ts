@@ -315,7 +315,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   });
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('sunbeam.temporarySessions.keep')) void temps.prune();
+      // Debounced: the Settings editor saves the number while it is typed (#139).
+      if (e.affectsConfiguration('sunbeam.temporarySessions.keep')) temps.pruneSoon();
     }),
   );
   context.subscriptions.push({
