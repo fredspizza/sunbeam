@@ -481,6 +481,29 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #182 — Startup reconnect waits for initial ACP Registry load ✅
+
+Branch: `fix/182-startup-reconnect-registry`. Decisions by the user on 2026-12-14; recorded on #182.
+
+- **Cache-first hydration (`src/harness/registryCache.ts`, `src/harness/HarnessRegistry.ts`):** `RegistryCache` gains
+  `readCached(url)` (reads the on-disk cache immediately, even when stale, only when its URL matches `url`) and
+  `clearMemory()`. `RegistryCache.get(url)` likewise falls back to the cached copy on fetch error only when its URL
+  matches `url`. `HarnessRegistry.refresh()` hydrates from a matching on-disk cache right away before the network
+  fetch finishes and runs local CLI detection (`detectLocalCommands`) independently, so a slow network fetch never
+  blocks cached registry harnesses or local CLIs.
+- **Readiness wait (`src/harness/resolve.ts`, `src/harness/HarnessRegistry.ts`, `src/acp/ConnectionManager.ts`,
+  `src/model/SessionService.ts`):** `needsLocalCliDetection` and `needsRegistryLoad` identify harnesses whose launch
+  still depends on local CLI probing or the ACP Registry (custom harnesses and settings `command` overrides skip the
+  wait). `HarnessRegistry.ensureReady(harnessId, variant)` waits for in-flight local CLI detection (including on
+  workspace trust grants) and for the first registry load up to a 5 s bound while letting the background fetch keep
+  running up to its 15 s timeout. Called from `ConnectionManager.connect` and from `SessionService.reconnect` before
+  acquiring a reconnect concurrency slot so non-registry sessions never queue behind a slow fetch.
+- **Tests:** unit tests in `test/unit/harness.test.ts` (`needsRegistryLoad`, `needsLocalCliDetection`, `readCached`,
+  mismatched-URL handling) and `test/unit/phase8.test.ts` (waiting sessions do not hold reconnect concurrency slots);
+  integration test in `test/integration/phase8.test.ts` covering stale on-disk cache while the HTTP fetch is still
+  pending, cold-start bounded wait with non-registry session not waiting, changed `sunbeam.registryUrl`, and offline
+  error message (`simulateReload({ resetRegistry: true })`).
+
 ## #203 — Session Info: Environment and Settings sections (config moves out of the Sessions panel) ✅
 
 Branch: `feature/203-session-info-settings`. Decisions by the user on 2026-12-14; recorded on #203.
