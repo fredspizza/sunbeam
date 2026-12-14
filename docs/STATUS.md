@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Session settings move to Session Info (overview §6.1, §6.2; specs 03, 04; #203)
+
+- §6.1: the Sessions panel's Config node is gone; session and subagent rows expand to Subagents and Delegates only.
+  The field rows are now the Session Info **Settings** rows (Model, Mode, Context, Other Settings).
+- §6.2: the Branch section is now **Environment** (branch row, Working Directory, one row per additional directory; a
+  missing folder is flagged on its row instead of a warning row above the sections), followed by **Settings**.
+  Settings are read-only for subagents, delegate and temporary sessions.
+
 ### 2026-12-12 — Crossed-out tab icon for archived sessions (overview §6.3; #200)
 
 - §6.3: an archived session's chat tab (and any open subagent tabs of it) shows a dimmed, diagonally crossed-out
@@ -472,6 +480,36 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #203 — Session Info: Environment and Settings sections (config moves out of the Sessions panel) ✅
+
+Branch: `feature/203-session-info-settings`. Decisions by the user on 2026-12-14; recorded on #203.
+
+- **Environment (`src/views/InfoTreeProvider.ts`, `infoPresentation.directoryRow`):** replaces the Branch section and
+  shows whenever the focused node has a working directory (effective roots, so subagents show inherited ones). Rows:
+  branch (only when the folder exists and is in git), Working Directory, then one row per additional directory
+  (description `additional`). A missing folder gets a `warning` icon and `not found` on its row; the old warning row
+  above the sections is gone. Ids `<nodeId>/environment/{branch,cwd,dir/<path>}`.
+- **Settings:** `fieldRows` without the cwd row, expanded, hidden when empty; ids `<nodeId>/settings/<field>` and
+  `<nodeId>/settings/other/<optionId>`. `fieldRows` gained a `readOnly` flag; read-only rows use
+  `sunbeam.readOnlyField.*` (was `sunbeam.subagentField.*`) and have no click. Read-only for subagents, delegate
+  and temporary sessions (user decision: delegates and temporary sessions show the same sections, read-only);
+  the section description says `read-only`.
+- **Sessions panel:** the Config node and its field, option and agent-instructions elements are removed from
+  `SessionsTreeProvider`.
+- **Commands and menus:** `SessionsPanel` resolves Session Info elements (`nodeId`) as command targets, so Change
+  Effort… works from the Model row; the working-directory commands act on a directory row's own path (a subagent's
+  inherited folder included). Additional-directory rows use new `sunbeam.info.revealDirectory`,
+  `openDirectoryInNewWindow` and `copyDirectoryPath` (neutral titles; hidden from the palette). Menus moved from
+  `view == sunbeam.sessions` to `view == sunbeam.info`. The branch review actions now need the section
+  `contextValue` `sunbeam.info.section.environment branch`, so they are not offered outside git.
+  `CHANGE_SETTING` moved to `InfoTreeProvider.ts`; `InfoTreeProvider` takes the locale for the Context row.
+- **Tests:** unit (`directoryRow`, read-only `fieldRows`); integration: `infoPanel` (layout, subagent settings,
+  inherited cwd, new standalone suite for additional and missing directories and the copy commands), `sessionsPanel`
+  (Settings rows in Session Info, the Model row's click), `chatSettings`, `delegateSessions` (read-only Settings,
+  Environment), `phase8` (missing folder flagged on its row), `git` (branch row inside Environment). Shared helper
+  `test/support/infoTree.ts`. The merge-base "empty list after push" git test failed once in a combined run and
+  passed alone (timing flake, see #109).
 
 ## #200 — Crossed-out harness icon on archived chat tabs ✅
 

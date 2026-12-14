@@ -23,9 +23,25 @@ action. Link targets are wired to `LinkService` stubs; phase 5 implements the re
 
 ### 2. Root sections for the focused node (session or drilled subagent)
 
-1. **Branch** — row `⎇ <branch>` with description `base: <baseRef>`; `contextValue`
-   `sunbeam.info.branch`. If detached HEAD: show short SHA. If not a git repo: omit section.
-   (Branch/base come from `GitService` — stub returns values from the record in this phase.)
+1. **Environment** (#203; was **Branch**) — shown whenever the focused node has a working directory (a subagent's
+   is inherited). Rows, ids `<nodeId>/environment/<key>`:
+   - Branch row `⎇ <branch>` with description `base: <baseRef>`; `contextValue` `sunbeam.info.branch`. If detached
+     HEAD: show short SHA. Omitted when the folder is missing or not in a git repository.
+     (Branch/base come from `GitService` — stub returns values from the record in this phase.)
+   - Working Directory row: `folder` codicon + path; `contextValue` `sunbeam.info.directory.cwd` (Reveal in
+     Explorer, Open in New Window, Copy Path: the `sunbeam.*WorkingDirectory` commands).
+   - One row per additional directory: `folder` + path, description `additional`; `contextValue`
+     `sunbeam.info.directory.additional` (`sunbeam.info.revealDirectory`, `openDirectoryInNewWindow`,
+     `copyDirectoryPath`).
+   - A missing folder: `warning` icon, description `not found` on its own row (replaces the "Working directory not
+     found" row that used to sit above the sections).
+   Section `contextValue` `sunbeam.info.section.environment`, or `sunbeam.info.section.environment branch` when it
+   has a branch row (the branch review actions need one).
+1a. **Settings** (#203; was the Sessions panel's Config node, spec 03 §2/§4) — Model, Mode, Context, Other Settings
+   (options, then Agent Instructions), built by `fieldRows` without the working directory; ids
+   `<nodeId>/settings/<key>`. Starts expanded; omitted when the agent reports no settings. Read-only (description
+   `read-only`, `sunbeam.readOnlyField.*` context values, no click) for subagents (#103), delegate (#29) and temporary
+   (#134) sessions. Change… and Change Effort… menus target `view == sunbeam.info`.
 2. **Plan** — the current plans (#43, #49): the plan document (Markdown) and the checklist (`items`, from
    TodoWrite / the Task tools) the agent sent or changed last, live. A new plan replaces only the plan of its
    kind, so both show together. A `/clear` prompt and any reconnect empty the section; replayed or cached
@@ -54,8 +70,9 @@ action. Link targets are wired to `LinkService` stubs; phase 5 implements the re
    letter as Source Control shows it (none when clean), `contextValue`
    `sunbeam.info.file`. Click → `LinkService.openFileDiff(node, path)`. Section title row has an
    inline toggle "Agent changes ⇄ All branch changes" (git list provided in phase 5).
-5. **Review actions** (#82): the Branch section title has an inline **Review Branch Changes vs Base**
-   (`sunbeam.review.branch`, `$(code-review)`); the Branch section and row menus offer it and **Review Commit…**
+5. **Review actions** (#82): the Environment section title (when it has a branch row, #203) has an inline **Review
+   Branch Changes vs Base** (`sunbeam.review.branch`, `$(code-review)`); the Environment section and branch row menus
+   offer it and **Review Commit…**
    (`sunbeam.review.commit`). The Modified Files title has an inline **Review Uncommitted Changes**
    (`sunbeam.review.uncommitted`) and both in its menu. They review the root session (a drilled subagent's
    session). Behavior: spec 06 → Code review.
