@@ -541,6 +541,32 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
+
+Branch: `fix/170-upstream-from-git`. Follow-up to #109: after `git push` the test still saw the tracked `x.txt`. The
+merge-base itself was computed by git, but its cache key took the upstream commit and ahead/behind from the Git
+extension's `HEAD.upstream`. That state is refreshed only while the window has focus, and a push changes neither HEAD
+nor index, so nothing dropped the cached pre-push merge-base. Both parts of the fix (user decision):
+
+- The upstream name and commit come from git (`git rev-parse @{upstream} --abbrev-ref @{upstream}`, parsed by
+  `parseUpstream` in `src/git/mergeBase.ts`) and key the merge-base cache. No upstream, a gone upstream or a detached
+  HEAD → no upstream (as before: the merge-base falls back to HEAD). The Git extension's state remains the fallback
+  when git cannot run.
+- Every opened repository also watches `packed-refs`, `refs/heads/**` and `refs/remotes/**` in its common git dir
+  (`commondir` of a linked worktree, via `commonDirOf`). A change drops the repository's cached merge-bases and sends
+  branch/change events to its sessions directly, so open views refresh after a push or fetch in a background window.
+  `refs/heads` is included so a local upstream (user decision) is covered; a commit in any worktree of the repository
+  therefore causes one debounced refresh.
+
+The integration test now checks the empty list right after the push, without polling, and waits for the change event.
+The extra `git rev-parse` makes the `/review-commit` question open a little later, which exposed a race in the #223
+review test (#229): it waited for "any commit question so far" (already true from its first half), so `cancel()`
+could run before the second question existed. It now waits for a new question, as the later step already did.
+
+- **Gate (2026-12-14):** the Git suite passed 10 consecutive runs alone (`MOCHA_GREP="Git integration"`, window in
+  the background); the Code review suite passed 3 runs after the #229 fix; `npm run check:full` passed (736 unit, 220
+  integration, packaging gate and VSIX smoke).
+
 ## #211 — File cards: "Too large to show" only for inline content ✅
 
 Branch: `fix/211-too-large-flag`. `fileCard` sets `tooLarge` only when the limit withholds something the card would
@@ -1905,8 +1931,8 @@ watcher does not run a status either. In a background test window the deleted `o
 only when git cannot run. They are listed whatever `git.untrackedChanges` says, including `"hidden"`, which now
 controls only the Source Control view (user decision). The test now checks the list right after the delete, without
 polling. Before the fix that check failed every time; the old wait passed or failed depending on focus.
-Scope: the untracked list only. The merge-base still follows the Git extension's HEAD and upstream state, which
-catches up on the next refresh (the `.git` ref change after a push).
+Scope: the untracked list only. The merge-base still followed the Git extension's HEAD and upstream state; the
+upstream now comes from git (#170).
 
 - **Gate (2026-12-10):** the Git suite passed 10 consecutive runs alone (`MOCHA_GREP="Git integration"`);
   `npm run check:full` passed (456 unit, 160 integration).
@@ -4250,7 +4276,7 @@ Branch: `phase-5-git-and-diff-links` (#5, also closes #17).
 | --- | --- |
 | Git API typings | `src/git/vendor/git.d.ts`: vendored `extensions/git/src/api/git.d.ts` from VS Code `release/1.106` (MIT header kept), excluded from ESLint, Prettier and cspell instead of suppressing rules |
 | Merge-base (pure) | `src/git/mergeBase.ts`: `resolveMergeBase` in the §7 order (branch == baseRef → start commit; merge-base with baseRef; default branch `origin/HEAD` → `main` → `master`; start commit; HEAD) and `statusLetter` for the Git extension's `Status` enum |
-| GitService | `src/git/GitService.ts` (`VscodeGitService`): waits for the Git extension; one-time message and hidden git sections when it is missing or disabled; opens nested repositories and worktrees with `openRepository`; `isWorktreeRoot` for the store; `capture` records `baseRef`/`startCommit` at session creation; worktree-subagent bases (in memory); merge-base cache per (root, HEAD, base); branch changes = `diffWith(mergeBase)` + untracked from `git ls-files --others` (#109); branch and change events on repository state changes |
+| GitService | `src/git/GitService.ts` (`VscodeGitService`): waits for the Git extension; one-time message and hidden git sections when it is missing or disabled; opens nested repositories and worktrees with `openRepository`; `isWorktreeRoot` for the store; `capture` records `baseRef`/`startCommit` at session creation; worktree-subagent bases (in memory); merge-base cache per (root, HEAD, upstream from `git rev-parse @{upstream}` (#170), base); branch changes = `diffWith(mergeBase)` + untracked from `git ls-files --others` (#109); branch and change events on repository state changes and on branch/remote ref changes (#170) |
 | Links | `src/links/LinkService.ts`: file diff vs merge-base (empty side for added/deleted, agent's previous text outside a repository), `vscode.changes` multi-diff, Open File, Changes vs HEAD, Reveal in Explorer / Source Control, Copy Path / Relative Path / Branch Name, Markdown plans in the Markdown preview; `src/links/branchGraph.ts`: GitLens Commit Graph or built-in Source Control Graph, with "Copy Branch Name" when neither exists |
 | Info Panel | Branch row menu (Open All Changes, Open in Built-in Graph, Copy Branch Name); file row menu and inline Open File (`$(go-to-file)`); "all branch changes" view with git status letters (`src/views/FileDecorations.ts`, scoped by a URI query so Explorer and SCM are untouched), "agent" marker, toggle remembered per session, default from the new setting `sunbeam.modifiedFiles.defaultView` (`agent` \| `branch`) |
 | Tests | `test/unit/git.test.ts` (9), `test/integration/git.test.ts` (9, temporary repositories and worktrees), `test/support/gitRepo.ts`; the extension and Info Panel suites now use a real repository and worktree instead of a fake `.git` |
