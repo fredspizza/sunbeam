@@ -535,6 +535,28 @@ export class AcpConnection {
     this.process?.kill();
   }
 
+  /**
+   * #213: resolves once the agent process has exited (its stdio closed), or after `timeoutMs`. True when it exited
+   * (also when it never started). For callers that touch the agent's files after `dispose`.
+   */
+  async waitForExit(timeoutMs: number): Promise<boolean> {
+    const proc = this.process;
+    if (!proc) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        proc.exited.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(false);
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Kills the agent process immediately. */
   dispose(): void {
     if (this.disposed) return;

@@ -26,7 +26,7 @@ export function leftoverFiles(
   return patterns.map((p) => path.join(home, p.replaceAll('{sessionId}', sessionId)));
 }
 
-/** Deletes the probe session's leftover files; a missing file or a failure is only logged. */
+/** Deletes the probe session's leftover files; what was deleted or missing, and failures, are only logged. */
 export async function removeProbeLeftovers(
   patterns: readonly string[],
   sessionId: string,
@@ -40,17 +40,24 @@ export async function removeProbeLeftovers(
     log(`Probe session id "${sessionId}" is not a plain id; its files are left alone`);
     return;
   }
+  const deleted: string[] = [];
+  const missing: string[] = [];
   for (const file of files) {
     try {
       await deps.unlink(file);
-      log(`Deleted the probe session's ${file}`);
+      deleted.push(file);
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      log(
-        code === 'ENOENT'
-          ? `The probe session left no ${file}`
-          : `Deleting the probe session's ${file} failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') missing.push(file);
+      else
+        log(
+          `Deleting the probe session's ${file} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
     }
   }
+  // One line: patterns such as a SQLite file's `-wal` / `-shm` siblings are often missing.
+  if (deleted.length || missing.length)
+    log(
+      `Probe session files: deleted ${deleted.length ? deleted.join(', ') : 'none'}` +
+        (missing.length ? `; not there: ${missing.join(', ')}` : ''),
+    );
 }

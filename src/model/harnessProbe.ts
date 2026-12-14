@@ -19,6 +19,21 @@ import { type KeyValueStore } from './persistence';
 import { type ConfigOption, type ModesState } from './types';
 import { toText } from '../util/text';
 
+/**
+ * #213: the session's options (other than the model) whose value is no longer the default session's. Only options
+ * both lists have count: a model without the option has nothing to set back.
+ */
+function drifted(
+  options: readonly ConfigOption[],
+  defaults: readonly ConfigOption[],
+): ConfigOption[] {
+  return defaults.filter(
+    (d) =>
+      d.category !== 'model' &&
+      options.some((o) => o.id === d.id && toText(o.currentValue) !== toText(d.currentValue)),
+  );
+}
+
 /** globalState key of the cached probe results, by harness id. */
 export const PROBE_CACHE_KEY = 'sunbeam.harnessProbes';
 
@@ -29,6 +44,8 @@ const DEFAULT_CONCURRENCY = 3;
 const SETTLE_MS = 150;
 /** How long closing the probe session may take before the process is ended anyway. */
 const CLOSE_TIMEOUT_MS = 2000;
+/** How long to wait for the ended agent to exit before its leftover files are deleted (#213). */
+const EXIT_TIMEOUT_MS = 3000;
 
 /** What a probe learned about a harness. */
 export interface HarnessProbeResult {
@@ -109,31 +126,6 @@ export function optionsForModel(
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-/**
- * #213: the options after switching to a model, with the values the switch did not change taken from the agent's
- * defaults. Switching earlier models can change other options on the probe session (Claude Agent drops the mode
- * from `auto` to `default` for a model without `auto`), and that must not carry over to the models probed after
- * it. A value the switch itself changed is the model's own and stays; a default the model does not offer is not
- * used.
- */
-export function withDefaultValues(
-  after: readonly ConfigOption[],
-  before: readonly ConfigOption[],
-  defaults: readonly ConfigOption[],
-): ConfigOption[] {
-  const same = (a: unknown, b: unknown) => toText(a) === toText(b);
-  return after.map((o) => {
-    if (o.category === 'model') return o;
-    const prior = before.find((b) => b.id === o.id);
-    const original = defaults.find((d) => d.id === o.id);
-    if (!prior || !original || !same(prior.currentValue, o.currentValue)) return o;
-    if (same(original.currentValue, o.currentValue)) return o;
-    const offered =
-      o.type !== 'select' || o.choices.some((c) => same(c.value, original.currentValue));
-    return offered ? { ...o, currentValue: original.currentValue } : o;
-  });
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -426,7 +418,7 @@ export class HarnessProbes {
     const adapter = createAdapter(connection.protocolVersion, logger);
     let options: ConfigOption[] = [];
     /** Whether the agent sent options since the last model switch (reset before each switch). */
-    let received: boolean;
+    let received = false;
     let modes: ModesState | undefined;
     const apply = (events: InternalEvent[]) => {
       for (const e of events) {
@@ -451,35 +443,66 @@ export class HarnessProbes {
       step();
       await connection.settle(SETTLE_MS);
       const defaults = options;
+      // Model switches can change the legacy mode too (`current_mode_update`); the result keeps the session's own.
+      const defaultModes = modes;
       const model = modelOption(defaults);
+      const sid = sessionId;
+      // A function call: `set` changes the flag while it awaits (no narrowing to the value it was reset to).
+      const gotOptions = () => received;
+      /** Sets an option on the probe session and takes the agent's answer; false when the agent refused it. */
+      const set = async (optionId: string, value: string | boolean): Promise<boolean> => {
+        step();
+        received = false;
+        try {
+          const answer = await connection.setConfigOption(sid, optionId, value);
+          // The answer is the full option list; agents that answer nothing send `config_option_update`.
+          if (answer) {
+            options = normalizeConfigOptions(answer, logger);
+            received = true;
+          }
+          await connection.settle(SETTLE_MS);
+          return true;
+        } catch (err) {
+          step();
+          logger.info(
+            `Probing ${harnessId}: setting ${optionId} to "${toText(value)}" refused: ${errorMessage(err)}`,
+          );
+          return false;
+        }
+      };
       // A Map: model values come from the agent (`constructor`, `__proto__` must not hit Object's own keys).
       const perModel = new Map<string, ConfigOption[]>();
       if (model) {
-        perModel.set(toText(model.currentValue), defaults);
+        const defaultModel = toText(model.currentValue);
+        perModel.set(defaultModel, defaults);
         for (const choice of model.choices) {
           if (perModel.has(choice.value)) continue;
-          step();
-          received = false;
-          const before = options;
-          try {
-            const answer = await connection.setConfigOption(sessionId, model.id, choice.value);
-            // The answer is the full option list; agents that answer nothing send `config_option_update`.
-            if (answer) {
-              options = normalizeConfigOptions(answer, logger);
-              received = true;
+          // #213: every switch starts from the default session, so a value an earlier switch changed (Claude Agent
+          // drops the mode from `auto` for a model without it) is never recorded for the next model.
+          if (drifted(options, defaults).length) {
+            await set(model.id, defaultModel);
+            for (const d of drifted(options, defaults)) {
+              const now = options.find((o) => o.id === d.id);
+              const offered =
+                now?.type !== 'select' ||
+                now.choices.some((c) => c.value === toText(d.currentValue));
+              if (offered)
+                await set(
+                  d.id,
+                  typeof d.currentValue === 'boolean' ? d.currentValue : toText(d.currentValue),
+                );
             }
-            await connection.settle(SETTLE_MS);
-          } catch (err) {
-            step();
-            logger.info(
-              `Probing ${harnessId}: model "${choice.value}" refused: ${errorMessage(err)}`,
-            );
-            continue;
+            const left = drifted(options, defaults);
+            if (left.length)
+              logger.info(
+                `Probing ${harnessId}: could not set ${left.map((o) => o.id).join(', ')} back to the default; ` +
+                  `later models may show values earlier ones set`,
+              );
           }
+          if (!(await set(model.id, choice.value))) continue;
           // Only options the agent sent for this model: never the previous model's.
-          const now = received ? modelOption(options) : undefined;
-          if (now && toText(now.currentValue) === choice.value)
-            perModel.set(choice.value, withDefaultValues(options, before, defaults));
+          const now = gotOptions() ? modelOption(options) : undefined;
+          if (now && toText(now.currentValue) === choice.value) perModel.set(choice.value, options);
           else
             logger.info(
               `Probing ${harnessId}: no settings reported for model "${choice.value}"; its defaults are used`,
@@ -494,14 +517,19 @@ export class HarnessProbes {
         protocolVersion: connection.protocolVersion,
         ...(connection.agentInfo ? { agentInfo: connection.agentInfo } : {}),
         options: defaults,
-        ...(modes ? { modes } : {}),
+        ...(defaultModes ? { modes: defaultModes } : {}),
         ...(byModel ? { byModel } : {}),
       };
     } finally {
       updates.dispose();
       signal.removeEventListener('abort', end);
-      await endProbe(connection, sessionId);
+      const exited = await endProbe(connection, sessionId);
       if (sessionId !== undefined && this.options.afterClose) {
+        // An agent still shutting down could write its session files again after they were deleted.
+        if (!exited)
+          logger.info(
+            `Probing ${harnessId}: the agent did not exit within ${EXIT_TIMEOUT_MS / 1000} s; cleaning up anyway`,
+          );
         try {
           await this.options.afterClose(harnessId, sessionId);
         } catch (err) {
@@ -526,8 +554,14 @@ export class HarnessProbes {
   }
 }
 
-/** Closes the probe session (`session/close`, else `session/delete`), then ends the agent process. */
-async function endProbe(connection: AcpConnection, sessionId: string | undefined): Promise<void> {
+/**
+ * Closes the probe session (`session/close`, else `session/delete`), then ends the agent process and waits for it to
+ * exit (`EXIT_TIMEOUT_MS`). True when it exited.
+ */
+async function endProbe(
+  connection: AcpConnection,
+  sessionId: string | undefined,
+): Promise<boolean> {
   try {
     if (sessionId !== undefined && connection.isConnected) {
       const end = connection.capabilities.closeSession
@@ -549,7 +583,7 @@ async function endProbe(connection: AcpConnection, sessionId: string | undefined
     }
   } catch {
     // The process ends below either way.
-  } finally {
-    connection.dispose();
   }
+  connection.dispose();
+  return connection.waitForExit(EXIT_TIMEOUT_MS);
 }

@@ -67,8 +67,13 @@ export const BUILTIN_HARNESSES: readonly BuiltinHarness[] = [
       args: ['acp'],
       probeArgs: ['acp', '--help'],
       homeDirs: ['.local/bin'],
-      // agy 1.5.29 has no `session/delete`; `session/close` keeps the conversation (~400 KB per probe, #213).
-      probeLeftovers: ['.gemini/antigravity-cli/conversations/{sessionId}.db'],
+      // agy 1.5.29 has no `session/delete`; `session/close` keeps the conversation (~400 KB per probe, #213). It is
+      // a SQLite file: its write-ahead log and shared-memory files go with it when the agent left them.
+      probeLeftovers: [
+        '.gemini/antigravity-cli/conversations/{sessionId}.db',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-wal',
+        '.gemini/antigravity-cli/conversations/{sessionId}.db-shm',
+      ],
     },
   },
 ];

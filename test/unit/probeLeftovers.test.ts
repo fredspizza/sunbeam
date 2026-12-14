@@ -18,21 +18,30 @@ suite('Harness probe leftovers (#213)', () => {
       assert.deepEqual(leftoverFiles([pattern], id, '/home/u'), [], JSON.stringify(id));
   });
 
-  test("deletes the probe session's file and nothing else; a missing file is logged", async () => {
+  test("deletes the probe session's files and nothing else; missing ones are logged in one line", async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-leftovers-'));
     try {
       const dir = path.join(home, '.gemini/antigravity-cli/conversations');
+      const patterns = [pattern, `${pattern}-wal`, `${pattern}-shm`];
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, 'probe-1.db'), 'x');
-      await fs.writeFile(path.join(dir, 'other.db'), 'x');
+      for (const f of ['probe-1.db', 'probe-1.db-wal', 'other.db', 'other.db-wal'])
+        await fs.writeFile(path.join(dir, f), 'x');
       const log: string[] = [];
+      await removeProbeLeftovers(patterns, 'probe-1', home, (m) => log.push(m));
+      assert.deepEqual((await fs.readdir(dir)).sort(), ['other.db', 'other.db-wal']);
+      assert.equal(log.length, 1);
+      assert.match(
+        log[0]!,
+        /deleted .*probe-1\.db, .*probe-1\.db-wal; not there: .*probe-1\.db-shm$/,
+      );
       await removeProbeLeftovers([pattern], 'probe-1', home, (m) => log.push(m));
-      assert.deepEqual((await fs.readdir(dir)).sort(), ['other.db']);
-      await removeProbeLeftovers([pattern], 'probe-1', home, (m) => log.push(m));
-      assert.match(log[0]!, /Deleted/);
-      assert.match(log[1]!, /left no/);
+      assert.match(log[1]!, /deleted none; not there: .*probe-1\.db$/);
       await removeProbeLeftovers([pattern], '../other', home, (m) => log.push(m));
-      assert.deepEqual(await fs.readdir(dir), ['other.db'], 'an unsafe id deletes nothing');
+      assert.deepEqual(
+        (await fs.readdir(dir)).sort(),
+        ['other.db', 'other.db-wal'],
+        'an unsafe id deletes nothing',
+      );
       assert.match(log[2]!, /not a plain id/);
     } finally {
       await fs.rm(home, { recursive: true, force: true });

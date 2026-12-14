@@ -12,9 +12,7 @@ import {
   HarnessProbes,
   optionsForModel,
   PROBE_CACHE_KEY,
-  withDefaultValues,
 } from '../../src/model/harnessProbe';
-import { type ConfigOption } from '../../src/model/types';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
 import { SessionStore } from '../../src/model/SessionStore';
 import { chosenOptions, settingsFields } from '../../src/views/newSession/settingsFields';
@@ -48,6 +46,8 @@ function probeRig(
     concurrency?: number;
     /** The mock agent writes its PID here. */
     pidFile?: string;
+    /** The mock agent exits this long after SIGTERM. */
+    exitDelayMs?: number;
     afterClose?: (harnessId: string, sessionId: string) => Promise<void>;
   } = {},
 ): ProbeRig {
@@ -99,9 +99,16 @@ function probeRig(
           harnessId,
           harnessName: 'Mock',
           signal: opts.signal,
-          launch: options.pidFile
-            ? { ...launch, env: { ...launch.env, MOCK_AGENT_PID_FILE: options.pidFile } }
-            : launch,
+          launch: {
+            ...launch,
+            env: {
+              ...launch.env,
+              ...(options.pidFile ? { MOCK_AGENT_PID_FILE: options.pidFile } : {}),
+              ...(options.exitDelayMs
+                ? { MOCK_AGENT_EXIT_DELAY_MS: String(options.exitDelayMs) }
+                : {}),
+            },
+          },
           processCwd: cwd,
           preferV2: false,
           clientInfo: { name: 'test', title: 'Test', version: '0' },
@@ -291,76 +298,55 @@ suite('Harness probes (#212)', function () {
     assert.deepEqual(Object.keys(result.byModel ?? {}), ['default'], 'only the default model');
   });
 
-  test('after the session is closed and the agent ended, afterClose cleans up for the probe session (#213)', async () => {
-    const calls: [string, string, boolean | undefined][] = [];
-    const r: ProbeRig = probeRig(
+  test('afterClose cleans up for the probe session once the agent process has exited (#213)', async () => {
+    const pidFile = path.join(dir, 'agent.pid');
+    const calls: [string, string, boolean][] = [];
+    // The agent takes 500 ms to exit after SIGTERM: cleaning up earlier could race its last writes.
+    rig = probeRig(
       dir,
       { mock: 'probe-models' },
       {
-        afterClose: (harnessId, sessionId) => {
-          calls.push([harnessId, sessionId, r.connections[0]?.isConnected]);
-          return Promise.reject(new Error('disk full'));
+        pidFile,
+        exitDelayMs: 500,
+        afterClose: async (harnessId, sessionId) => {
+          const pid = Number(await fs.readFile(pidFile, 'utf8'));
+          let alive = true;
+          try {
+            process.kill(pid, 0);
+          } catch {
+            alive = false;
+          }
+          calls.push([harnessId, sessionId, alive]);
+          throw new Error('disk full');
         },
       },
     );
-    rig = r;
-    await r.probes.sync(['mock']);
+    await rig.probes.sync(['mock']);
     assert.equal(calls.length, 1);
-    const [harnessId, sessionId, connected] = calls[0]!;
+    const [harnessId, sessionId, alive] = calls[0]!;
     assert.equal(harnessId, 'mock');
     assert.ok(sessionId, 'the probe session id');
-    assert.equal(connected, false, 'the agent had ended');
-    assert.ok(r.probes.get('mock').result, 'a failing cleanup does not fail the probe');
+    assert.equal(alive, false, 'the agent process had exited');
+    assert.ok(rig.probes.get('mock').result, 'a failing cleanup does not fail the probe');
   });
 
-  test('an option an earlier model switch changed is not carried over to later models (#213)', () => {
-    const opt = (id: string, value: string, choices: string[], category = 'other'): ConfigOption =>
-      ({
-        id,
-        name: id,
-        category,
-        type: 'select',
-        currentValue: value,
-        choices: choices.map((c) => ({ value: c, name: c })),
-        grouped: false,
-      }) as ConfigOption;
-    const modes = ['default', 'auto'];
-    const defaults = [
-      opt('model', 'default', ['default', 'haiku', 'opus'], 'model'),
-      opt('mode', 'auto', modes),
-      opt('effort', 'high', ['low', 'high']),
-    ];
-    // After Haiku the session's mode is `default`; switching to Opus leaves it there.
-    const before = [opt('model', 'haiku', [], 'model'), opt('mode', 'default', modes)];
-    const after = [
-      opt('model', 'opus', [], 'model'),
-      opt('mode', 'default', modes),
-      opt('effort', 'low', ['low', 'high']),
-    ];
-    const value = (options: ConfigOption[], id: string) =>
-      options.find((o) => o.id === id)?.currentValue;
-    const fixed = withDefaultValues(after, before, defaults);
-    assert.equal(value(fixed, 'model'), 'opus');
-    assert.equal(value(fixed, 'mode'), 'auto', "the agent's default mode, not Haiku's");
-    assert.equal(
-      value(fixed, 'effort'),
-      'low',
-      "an option the previous model lacked is the model's own",
+  test('every model is probed from the default session: a value an earlier switch set is not carried over (#213)', async () => {
+    // The mode carries over model switches, and switching to Haiku drops it to `plan` (like Claude Agent's `auto`).
+    rig = probeRig(dir, { mock: 'probe-drift' });
+    await rig.probes.sync(['mock']);
+    const result = rig.probes.get('mock').result;
+    assert.ok(result);
+    const value = (model: string, id: string) =>
+      result.byModel?.[model]?.find((o) => o.id === id)?.currentValue;
+    assert.deepEqual(Object.keys(result.byModel ?? {}), ['default', 'haiku', 'sonnet']);
+    assert.equal(value('haiku', 'mode'), 'plan', "Haiku's own mode");
+    assert.equal(value('sonnet', 'mode'), 'default', "Sonnet does not get Haiku's mode");
+    assert.equal(value('sonnet', 'effort'), 'low', "a value the switch sets is the model's own");
+    assert.equal(result.options.find((o) => o.id === 'mode')?.currentValue, 'default');
+    const sent = rig.sink.lines.filter(
+      (l) => l.includes('→') && l.includes('session/set_config_option'),
     );
-    // A value the switch itself changed is the model's own.
-    const changed = withDefaultValues(
-      [opt('model', 'opus', [], 'model'), opt('mode', 'default', modes)],
-      [opt('model', 'sonnet', [], 'model'), opt('mode', 'auto', modes)],
-      defaults,
-    );
-    assert.equal(value(changed, 'mode'), 'default');
-    // A default the model does not offer is not used.
-    const notOffered = withDefaultValues(
-      [opt('model', 'opus', [], 'model'), opt('mode', 'default', ['default'])],
-      before,
-      defaults,
-    );
-    assert.equal(value(notOffered, 'mode'), 'default');
+    assert.equal(sent.length, 4, 'haiku, back to default, mode back to default, sonnet');
   });
 
   test('model values that are Object keys (constructor, __proto__) never resolve to inherited properties', () => {
