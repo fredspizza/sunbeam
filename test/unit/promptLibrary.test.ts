@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { isReviewPrompt } from '../../src/chat/reviewCommands';
-import { BUILTIN_PROMPTS, REVIEW_PROMPT_IDS } from '../../src/prompts/builtins';
+import {
+  BUILTIN_PROMPTS,
+  COMMITTEE_PROMPT_ID,
+  REVIEW_PROMPT_IDS,
+} from '../../src/prompts/builtins';
 import {
   activePrompts,
   bodyFor,
@@ -65,9 +69,12 @@ suite('Prompt Library: variables (#131)', () => {
 });
 
 suite('Prompt Library: built-ins (#131)', () => {
-  test('ships the four required review prompts, Review project and Improve prompt (#134)', () => {
+  test('ships the required review prompts (#248: the committee too), Review project and Improve prompt (#134)', () => {
     const required = BUILTIN_PROMPTS.filter((p) => p.required).map((p) => p.id);
-    assert.deepEqual(required.sort(), Object.values(REVIEW_PROMPT_IDS).sort());
+    assert.deepEqual(
+      required.sort(),
+      [...Object.values(REVIEW_PROMPT_IDS), COMMITTEE_PROMPT_ID].sort(),
+    );
     assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'review-project' && !p.required));
     // The review prompts are review turns, Improve prompt a transform (the #223 command prompts: slashFallback).
     for (const id of [...Object.values(REVIEW_PROMPT_IDS), 'review-project', 'improve-prompt']) {

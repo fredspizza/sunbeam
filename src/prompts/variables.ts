@@ -7,6 +7,10 @@
  * `{{input}}` (#134) is the prompt editor's text. A prompt that uses it is a transform: the editor's Improve menu
  * lists it and the composer's `//` list leaves it out. Its answer is taken from `<result>…</result>`.
  *
+ * `{{reviewPresets}}` (#248) lists the available review presets with their `delegate` arguments: a prompt that uses
+ * it runs only where the session can delegate, and its turn may start one delegate per preset beyond
+ * `sunbeam.delegation.maxRunning`.
+ *
  * `{{parameters}}` (#223) is the text typed after a slash command that the Prompt Library answered for the agent
  * (the slash-command fallback); empty when the prompt is used otherwise. Unlike `{{input}}` it marks nothing.
  */
@@ -69,6 +73,11 @@ export const PROMPT_VARIABLES = [
     name: 'parameters',
     description:
       'The text typed after the slash command when the prompt answers one the agent does not offer (else empty)',
+  },
+  {
+    name: 'reviewPresets',
+    description:
+      'The review presets as delegate arguments, one per line (Manage Presets); the prompt then needs delegation',
   },
   {
     name: 'transcript',

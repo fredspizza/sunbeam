@@ -23,6 +23,9 @@ export const REVIEW_PROMPT_IDS = {
   file: 'review-file',
 } as const;
 
+/** The prompt the Review Branch Committee actions send (#248). */
+export const COMMITTEE_PROMPT_ID = 'review-branch-committee';
+
 /**
  * Built-in ids that were renamed (#223): old id → new id. The user library keeps storing the old id, so an older
  * Sunbeam on the same Settings Sync account still knows the edit and doesn't drop it when it writes the library.
@@ -49,6 +52,47 @@ export const BUILTIN_PROMPTS: readonly BuiltinPrompt[] = [
     body:
       'Review all changes on branch `{{branch}}` since it diverged from `{{base}}` at commit `{{mergeBase}}` ' +
       '(`git diff {{mergeBase}}`: committed and uncommitted, plus untracked files) for bugs.\n\n{{findings}}\n',
+    overrides: {},
+    required: true,
+  },
+  {
+    id: COMMITTEE_PROMPT_ID,
+    name: 'Review branch committee',
+    description:
+      'Have every review preset review the branch as your delegates, then merge their findings into one list',
+    body: [
+      'Run a review committee for branch `{{branch}}` (all changes since it diverged from `{{base}}` at commit ' +
+        '`{{mergeBase}}`). You coordinate: do not review the code on your own.',
+      '',
+      "The reviewers, as Sunbeam's `delegate` tool takes them (use exactly these `agent` and `preset` ids):",
+      '',
+      '{{reviewPresets}}',
+      '',
+      '1. Start every reviewer at once: call `delegate` for each with `wait: false`, `worktree: false`, the title ' +
+        '`Review · <reviewer>` and the review prompt below, unchanged.',
+      '2. Wait for all of them with one `get_delegate_result` call that lists every `delegateIds`; while ' +
+        '`allFinished` is false, call it again with the ones still running.',
+      '3. Merge the findings of the reviewers that answered. Findings about the same problem are one finding, ' +
+        'even when their titles, lines or wording differ: keep the clearest title and explanation, and the ' +
+        'highest severity any reviewer gave it. Re-read the code for every finding you are not sure about and ' +
+        'for findings the reviewers disagree on, and drop the ones that are not real.',
+      '4. Call `end_delegate` for every reviewer.',
+      '5. Answer with the merged findings in the format the review prompt asks for, most severe first. Under each ' +
+        "finding's explanation add an indented line `Found by: <reviewer>, <reviewer>`. Before your overall " +
+        'verdict, list the reviewers that failed, timed out or gave no usable answer, if any.',
+      '',
+      'The review prompt for every reviewer:',
+      '',
+      '---',
+      '',
+      'Review all changes on branch `{{branch}}` since it diverged from `{{base}}` at commit `{{mergeBase}}` ' +
+        '(`git diff {{mergeBase}}`: committed and uncommitted, plus untracked files) for bugs.',
+      '',
+      '{{findings}}',
+      '',
+      '---',
+      '',
+    ].join('\n'),
     overrides: {},
     required: true,
   },
