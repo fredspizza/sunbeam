@@ -72,7 +72,8 @@ export class Committee {
     void vscode.window
       .showInformationMessage(`${what}: ${block.reason}`, ...(action ? [action] : []))
       .then((choice) => {
-        if (choice === action) void vscode.commands.executeCommand('sunbeam.managePresets');
+        if (action !== undefined && choice === action)
+          void vscode.commands.executeCommand('sunbeam.managePresets');
       });
   }
 

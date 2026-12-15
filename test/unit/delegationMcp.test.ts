@@ -605,3 +605,28 @@ suite('multi-id results (#248 review)', () => {
     ]);
   });
 });
+
+suite('multi-id budget and launches (#248 review 2)', () => {
+  test('many long replies still fit the budget', () => {
+    const long = 'z'.repeat(MULTI_RESULT_REPLY_CHARS);
+    const out = withCappedReplies(Array.from({ length: 30 }, () => ({ reply: long })));
+    const total = out.reduce((n, r) => n + String(r['reply']).length, 0);
+    assert.ok(total <= MULTI_RESULT_REPLY_CHARS, `total ${total}`);
+    assert.ok(out.every((r) => r['replyTruncated'] === true));
+  });
+
+  test('settled launches stay until collected', async () => {
+    const launches = new LaunchTracker();
+    const ids = Array.from({ length: 40 }, (_, i) =>
+      launches.track(
+        Promise.resolve({ delegateId: `d${i}`, done: Promise.resolve({} as DelegateTurnResult) }),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    for (const [i, id] of ids.entries())
+      assert.deepEqual(launches.get(id), { state: 'started', delegateId: `d${i}` });
+    // Collected ones: only the newest 20 are kept.
+    assert.equal(launches.get(ids[0] ?? ''), undefined);
+    assert.ok(launches.get(ids[39] ?? ''));
+  });
+});

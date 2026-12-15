@@ -1437,7 +1437,11 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       return {
         done: steer
           ? this.deps.sessions.steer(sessionId, resolved, [], opts)
-          : this.deps.sessions.submit(sessionId, resolved, [], opts),
+          : this.deps.sessions.submit(sessionId, resolved, [], {
+              ...opts,
+              // The same committee allowance (#248) as a send from the chat tab.
+              turn: this.deps.turnFor?.(sessionId, resolved),
+            }),
       };
     });
   }

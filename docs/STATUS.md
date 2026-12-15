@@ -84,7 +84,11 @@ above are deliberate policy, not suppressions.
   `//` rows are dimmed and only show the reason. Sessions record (in memory) whether the built-in MCP
   server was attached (`capabilities.sunbeamMcp`) so the button can say when the agent cannot delegate. Delegates work
   in the caller's folder (`worktree: false`). Per-harness overrides of the committee prompt are possible like any
-  prompt; the delegates' review text is the one in the committee body, not the Review branch prompt.
+  prompt; the delegates' review text is the one in the committee body, not the Review branch prompt. Second review
+  round: the 60,000-character budget always holds (no per-reply minimum); a settled launch id is kept until a tool
+  has resolved it (up to 500 waiting, then the newest 20 resolved), so a large committee can still collect its early
+  reviewers; review commands with a customized prompt that uses `{{reviewPresets}}`, and prompt-editor sends without
+  an open chat, get the allowance like chat sends; dismissing a committee notice no longer opens Manage Presets.
 
 ### 2026-12-15 — Manage Presets master-detail layout (overview §6.6; #240)
 

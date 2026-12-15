@@ -81,11 +81,10 @@ const stillStarting = (launchId: string) => json(startingValue(launchId));
 
 /**
  * #248 review: the replies of a multi-id `get_delegate_result` share this many characters, so the result stays below
- * MCP clients' tool output limits (Claude Code truncates large results); each reply gets at least
- * `MIN_REPLY_CHARS`.
+ * MCP clients' tool output limits (Claude Code truncates large results). The budget always holds: with many long
+ * replies each share gets small, and the caller fetches the cut ones alone.
  */
 export const MULTI_RESULT_REPLY_CHARS = 60_000;
-const MIN_REPLY_CHARS = 4_000;
 
 /**
  * Cuts replies longer than their share of `MULTI_RESULT_REPLY_CHARS` (shorter replies leave their unused share to
@@ -93,7 +92,7 @@ const MIN_REPLY_CHARS = 4_000;
  */
 export function withCappedReplies(results: Record<string, unknown>[]): Record<string, unknown>[] {
   const lengths = results.map((r) => (typeof r['reply'] === 'string' ? r['reply'].length : 0));
-  // The largest per-reply cap at which all replies fit the budget (water filling), but never below the minimum.
+  // The largest per-reply cap at which all replies fit the budget (water filling).
   const sorted = [...lengths].filter((n) => n > 0).sort((a, b) => a - b);
   let left = MULTI_RESULT_REPLY_CHARS;
   let cap = Infinity;
@@ -101,7 +100,7 @@ export function withCappedReplies(results: Record<string, unknown>[]): Record<st
     const share = Math.floor(left / (sorted.length - i));
     const n = sorted[i] ?? 0;
     if (n > share) {
-      cap = Math.max(MIN_REPLY_CHARS, share);
+      cap = share;
       break;
     }
     left -= n;
