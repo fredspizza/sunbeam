@@ -65,5 +65,12 @@ suite('Chat view, generated prompts shown collapsed (integration, #231)', functi
     assert.equal(users()[1]?.expanded, true, 'still expanded');
     api.chat.testClick(id, '.prompt-fold > summary');
     await waitFor(() => users()[1]?.expanded === false, 5000, 'collapsed again');
+    // Jumping to it (search) opens it.
+    const item = api.store
+      .get(id)
+      ?.transcript.find((t) => t.kind === 'message' && t.messageId === 'u2');
+    assert.ok(item);
+    api.chat.open(id, { scrollToItem: { item, fromEnd: 0 } });
+    await waitFor(() => users()[1]?.expanded === true, 5000, 'opened by the jump');
   });
 });

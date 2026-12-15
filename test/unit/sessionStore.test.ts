@@ -400,7 +400,7 @@ suite('Steering and async questions (#84)', () => {
     assert.equal(turnActive({ state: 'idle', pendingRequests: [] }), false);
   });
 
-  test('generated prompts (#231): a v1 message carries its name; v2 takes the pending name once, never in a replay', () => {
+  test('generated prompts (#231): a v1 message carries its name; v2 names by ID or by the text sent, never in a replay', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true });
     const user = (messageId: string, text: string, title?: string): InternalEvent => ({
@@ -415,23 +415,39 @@ suite('Steering and async questions (#84)', () => {
         t.kind === 'message' ? [`${t.messageId}:${t.title ?? '-'}`] : [],
       );
     store.apply('root', [user('local-1', 'review it', 'Review changes')]);
-    store.expectTitle('root', 'Fix review finding');
+    // A pending name goes to the message with the text sent, not to another user message before it.
+    store.expectTitle('root', 'Fix review finding', 'Fix this review finding:\n\n[P1] x');
     store.apply('root', [{ type: 'MessageUpsert', role: 'agent', messageId: 'a', text: 'hm' }]);
-    store.apply('root', [user('m2', 'fix it')]);
-    store.apply('root', [user('m3', 'typed')]);
-    assert.deepEqual(titles(), ['local-1:Review changes', 'a:-', 'm2:Fix review finding', 'm3:-']);
+    store.apply('root', [user('inj', 'command output')]);
+    store.apply('root', [user('m2', 'Fix this review finding:\n\n[P1] x')]);
+    store.apply('root', [user('m3', 'Fix this review finding:\n\n[P1] x')]);
+    assert.deepEqual(titles(), [
+      'local-1:Review changes',
+      'a:-',
+      'inj:-',
+      'm2:Fix review finding',
+      'm3:-',
+    ]);
+    // A first chunk matches the start of the text sent.
+    store.expectTitle('root', 'Review', 'Review the branch');
+    store.apply('root', [{ type: 'MessageChunk', role: 'user', messageId: 'm4', text: 'Review ' }]);
     // Withdrawn: nothing takes it.
-    store.expectTitle('root', 'Gone');
+    store.expectTitle('root', 'Gone', 'gone');
     store.expectTitle('root', undefined);
-    store.apply('root', [{ type: 'MessageChunk', role: 'user', messageId: 'm4', text: 'x' }]);
-    // A steer response names its message by ID, before or after it arrives.
-    store.apply('root', [user('m5', 'steered')]);
-    store.nameMessage('root', 'm5', 'Review changes');
-    assert.deepEqual(titles().slice(-2), ['m4:-', 'm5:Review changes']);
-    // A replayed message never takes a pending name.
-    store.expectTitle('root', 'Pending');
+    store.apply('root', [user('m5', 'gone')]);
+    assert.deepEqual(titles().slice(-2), ['m4:Review', 'm5:-']);
+    // By ID (a steer response): before or after the message arrives, whatever its text.
+    store.apply('root', [user('s1', 'steered first')]);
+    store.nameMessage('root', 's1', 'Steer one');
+    store.nameMessage('root', 's2', 'Steer two');
+    store.expectTitle('root', 'Unrelated', 'other');
+    store.apply('root', [{ type: 'MessageChunk', role: 'user', messageId: 's2', text: 'later' }]);
+    assert.deepEqual(titles().slice(-2), ['s1:Steer one', 's2:Steer two']);
+    // A replayed message never takes a name.
+    store.expectTitle('root', 'Pending', 'old prompt');
     store.beginReconnect('root', 'replay');
-    store.expectTitle('root', 'Pending');
+    store.expectTitle('root', 'Pending', 'old prompt');
+    store.nameMessage('root', 'r1', 'By id');
     store.apply('root', [user('r1', 'old prompt')]);
     store.endReplay('root', true);
     assert.deepEqual(titles(), ['r1:-']);

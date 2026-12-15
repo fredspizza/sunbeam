@@ -1444,6 +1444,12 @@ function scrollToItem(itemId: string): void {
     revealedTools.add(el.dataset['id']);
     applyToolVisibility();
   }
+  // A collapsed generated prompt (#231) opens, so the text searched for shows.
+  const fold = el.querySelector<HTMLDetailsElement>(':scope > .message.user > .prompt-fold');
+  if (fold && !fold.open && el.dataset['id']) {
+    ctx.open.set(`${el.dataset['id']}/prompt`, true);
+    fold.open = true;
+  }
   scrollToElement(el);
 }
 

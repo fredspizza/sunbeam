@@ -33,7 +33,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   - User message. A generated prompt (#231) shows collapsed under its name, with a ▸/▾ toggle: the library prompt
     the slash-command fallback sent (#223), the review prompt of Sunbeam: Review, and a fix of review findings
     ("Fix review finding", "Fix N review findings"; #164). Its attachments and images stay visible. The name is kept
-    in the transcript cache; a prompt the agent replays (`session/load`) shows expanded, as typed.
+    in the transcript cache; a prompt the agent replays (`session/load`) shows expanded, as typed. Jumping to the
+    message (search) opens it. Queued generated prompts handed back to the composer (cancel, disconnect) become
+    plain draft text and lose their name: sent again, they show expanded.
   - Agent message (markdown → sanitized HTML, code blocks with copy button; #69: fenced code with a
     known language tag is syntax-highlighted, LaTeX renders as MathML, Mermaid fences render as diagrams, each
     with the source on copy);

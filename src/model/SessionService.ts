@@ -1294,9 +1294,12 @@ export class SessionService {
           ...(options.title ? { title: options.title } : {}),
         },
       ]);
-    } else store.expectTitle(id, options.title);
+    } else store.expectTitle(id, options.title, body);
     try {
       const result = await connection.prompt(id, attachments.length ? input : text);
+      // v2: the message ID arrives with the turn's end; name it in case its text did not match (#231).
+      if (connection.protocolVersion !== 1 && options.title && result.messageId)
+        store.nameMessage(id, result.messageId, options.title);
       // v2 turn ends arrive as idle state_updates; v1 ends with the prompt response.
       if (connection.protocolVersion === 1) store.recordTurnEnd(id, result.stopReason);
       return result;
@@ -1492,13 +1495,11 @@ export class SessionService {
           ...(title ? { title } : {}),
         },
       ]);
-    else store.expectTitle(id, title);
     let outcome: SteerOutcome;
     try {
       outcome = await connection.steer(id, attachments.length ? input : text);
     } catch (err) {
       if (localId) store.removeMessage(id, localId);
-      else store.expectTitle(id, undefined);
       logger.warn(`Steering failed for ${id}: ${errorMessage(err)}`);
       store.apply(id, [
         {
@@ -1514,13 +1515,13 @@ export class SessionService {
     if (outcome.outcome === 'promptRequired') {
       // The turn ended before the steer arrived: send it as a normal prompt (or queue it behind one).
       if (localId) store.removeMessage(id, localId);
-      else store.expectTitle(id, undefined);
       await this.submit(id, text, attachments, { title });
       return;
     }
     // Only now was the input sent; a queued or resubmitted prompt gets the notice when `prompt` sends it.
     store.apply(id, skippedImagesNotice(skippedImages));
-    // v2 reports the steered input as a `user_message`: tag it by its ID.
+    // v2 reports the steered input as a `user_message`: tag and name it by its ID (#84, #231), whether it
+    // arrived before the response or comes after it.
     if (!localId && outcome.messageId) {
       store.markSteered(id, outcome.messageId);
       if (title) store.nameMessage(id, outcome.messageId, title);
