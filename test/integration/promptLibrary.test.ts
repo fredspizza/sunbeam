@@ -19,6 +19,7 @@ const BUILTIN_NAMES = [
   'Learn',
   'Recap',
   'Review branch',
+  'Review branch committee',
   'Review commit',
   'Review file',
   'Review project',
@@ -156,7 +157,7 @@ suite('Prompt Library (integration, #131)', function () {
     // The workspace is not a git repository: only "Enter a SHA…" is offered.
     prompter.pickWith = (items) => items.find((i) => i.value === 'enter-sha');
     prompter.inputValue = 'abcdef12';
-    await type('//commit');
+    await type('//review commit');
     await waitFor(() => popup()?.items[0] === 'Review commit', 5000, 'match');
     api.chat.testKey(sessionId, 'Enter');
     await idle(before + 1);
@@ -164,13 +165,13 @@ suite('Prompt Library (integration, #131)', function () {
     await waitFor(() => rendered()?.input === '', 5000, 'input emptied once sent');
 
     prompter.reset();
-    await type('//commit');
+    await type('//review commit');
     await waitFor(() => popup()?.items[0] === 'Review commit', 5000, 'match');
     api.chat.testKey(sessionId, 'Enter');
     await waitFor(() => prompter.picks.length === 1, 5000, 'commit asked for');
     // The list opens again, so a second Enter picks the prompt instead of sending `//commit`.
     await waitFor(() => popup()?.items[0] === 'Review commit', 5000, 'list open again');
-    assert.equal(rendered()?.input, '//commit', 'typed text left');
+    assert.equal(rendered()?.input, '//review commit', 'typed text left');
     assert.equal(userPrompts().length, before + 1, 'nothing sent');
     api.chat.testKey(sessionId, 'Enter');
     await waitFor(() => prompter.picks.length === 2, 5000, 'asked again, not sent');
@@ -351,8 +352,9 @@ suite('Prompt Library (integration, #131)', function () {
       5000,
       'repository prompt listed',
     );
-    // Ultra review (#223) also mentions the branch; the repository prompt replaced the built-in's entry.
-    assert.deepEqual(popup()!.items, ['Review branch', 'Ultra review']);
+    // Ultra review (#223) and the committee (#248) also mention the branch; the repository prompt replaced the
+    // built-in's entry.
+    assert.deepEqual(popup()!.items, ['Review branch', 'Review branch committee', 'Ultra review']);
     assert.match(popup()!.details, /Repository/);
     await type('');
 

@@ -640,18 +640,18 @@
           "fontCharacter": "\\E004"
         }
       },
-      "sunbeam-prompt-organization": {
-        "description": "Review with a committee of delegates (runs a Prompt Library prompt)",
-        "default": {
-          "fontPath": "./dist/sunbeam-icons.woff",
-          "fontCharacter": "\\E006"
-        }
-      },
       "sunbeam-prompt-file-code": {
         "description": "Review a file (runs a Prompt Library prompt)",
         "default": {
           "fontPath": "./dist/sunbeam-icons.woff",
           "fontCharacter": "\\E005"
+        }
+      },
+      "sunbeam-prompt-organization": {
+        "description": "Review with a committee of delegates (runs a Prompt Library prompt)",
+        "default": {
+          "fontPath": "./dist/sunbeam-icons.woff",
+          "fontCharacter": "\\E006"
         }
       }
     },
