@@ -126,3 +126,39 @@ export function withUserPreset(
   else next.push(entry);
   return next;
 }
+
+/**
+ * #237: the user's harness list without the preset `presetId` of `harnessId` (an entry left without presets loses
+ * its `presets` key). A string says why it cannot be written (duplicate entries or presets, no such preset in the
+ * user list).
+ */
+export function withoutUserPreset(
+  list: readonly unknown[],
+  harnessId: string,
+  presetId: string,
+): unknown[] | string {
+  const entries = idIndexes(list, harnessId);
+  if (entries.length > 1)
+    return (
+      `User settings have ${entries.length} entries for the harness "${harnessId}"; Sunbeam uses the last one. ` +
+      'Remove the duplicates in the settings first.'
+    );
+  const index = entries[0] ?? -1;
+  const found = list[index];
+  const presets = isRecord(found) && Array.isArray(found['presets']) ? found['presets'] : [];
+  const at = idIndexes(presets, presetId);
+  if (at.length > 1)
+    return (
+      `The User settings entry of "${harnessId}" has ${at.length} presets with the id "${presetId}"; Sunbeam ` +
+      'uses the last one. Remove the duplicates in the settings first.'
+    );
+  if (!isRecord(found) || at[0] === undefined)
+    return `No preset "${presetId}" for "${harnessId}" in User settings.`;
+  const rest = presets.filter((_, i) => i !== at[0]);
+  const entry: Raw = { ...found };
+  if (rest.length) entry['presets'] = rest;
+  else delete entry['presets'];
+  const next = [...list];
+  next[index] = entry;
+  return next;
+}

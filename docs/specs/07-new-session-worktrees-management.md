@@ -18,8 +18,11 @@ Create. It
 replaced the original multi-step QuickPick, by user decision (2026-12-08): more options will be added,
 and a form shows them all at once. This is the one exception to "webviews only for the chat view". Fields:
 
-1. Harness (last used first; shows launch problems).
-2. Start options (#28), only for harnesses with presets: Defaults or a preset, with its summary.
+1. Harness (last used first; shows launch problems). #237: the form opens with the default preset's harness
+   (`sunbeam.defaultPreset`, Manage Presets) when it is offered, ahead of the last used one; a prefill still wins.
+2. Start options (#28), only for harnesses with presets: Defaults or a preset, with its summary. #237: the default
+   preset's preset when the form opens with it, else (and whenever a harness is chosen) the harness's default preset
+   (`sunbeam.harnessDefaultPresets`); a designated preset that is gone falls back to the harness defaults.
 2a. Settings (#212): **Model**, **Effort** (`thought_level`), **Mode**, then speed, model config and other
    options (select and boolean), from the harness probe (overview §8). Effort and Mode follow the chosen model.
    Choosing a preset fills them in from it (else the harness defaults, else the agent's own value); the user can
@@ -60,6 +63,7 @@ every shown setting pinned (model first, also values equal to the agent's own), 
 command re-run on reconnect, and the base preset's `_meta` and other startup commands. When the form started from
 one of the user's own presets, a QuickPick offers **Update "*label*"** or **Save as New…**; a new one is named in an
 input box (id derived from the name); an existing name asks before replacing. The form then chooses the saved preset.
+The confirmation offers **Manage Presets** (#237), where presets are edited, deleted and designated.
 
 Fields validate live (branch name syntax, branch already exists, location already exists, folder is a
 directory); the host validates again on Create and shows errors at the field. Escape or Cancel closes

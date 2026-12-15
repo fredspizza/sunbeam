@@ -103,7 +103,7 @@ export class ReviewActions implements vscode.Disposable {
       void vscode.window.showInformationMessage('Select a session to review its changes.');
       return;
     }
-    const target = await temporary.pickTarget(sessionId, 'Review');
+    const target = await temporary.pickTarget(sessionId, 'Review', { review: true });
     if (!target) return;
     const kind = await this.pickKind(sessionId);
     if (!kind) return;

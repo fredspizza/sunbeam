@@ -143,18 +143,32 @@ const TARGET_SEPARATOR = '\u0000';
 
 /**
  * Run With… (#134): one row per harness (its defaults) and one per start preset, harness by harness; the original
- * session's harness first.
+ * session's harness first. #237: `preferred` targets (the review presets) come first, in their order.
  */
 export function runTargetItems(
   harnesses: readonly RunTargetHarness[],
   currentHarnessId: string | undefined,
+  preferred: readonly { harness: string; preset?: string | undefined }[] = [],
 ): PickItem[] {
+  const first: PickItem[] = preferred.flatMap((ref) => {
+    const h = harnesses.find((x) => x.id === ref.harness);
+    const p = ref.preset === undefined ? undefined : h?.presets.find((x) => x.id === ref.preset);
+    if (!h || (ref.preset !== undefined && !p)) return [];
+    return [
+      {
+        label: `$(checklist) ${h.name} · ${p ? p.label : 'defaults'}`,
+        description: 'review preset',
+        ...(h.launchError ? { detail: `⚠ ${h.launchError}` } : {}),
+        value: p ? `${h.id}${TARGET_SEPARATOR}${p.id}` : h.id,
+      },
+    ];
+  });
   const sorted = [...harnesses].sort(
     (a, b) =>
       Number(b.id === currentHarnessId) - Number(a.id === currentHarnessId) ||
       a.name.localeCompare(b.name),
   );
-  const items: PickItem[] = [];
+  const items: PickItem[] = [...first];
   for (const h of sorted) {
     if (items.length) items.push({ label: '', separator: true });
     items.push({

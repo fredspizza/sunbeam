@@ -8,6 +8,7 @@ import os from 'node:os';
 import * as vscode from 'vscode';
 import { type WorktreeService } from '../../git/WorktreeService';
 import { worktreePath } from '../../git/worktrees';
+import { readDesignations } from '../../harness/designationStore';
 import { type HarnessRegistry } from '../../harness/HarnessRegistry';
 import {
   presetIdFromLabel,
@@ -116,6 +117,9 @@ async function isDirectory(p: string): Promise<boolean> {
 }
 
 /** The trimmed `id` of a settings entry. */
+/** #237: the Save as Start Option message's button. */
+const MANAGE_PRESETS = 'Manage Presets';
+
 function idOf(entry: unknown): string | undefined {
   if (typeof entry !== 'object' || entry === null) return undefined;
   const id = (entry as { id?: unknown }).id;
@@ -483,15 +487,21 @@ class NewSessionForm implements vscode.Disposable {
       fail('the harness list did not pick it up. Check the settings.');
       return undefined;
     }
-    void vscode.window.showInformationMessage(
-      written === 'unchanged'
-        ? `The start option "${label}" already has these settings.${
-            draft.warning ? ` ${draft.warning}` : ''
-          }`
-        : `Saved the start option "${label}" for ${draft.harnessName} in User settings.${
-            draft.warning ? ` ${draft.warning}` : ''
-          }`,
-    );
+    // #237: presets are managed in Manage Presets; the message leads there.
+    void vscode.window
+      .showInformationMessage(
+        written === 'unchanged'
+          ? `The start option "${label}" already has these settings.${
+              draft.warning ? ` ${draft.warning}` : ''
+            }`
+          : `Saved the start option "${label}" for ${draft.harnessName} in User settings.${
+              draft.warning ? ` ${draft.warning}` : ''
+            }`,
+        MANAGE_PRESETS,
+      )
+      .then((choice) => {
+        if (choice === MANAGE_PRESETS) void vscode.commands.executeCommand('sunbeam.managePresets');
+      });
     return id;
   }
 
@@ -627,6 +637,9 @@ export class NewSessionForms implements vscode.Disposable {
         path: f.uri.fsPath,
       })),
       recentFolders: recent,
+      designations: readDesignations((m) => {
+        this.deps.log.warn(m);
+      }),
     };
   }
 

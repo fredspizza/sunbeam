@@ -7,6 +7,9 @@ All notable changes to this extension are listed here. The format follows
 
 ### Added
 
+- **Manage Presets**: add, edit and delete start presets grouped by harness and model, and choose the default
+  preset, each harness's default preset and the presets code reviews run on (Run With…).
+
 - Reconnect after a window reload: sessions are restored as disconnected with their cached transcript, then
   resumed with ACP `session/resume`, or with `session/load`, which replays the history. Up to
   `reconnectConcurrency` agents launch at the same time. Without `reconnectOnStartup`, a session reconnects

@@ -413,7 +413,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   - **Run With…:** right-click on the composer's Review button (`webview/context`, section `review`; also the
     command Run Review With…) or on the prompt editor's Improve button (section `improve`) opens a QuickPick of the
     configured harnesses (the session's first) and their start presets. The Review actions and `//` keep using the
-    session itself.
+    session itself. #237: for a review, the review presets (`sunbeam.reviewPresets`, Manage Presets) come first, marked
+    "review preset"; with exactly one usable review preset Run With… runs on it without asking.
   - The run: the target harness's body (`bodyFor(prompt, target)`), the variables from the original session, in a
     new session in the original's `cwd` and additional directories (base ref and start commit copied), titled
     `<prompt> · <harness>`, with the preset's start options and startup commands. Not forced read-only and never

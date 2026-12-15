@@ -83,6 +83,21 @@ harness resolves to.
 Changes go to `sunbeam.harnesses` in your user settings. An added registry agent is an entry like
 `{ "id": "opencode", "registryId": "opencode" }`.
 
+### Manage Presets
+
+**Sunbeam: Manage Presets** (also in the AI Sessions `…` menu, below Manage Harnesses) lists each harness's start
+presets grouped by model. Add, edit and delete presets (name, description, model, effort, mode and other settings,
+startup commands, Remote Control), and choose:
+
+- **The default** (star): New Session opens with this harness and preset (`sunbeam.defaultPreset`).
+- **A harness's default preset** (circle): selected whenever you pick that harness in New Session
+  (`sunbeam.harnessDefaultPresets`).
+- **Review presets** (checklist): **Run With…** on the Review button lists them first, and runs on it straight away
+  when there is only one (`sunbeam.reviewPresets`).
+
+Model, effort and mode can be edited once Sunbeam has loaded the agent's settings. Presets go to
+`sunbeam.harnesses` in your user settings.
+
 ### Custom and local-model harnesses
 
 Add any ACP agent, or override a built-in one, with `sunbeam.harnesses`:

@@ -1,0 +1,63 @@
+/* Manage Presets (#237): harness sections of preset rows; harnessManager.css provides rows, forms and badges. */
+
+.harness {
+  gap: 6px;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--vscode-panel-border, transparent);
+}
+
+.preset.defaults {
+  border-left-color: var(--vscode-focusBorder);
+}
+
+.preset-name {
+  font-weight: 600;
+}
+
+.preset .edit-form {
+  margin-top: 6px;
+}
+
+.command-text {
+  flex: 1;
+}
+
+.icon-button.pressed {
+  color: var(--vscode-focusBorder);
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notes:empty {
+  display: none;
+}
+
+.probe-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+pre.meta {
+  margin: 0;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}

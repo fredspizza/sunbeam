@@ -699,4 +699,33 @@ suite('Temporary sessions: panel rows and Run With… (#134)', () => {
     });
     assert.equal(runTargetOf(harnesses, 'nope'), undefined);
   });
+
+  test('Run With… for a review (#237): the review presets first, missing ones left out', () => {
+    const harnesses = [
+      { id: 'codex', name: 'Codex', presets: [{ id: 'fast', label: 'Fast' }] },
+      { id: 'claude', name: 'Claude', presets: [] },
+    ];
+    const items = runTargetItems(harnesses, 'claude', [
+      { harness: 'codex', preset: 'fast' },
+      { harness: 'claude' },
+      { harness: 'codex', preset: 'gone' },
+      { harness: 'removed' },
+    ]);
+    assert.deepEqual(
+      items.slice(0, 3).map((i) => (i.separator ? '—' : i.label)),
+      ['$(checklist) Codex · Fast', '$(checklist) Claude · defaults', '—'],
+    );
+    const [review] = items;
+    assert.equal(review?.description, 'review preset');
+    assert.deepEqual(runTargetOf(harnesses, review.value), {
+      harnessId: 'codex',
+      harnessName: 'Codex',
+      presetId: 'fast',
+      presetLabel: 'Fast',
+    });
+    assert.deepEqual(runTargetOf(harnesses, items[1]?.value), {
+      harnessId: 'claude',
+      harnessName: 'Claude',
+    });
+  });
 });

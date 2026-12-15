@@ -42,6 +42,7 @@ const ALLOWLIST = [
   /^dist\/promptEditor\.css$/,
   /^dist\/promptLibrary\.css$/,
   /^dist\/harnessManager\.css$/,
+  /^dist\/presetManager\.css$/,
   /^dist\/quotaPanel\.css$/,
   /^dist\/codicon\.ttf$/,
   // Badged prompt icons (#140): webviews and contributes.icons share this one copy.

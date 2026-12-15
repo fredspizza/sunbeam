@@ -514,6 +514,37 @@ other workspaces.
   that is configured already shows "Added as …" or "Built-in: …". Add is disabled where the agent cannot run.
 - An open New Session form follows the harness list at once (an added harness appears, a disabled one goes).
 
+### 6.6 Manage Presets (editor tab; WebviewPanel `sunbeam.presetManager`, #237)
+
+Opened by **Manage Presets** (Command Palette; the AI Sessions `…` menu, right below Manage Harnesses, and from Save
+as Start Option's confirmation). User decision (#237): an allowed webview, like Manage Harnesses. One section per
+harness (disabled ones dimmed): a **Harness defaults only** row, then its start presets grouped by model (the preset's
+value for the probe's model option, shown by the model's name; presets without a model under **Agent's default
+model** first), by label within a group.
+
+- **Add Preset** / **Edit** (form: name, description, the probed settings as in New Session, startup commands as
+  multi-line fields with "again on reconnect", the Remote Control checkbox where the harness has a command; the
+  preset's own Remote Control command stays in its place, locked to the checkbox; `_meta` shown read-only and kept,
+  as are keys Sunbeam does not know). Save is disabled until the extension answers, and refuses when the preset
+  changed elsewhere since the form opened. Without a probe result (not loaded, failed, harness disabled) the settings are
+  read-only and kept; a note offers **Check Again**. Saved config options: the values that differ from the agent's
+  own, plus every one the preset set before, minus values equal to the harness defaults it did not set itself (unlike
+  Save as Start Option, nothing else is pinned). A new preset's id comes from its name, unique per harness. A built-in
+  preset shows **Customize**, which saves a user preset with its id. Presets are written only to the user
+  `sunbeam.harnesses` entry (built-ins get one; a harness without a user entry is read-only), through the shared
+  settings write queue; duplicate entries or ids are refused with the reason, and so are secret-looking values or
+  `${env:…}` (as for `set_start_preset`). A banner says when the workspace list replaces the user list here.
+- **Delete** (user presets only) after a modal confirmation that names the designations it clears; deleting clears
+  them (unless a built-in preset of that id takes its place) and says so.
+- **Designations** (row buttons, also on the defaults row): **star** — the default, New Session's first choice
+  (`sunbeam.defaultPreset`; click again to clear; the defaults row means the harness defaults only, never its default
+  preset); **circle** — the harness's default preset, selected whenever the
+  harness is chosen in New Session (`sunbeam.harnessDefaultPresets`; the defaults row means none); **checklist** — a
+  review preset (`sunbeam.reviewPresets`, in the order set). The top shows the default and the review presets in
+  words, and a warning for each designation whose harness or preset is gone (skipped, never an error).
+- **Run With…** for a review (§6.3, chat spec §4a) lists the review presets first; with exactly one, it runs on it
+  without asking. The composer's Review button and `sunbeam.review.*` keep reviewing in the session itself.
+
 ## 7. Git & link behavior
 
 All Git access goes through the built-in Git extension API (`vscode.extensions.getExtension('vscode.git').exports.getAPI(1)`).
@@ -598,6 +629,10 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   MiB), `temporarySessions.keep` (default 10, #134), `notifications`, `notifyOnTurnEnd` (default `false`),
   `doubleClickMs` (default 400), `worktrees.location` (default `${repoParent}/${repoName}.worktrees`),
   `modifiedFiles.defaultView` (`agent | branch`), `log.level` (`off|info|trace`).
+- **Preset designations** (#237, application scope: user settings only; set in Manage Presets, §6.6):
+  `defaultPreset` (`{ harness, preset? }` or `null`), `harnessDefaultPresets` (harness id → preset id) and
+  `reviewPresets` (array of `{ harness, preset? }`); no `preset` means the harness defaults only, and a `preset` that
+  is given but is no id makes the entry invalid (reported, skipped).
 - **Security:** never auto-approve permissions; workspace trust required to launch agents; restrict
   `fs/*` requests to the session's effective roots (cwd + additionalDirectories); redact env/secret-
   looking values in the traffic log. The built-in Sunbeam MCP server (#66) is never attached in untrusted

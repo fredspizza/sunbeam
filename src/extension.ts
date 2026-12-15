@@ -11,6 +11,7 @@ import {
   iconSource,
   type IconSource,
 } from './harness/harnessIcons';
+import { readDesignations } from './harness/designationStore';
 import { HarnessRegistry } from './harness/HarnessRegistry';
 import { launchFingerprint } from './harness/resolve';
 import { removeProbeLeftovers } from './harness/probeLeftovers';
@@ -38,6 +39,7 @@ import { Dictation } from './chat/dictation';
 import { ReviewActions } from './chat/reviewActions';
 import { IdeActions } from './chat/ideActions';
 import { PromptEditors } from './chat/promptEditor';
+import { PresetManager } from './views/PresetManager';
 import { VscodePrompter, type Prompter } from './views/Prompter';
 import { SelectionService } from './views/SelectionService';
 import { SessionsPanel } from './views/SessionsPanel';
@@ -100,6 +102,8 @@ export interface SunbeamApi {
   promptLibraryPanel: PromptLibraryPanel;
   /** Manage Harnesses (#160). */
   harnessManager: HarnessManager;
+  /** Manage Presets (#237). */
+  presetManager: PresetManager;
   /** Quota panel and status bar items (#183). */
   quota: QuotaView;
   quotaTracker: QuotaTracker;
@@ -536,6 +540,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         })),
         launchError: h.launchError,
       })),
+    designations: () => readDesignations(),
     openChat: (id) => {
       chat.open(id);
     },
@@ -582,6 +587,15 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     testMode,
   });
   context.subscriptions.push(harnessManager);
+  const presetManager = new PresetManager({
+    registry,
+    probes: harnessProbes,
+    prompter: () => prompter,
+    extensionUri: context.extensionUri,
+    log,
+    testMode,
+  });
+  context.subscriptions.push(presetManager);
   // #183: account quota per harness; disabled or removed harnesses drop out.
   const quotaTracker = new QuotaTracker(store, (id) => {
     const def = registry.get(id);
@@ -708,6 +722,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     vscode.commands.registerCommand('sunbeam.manageHarnesses', () => {
       harnessManager.open();
     }),
+    vscode.commands.registerCommand('sunbeam.managePresets', () => {
+      presetManager.open();
+    }),
     vscode.commands.registerCommand('sunbeam.showProtocolLog', (sessionId?: unknown) =>
       manager?.showProtocolLog(typeof sessionId === 'string' ? sessionId : undefined),
     ),
@@ -760,6 +777,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     promptLibraryEditors,
     promptLibraryPanel,
     harnessManager,
+    presetManager,
     quota,
     quotaTracker,
     ideActions,

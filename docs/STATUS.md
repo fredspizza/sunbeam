@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Manage Presets (overview §6.6, §8 Settings; chat spec §4a; spec 07 §1; AGENTS.md; #237)
+
+- Overview: new §6.6 Manage Presets (an allowed webview, user decision #237, recorded in AGENTS.md); §8 Settings:
+  `defaultPreset`, `harnessDefaultPresets`, `reviewPresets` (application scope).
+- Spec 07 §1: fields 1 and 2 start from the default preset and the harness default presets; Save as Start Option's
+  confirmation offers Manage Presets. Chat spec §4a Run With…: review presets first; a single one runs without asking.
+
 ### 2026-12-15 — Delegates archive with their caller (overview §5, §6.1; #236)
 
 - §6.1: delegate rows offer Archive / Unarchive and Delete (same rules as other sessions). Archiving a caller archives
@@ -586,6 +593,57 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #237 — Manage Presets: edit start presets, choose default and review presets ✅
+
+Branch: `manage-presets`. Decisions by the user on 2026-12-15, recorded on #237: a webview editor tab (like Manage
+Harnesses); both a global default (harness + preset) and a default preset per harness; review presets change Run
+With… only (listed first, a single one used without asking), the Review button keeps reviewing in the session;
+designations in new user settings (a map for the per-harness defaults); Save as Start Option stays; everything but
+raw `_meta` is editable; settings are read-only until the harness probe has a result.
+
+- **Pure logic:** `src/harness/presetDesignations.ts` (parse the three settings, `initialChoice`,
+  `harnessDefaultPreset`, `reviewTargets`, `afterPresetRemoved`, the `with…` updates), `withoutUserPreset` in
+  `presetSettings.ts`, `groupByModel` in `src/views/presetsPresentation.ts`. Reading and writing the settings:
+  `src/harness/designationStore.ts`.
+- **Panel:** `src/views/PresetManager.ts`, webview `src/chat/webview/presetManager.ts` (+ protocol, CSS; reuses
+  `harnessManager.css`), bundle `dist/presetManager.js`. Settings fields come from `settingsFields` (#212), requested
+  from the host as the model changes. Saves and deletes re-read the user list inside `serializedSettingsWrite`.
+  `presetSecrets` moved from `configTools.ts` to `configSecrets.ts` so the panel and `set_start_preset` share it.
+- **Using them:** `NewSessionFormModel.init` (the default's harness and preset, else the most recent harness with its
+  default preset; a prefill keeps its own preset) and `change('harness')` (its default preset);
+  `TemporaryRuns.pickTarget(…, { review: true })` with `runTargetItems(…, preferred)`.
+- **Own decisions:**
+  - Settings are `scope: application`, so a workspace cannot override them and the user's values are the only ones.
+  - Presets without a model are grouped under "Agent's default model", first. Without a probe the `model` config id
+    is used for grouping (the raw value as the label).
+  - Saved config options follow New Session's start rule (values that differ from the agent's own, plus those the
+    preset set), minus values equal to the harness defaults it did not set; nothing else is pinned, so editing a
+    name does not freeze the agent's current defaults into the preset. Save as Start Option still pins (#222).
+  - A harness without a user entry (custom or registry harness defined only in workspace settings) is read-only, as
+    in Save as Start Option; built-ins get an entry. Writing while a workspace list shadows the user list is allowed,
+    with the Manage Harnesses banner.
+  - The global default's preset missing → that harness's default preset → harness defaults; its harness missing or
+    disabled → no default (most recent harness). Stale designations are shown as warnings in the panel and left in
+    the settings (the harness may come back); deleting a preset in the panel clears its designations.
+  - Disabled harnesses are listed (dimmed) so their presets can still be edited, but cannot load settings.
+  - No built-in presets exist today; one would show **Customize** (saves a user copy with its id) and no Delete.
+- **Review fixes (PR #238):** an edit keeps the preset's own Remote Control command (`/remote-control laptop`, its
+  re-run choice) and adds a bare one only when it had none; Save sends a setting whose fields reply has not come back
+  yet; the defaults row's harness-default mark comes from the host, so a stale `harnessDefaultPresets` entry can be
+  cleared; Delete refuses when the preset changed while the confirmation was open; a fields request without a probe
+  result is answered with a note (the config options are kept).
+- **Second review round:** startup commands are multi-line text fields (multi-line prompts keep their line breaks);
+  the Remote Control command is listed in its place (locked to the checkbox), so a save keeps the order; Save sends
+  the row's `version` (the user entry as JSON) and the host refuses when the preset changed since the form opened;
+  Save is disabled until the host answers; a starred "Harness defaults only" row opens New Session with the
+  defaults, not the harness's default preset; a `preset` given but not a non-blank string makes a designation
+  invalid (warned, skipped).
+- **Tests:** unit `managePresets.test.ts` (grouping, remove, designations and fallbacks), `newSessionForm.test.ts`
+  (the default and harness default presets selected on open, fallbacks, prefill), `temporarySessions.test.ts`
+  (review presets first); integration `presetManager.test.ts` (menu entry, add with probed settings, edit keeping
+  `_meta` and unknown keys, secret refusal, designations in the settings, New Session and Run With…, delete with
+  confirmation clearing the designations).
 
 ## #236 — Delegate sessions archive with their caller ✅
 

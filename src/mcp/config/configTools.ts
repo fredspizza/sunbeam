@@ -26,7 +26,7 @@ import { json, toolError } from '../toolResults';
 import {
   argsProblems,
   mapProblems,
-  presetJsonProblems,
+  presetSecrets,
   shownArgs,
   shownValue,
   textProblems,
@@ -151,28 +151,6 @@ function harnessSecrets(entry: Raw, before: Raw | undefined): string[] {
         )
       : argsProblems('args', args, old.command ? undefined : old.args)),
     ...mapProblems('env', env, old.env),
-  ];
-}
-
-/** Secret problems of a raw preset; values unchanged from `before` (the settings now) are not checked. */
-function presetSecrets(raw: Raw, before: Raw | undefined): string[] {
-  const commandTexts = (r: Raw | undefined) =>
-    Array.isArray(r?.['startupCommands'])
-      ? (r['startupCommands'] as unknown[]).map((c) =>
-          typeof c === 'string'
-            ? c
-            : isRecord(c) && typeof c['text'] === 'string'
-              ? c['text']
-              : undefined,
-        )
-      : [];
-  const old = commandTexts(before);
-  return [
-    ...presetJsonProblems('configOptions', raw['configOptions'], before?.['configOptions']),
-    ...presetJsonProblems('meta', raw['meta'], before?.['meta']),
-    ...commandTexts(raw).flatMap((text, i) =>
-      textProblems(`startupCommands[${i}]`, text, old[i], false),
-    ),
   ];
 }
 

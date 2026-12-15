@@ -1,0 +1,161 @@
+/**
+ * Messages between the Manage Presets panel (#237) and the extension host (types only, shared by both sides). The
+ * panel only shows the host's state and sends edits; the host validates them and writes user settings.
+ */
+import { type SettingField } from '../../views/newSession/webview/protocol';
+
+/** A harness and one of its presets; no preset: the harness defaults only. */
+export interface PresetRefMessage {
+  harness: string;
+  preset?: string | undefined;
+}
+
+export interface PresetRow {
+  id: string;
+  label: string;
+  description?: string | undefined;
+  /** One line: `model = opus · effort = high · /hello`. */
+  summary: string;
+  /** A built-in preset the user has not replaced: editing saves a user copy with the same id; no delete. */
+  builtin: boolean;
+  /** In the user list (can be deleted). */
+  inUserSettings: boolean;
+  isDefault: boolean;
+  isHarnessDefault: boolean;
+  isReview: boolean;
+  /** The config options as stored (shown read-only while the harness has no probe result). */
+  configOptions: { configId: string; value: string }[];
+  /** Startup commands in order; the Remote Control command is marked (the form locks it to the checkbox). */
+  commands: { text: string; rerunOnReconnect: boolean; remoteControl?: boolean | undefined }[];
+  remoteControl: boolean;
+  /** `_meta` as JSON; kept as it is on save. */
+  meta?: string | undefined;
+  /** The user settings entry as the panel showed it (JSON; empty when none): a save refuses when it changed since. */
+  version: string;
+}
+
+interface PresetModelGroup {
+  /** The model value; empty: presets that set no model. */
+  model: string;
+  label: string;
+  presets: PresetRow[];
+}
+
+export interface PresetHarness {
+  id: string;
+  name: string;
+  disabled: boolean;
+  /** Presets can be saved for it (a built-in, or a harness with a user settings entry). */
+  writable: boolean;
+  /** Why not, when it is not writable. */
+  readOnlyReason?: string | undefined;
+  /** The harness defaults in one line (every session of it starts with these, then a preset's). */
+  defaultsSummary: string;
+  /** The "harness defaults only" row is the global default / a review preset. */
+  defaultsIsDefault: boolean;
+  defaultsIsReview: boolean;
+  /** No default preset is set for the harness (a stale one counts as set, so it can be cleared). */
+  defaultsIsHarnessDefault: boolean;
+  /** The harness offers a Remote Control checkbox (#222). */
+  remoteControl: boolean;
+  /** Settings (model, effort, mode, …) can be edited: the harness probe has a result. */
+  probed: boolean;
+  /** Why settings cannot be edited now (not probed yet, probe failed, disabled), and whether Check Again helps. */
+  probeNote?: { text: string; retry: boolean } | undefined;
+  groups: PresetModelGroup[];
+}
+
+export interface PresetsState {
+  harnesses: PresetHarness[];
+  /** The global default in words (`Claude Agent · Opus deep`), or why it is not used. */
+  defaultLabel: string;
+  /** The review presets in words, in order. */
+  reviewLabels: string[];
+  /** Designations that point to presets or harnesses that are gone: they are skipped. */
+  staleNotes: string[];
+  /** This workspace sets its own `sunbeam.harnesses`, which replaces the user list here. */
+  shadowed: boolean;
+}
+
+/** The edit form's values. `settings` is null when the harness has no probe result (config options kept). */
+export interface PresetForm {
+  label: string;
+  description: string;
+  settings: Record<string, string> | null;
+  commands: { text: string; rerunOnReconnect: boolean }[];
+  remoteControl: boolean;
+}
+
+export type PresetsHostMessage =
+  | { type: 'state'; state: PresetsState; testMode: boolean }
+  /** The settings fields for an open form (answer to `fields`). */
+  /** `note`: why there are no settings to edit now (the form keeps the preset's config options as they are). */
+  | {
+      type: 'fields';
+      form: string;
+      request: number;
+      fields: SettingField[];
+      note?: string | undefined;
+    }
+  /** An action failed; `form` names the open form that shows it. */
+  | { type: 'error'; message: string; form?: string | undefined }
+  /** The form was saved: close it. */
+  | { type: 'saved'; form: string }
+  /** Test mode only. */
+  | { type: 'testClick'; seq: number; selector: string }
+  | { type: 'testInput'; seq: number; selector: string; value: string };
+
+export type PresetsWebviewMessage =
+  | { type: 'ready' }
+  /** The settings fields for `form` with `edited` chosen (`preset` undefined: a new preset). */
+  | {
+      type: 'fields';
+      form: string;
+      request: number;
+      harness: string;
+      preset?: string | undefined;
+      edited: Record<string, string>;
+    }
+  /** `preset` undefined: a new preset of `harness`; `version`: the row's `version` when the form opened. */
+  | {
+      type: 'save';
+      form: string;
+      harness: string;
+      preset?: string | undefined;
+      version?: string | undefined;
+      values: PresetForm;
+    }
+  | { type: 'remove'; harness: string; preset: string }
+  /** `ref` undefined: no global default. */
+  | { type: 'setDefault'; ref?: PresetRefMessage | undefined }
+  /** `preset` undefined: the harness defaults only. */
+  | { type: 'setHarnessDefault'; harness: string; preset?: string | undefined }
+  | { type: 'setReview'; ref: PresetRefMessage; on: boolean }
+  | { type: 'retryProbe'; harness: string }
+  | { type: 'openSettingsJson' }
+  | { type: 'testAck'; seq: number }
+  | ({ type: 'rendered' } & RenderedPresets);
+
+/** What the panel shows (test mode). */
+export interface RenderedPresets {
+  /** Rows in order: `harness/preset` (`harness/` for the defaults row), model group label, and markers. */
+  rows: {
+    key: string;
+    group: string;
+    label: string;
+    isDefault: boolean;
+    isHarnessDefault: boolean;
+    isReview: boolean;
+    actions: string[];
+  }[];
+  /** The open form's key (`harness/preset`, `harness/+new`), else empty. */
+  editing: string;
+  /** The open form's settings fields: config id → value. */
+  fields: Record<string, string>;
+  defaultLabel: string;
+  reviewLabels: string[];
+  error: string;
+  shadowed: boolean;
+  /** Buttons without a hover tooltip; should be empty. */
+  untitledButtons: string[];
+}

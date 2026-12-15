@@ -151,6 +151,72 @@ suite('New Session form model (#32)', () => {
     assert.equal(m.view().fields.source.value, 'feature', "not the previous repository's branch");
   });
 
+  test('#237: the default preset and the harness default presets', async () => {
+    const withPresets: FormContext = {
+      ...context,
+      harnesses: [
+        {
+          id: 'claude',
+          displayName: 'Claude Agent',
+          startPresets: [
+            { id: 'opus', label: 'Opus', configOptions: [], startupCommands: [] },
+            { id: 'plan', label: 'Plan', configOptions: [], startupCommands: [] },
+          ],
+        },
+        ...context.harnesses.slice(1),
+      ],
+    };
+    const open = async (
+      designations: FormContext['designations'],
+      prefill?: ConstructorParameters<typeof NewSessionFormModel>[2],
+    ) => {
+      const m = new NewSessionFormModel({ ...withPresets, designations }, lookups(), prefill);
+      await m.init();
+      return m;
+    };
+    // The global default wins over the most recently used harness (Codex).
+    let m = await open({
+      defaultPreset: { harness: 'claude', preset: 'opus' },
+      harnessDefaults: { codex: 'rc', claude: 'plan' },
+      review: [],
+    });
+    assert.equal(m.view().fields.harness.value, 'claude');
+    assert.equal(m.view().fields.preset.value, 'opus');
+    // Choosing a harness selects its default preset.
+    await m.change('harness', 'codex');
+    assert.equal(m.toPlan().presetId, 'rc');
+    await m.change('harness', 'claude');
+    assert.equal(m.toPlan().presetId, 'plan');
+    // No global default: the most recent harness with its default preset.
+    m = await open({ harnessDefaults: { codex: 'rc' }, review: [] });
+    assert.equal(m.view().fields.harness.value, 'codex');
+    assert.equal(m.toPlan().presetId, 'rc');
+    // A missing default preset: the harness's default; a missing harness: the most recent one.
+    m = await open({
+      defaultPreset: { harness: 'claude', preset: 'gone' },
+      harnessDefaults: { claude: 'plan' },
+      review: [],
+    });
+    assert.equal(m.toPlan().presetId, 'plan');
+    m = await open({ defaultPreset: { harness: 'removed' }, harnessDefaults: {}, review: [] });
+    assert.equal(m.view().fields.harness.value, 'codex');
+    assert.equal(m.toPlan().presetId, undefined);
+    // A missing harness default preset: the harness defaults only.
+    m = await open({ harnessDefaults: { codex: 'gone' }, review: [] });
+    assert.equal(m.toPlan().presetId, undefined);
+    // A prefill wins and keeps its own preset (none here).
+    m = await open(
+      {
+        defaultPreset: { harness: 'claude', preset: 'opus' },
+        harnessDefaults: { codex: 'rc' },
+        review: [],
+      },
+      { harnessId: 'codex', folder: '/repo' },
+    );
+    assert.equal(m.view().fields.harness.value, 'codex');
+    assert.equal(m.toPlan().presetId, undefined);
+  });
+
   test('a new harness resets the preset and, unless edited, the branch name', async () => {
     const m = await model();
     await m.change('preset', 'rc');
