@@ -246,10 +246,15 @@ its caller exists: its row is a direct child of the caller's row, after the call
 with `· <last turn>` (starting, working, finished, failed, cancelled, interrupted by a reload) after harness and
 model; its settings show read-only in Session Info (only the caller changes it; §6.2, #203). Context menu: Open
 Chat, Cancel Turn (inline too, while active),
-Close Session (while connected), Copy Session ID, Reveal Working Directory, Open Protocol Log. No Rename, Archive,
-Group, Reconnect or drag and drop; Archive All Idle and Close All skip delegates. A delegate whose caller was
-removed, or whose caller's row is hidden (archived toggle, filter), shows at the root like any session. Delegates
-raise the usual attention signals (§8); their cost is never added to the caller's.
+Close Session (while connected), Archive / Unarchive Session, Delete Session (connected and supported, like other
+sessions; #236), Copy Session ID, Reveal Working Directory, Open Protocol Log. No Rename, Group, Reconnect or drag and
+drop; Archive All Idle and Close All skip delegates. Archiving a caller archives its delegates, and unarchiving it
+restores the ones archived with it (`delegate.archivedWithCaller`); a delegate archived on its own stays archived, and
+one the user unarchives while its caller stays archived is left shown. An archived delegate shows under its caller
+only with the archived toggle on. A delegate whose caller was removed, or whose caller's row is hidden (archived
+toggle, filter), shows at the root like any session. Once a window has restored its sessions, a delegate whose caller
+is archived is archived too, and one whose caller is missing is forgotten (#236). Delegates raise the usual attention
+signals (§8); their cost is never added to the caller's.
 
 **Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
 session row (no Subagents or Delegates category nodes). The settings and working directory are in the Session Info

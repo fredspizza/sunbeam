@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Delegates archive with their caller (overview §5, §6.1; #236)
+
+- §6.1: delegate rows offer Archive / Unarchive and Delete (same rules as other sessions). Archiving a caller archives
+  its delegates; unarchiving it restores the ones archived with it. After a window restores, delegates of archived
+  callers are archived and ones whose caller is missing are forgotten.
+- §5: `delegate.archivedWithCaller` on the record.
+
 ### 2026-12-14 — File cards: outside-file confirmation per item and path (chat spec §3; #210)
 
 - Chat spec §3 file cards: the "Open it anyway?" yes is remembered per `<itemId>/<path>` instead of per card position,
@@ -577,6 +584,30 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #236 — Delegate sessions archive with their caller ✅
+
+Branch: `fix/236-delegate-archive`. Found as a stuck "Review #182 worktree changes" row: a delegate whose caller had
+been archived showed at the root (its caller's row was hidden), and delegate rows had no Archive or Delete, so it
+could not be removed. Decisions (user, recorded on #236):
+
+- **Cascade** (`DelegateSessions.onRecord`, on `SessionStore.onDidChangeRecord`): a caller going from unarchived to
+  archived archives its unarchived delegates with `delegate.archivedWithCaller: true` (record only; the caller is
+  closed, so `checkCallers` ends their processes as before). Unarchiving the caller restores only those. It watches
+  the record rather than `SessionService.setArchived`, so the panel, the `archive_session` tool, "new session from
+  this one" and Archive All Idle are all covered.
+- **The user's own choice wins:** a delegate unarchived while its caller stays archived gets
+  `archivedWithCaller: false` (a window load leaves it shown); one archived on its own stays archived when the caller
+  comes back.
+- **Load** (`DelegateSessions.restored()`, called after `SessionService.restore()`): delegates of archived callers
+  without a mark are archived (this also fixes rows already stuck), and from then on a delegate whose caller is
+  missing is forgotten. Before, only a caller seen in the same window lifetime took its delegates along
+  (`seenCallers`, kept for the restore itself, where a delegate can arrive before its caller).
+- **Panel:** `delegateContextValue` adds `archived`/`unarchived` and `deletable`; menus for Archive, Unarchive and
+  Delete on delegate rows. An archived delegate shows under its caller only with the archived toggle on. No Rename.
+- **MCP tools:** unchanged; `list_sessions` and `archive_session` still exclude delegates.
+- Tests: `delegateSessions.test.ts` (row tokens; cascade and restore; the user's unarchive kept across a load;
+  archive and forget on load).
 
 ## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
 
