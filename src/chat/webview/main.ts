@@ -35,6 +35,7 @@ import {
   type QueuedPromptView,
   type RenderedButton,
   type RenderedComposer,
+  type RenderedFileCard,
   type RenderedHeaderToggle,
   type RenderedTooltip,
   type RenderedComposerButton,
@@ -1907,19 +1908,42 @@ function renderedSuggestions(): RenderedSuggestions | undefined {
 }
 
 /** A file card's `send_file` preview (#241), for tests. */
-function renderedPreview(card: HTMLElement): {
-  preview?: string;
-  previewText?: string;
-  previewMore?: boolean;
-} {
+function renderedPreview(
+  card: HTMLElement,
+): Pick<
+  RenderedFileCard,
+  'preview' | 'previewText' | 'previewMore' | 'previewHtml' | 'previewColor' | 'previewContained'
+> {
   if (card.querySelector('img.file-preview-image')) return { preview: 'image' };
   const el = card.querySelector<HTMLElement>('.file-preview');
   if (!el) return {};
-  return {
-    preview: el.dataset['preview'] ?? '',
-    previewText: el.textContent,
-    previewMore: card.querySelector('[data-action="file-preview-more"]') !== null,
-  };
+  const more = card.querySelector('[data-action="file-preview-more"]') !== null;
+  // An HTML preview (#243) renders in a shadow root.
+  const shadow = el.querySelector('.html-preview')?.shadowRoot;
+  const root = shadow?.querySelector('.html-body');
+  if (shadow && root) {
+    return {
+      preview: el.dataset['preview'] ?? '',
+      previewText: root.textContent,
+      previewMore: more,
+      previewHtml: root.outerHTML,
+      previewColor: getComputedStyle(root).color,
+      previewContained: previewContained(el.querySelector('.html-preview')),
+    };
+  }
+  return { preview: el.dataset['preview'] ?? '', previewText: el.textContent, previewMore: more };
+}
+
+/**
+ * Whether an HTML preview stays inside its host (#243): the host keeps the chat's clipping (in flow, painting
+ * contained, overflow hidden), whatever the page's CSS says, so nothing the page draws can cover the chat.
+ */
+function previewContained(host: Element | null): boolean {
+  if (!host) return false;
+  const style = getComputedStyle(host);
+  return (
+    style.position === 'relative' && style.contain.includes('paint') && style.overflow === 'hidden'
+  );
 }
 
 /** Test mode: tell the host what is on screen. */

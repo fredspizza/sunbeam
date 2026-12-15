@@ -1598,6 +1598,26 @@ button.file-card-name:hover {
   mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
 
+.file-preview-html {
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 2px;
+}
+
+/* The HTML preview's shadow host (#243): set from outside, so the page's CSS cannot undo the clipping. */
+.html-preview {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+}
+
+/* Capped like Markdown. */
+.file-preview-capped.file-preview-html {
+  max-height: 400px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+
 .file-preview .code-block {
   margin: 0;
 }

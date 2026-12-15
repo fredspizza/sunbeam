@@ -233,8 +233,20 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) keep only the card, by their
     name and by the name of the file a symlink resolves to. The
     #187/#209/#211 rules hold: only files inside the session's roots (symlinks resolved), within
-    `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). HTML,
-    SVG, PDF and other types keep only the card (HTML #243, PDF #242).
+    `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). SVG, PDF
+    and other types keep only the card (PDF #242).
+  - HTML previews (#243, `.html`/`.htm` or `text/html`): a static, sanitized render, never a live page. Read and
+    budgeted like a text file, capped like Markdown. DOMPurify drops scripts and event handlers; forms, frames,
+    embeds, media, `<base>`, `<link>` and `<meta>` go too; every URL attribute is removed, so links keep their text
+    but go nowhere. The page's `<style>` elements and `style` attributes apply through the CSSOM inside a shadow root
+    (never the chat), without `@import`, `@font-face`, rules aimed at the shadow host or any URL but a single
+    `data:` one; `html`, `:root` and `body` selectors match the preview, which is painted like a page (light by
+    default). The chat's CSS clips the preview's host, so nothing the page draws (fixed positioning included) can
+    cover the chat.
+    `<img>` with a relative `src` shows the image next to the HTML file when it is inside the session's roots, an
+    inline image type and within the limit, its data taken from the same preview budget (at most 16 per preview);
+    other images (remote, outside, too large) show an empty frame. The chat's CSP is unchanged and stays the
+    backstop.
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
   embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
   selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.
