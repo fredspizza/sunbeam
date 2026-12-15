@@ -192,6 +192,10 @@ export class DelegateSessions {
     const { store } = this.options;
     const info = delegateOf(record);
     if (info) {
+      // Archived while its turn runs (also while it still reconnects, not connected yet): the turn ends as cancelled
+      // instead of going on out of sight.
+      const turn = this.turns.get(record.id);
+      if (archived && turn && !turn.cancelled) this.endQuietly(record.id);
       // Unarchived while its caller stays archived: the user wants it shown (a window load must not archive it).
       // Archived on its own: unarchiving the caller leaves it archived.
       const callerArchived = store.getSession(info.callerId)?.record.archived === true;
@@ -557,9 +561,17 @@ export class DelegateSessions {
       await this.options.sessions.close(delegateId);
   }
 
+  /** `end` in the background; a failure is logged. */
+  private endQuietly(delegateId: string): void {
+    this.end(delegateId).catch((err: unknown) => {
+      this.options.logger.warn(`Delegate ${delegateId} did not end cleanly: ${errorMessage(err)}`);
+    });
+  }
+
   /**
    * A caller that was closed, archived or disconnected ends its live delegates (running turns cancelled); a caller
-   * that is gone (deleted, forgotten) takes its delegates with it.
+   * that is gone (deleted, forgotten) takes its delegates with it. A delegate that owns a worktree Sunbeam created is
+   * archived instead (#236): its record is the only proof of that ownership, which Worktree Cleanup needs.
    */
   private async checkCallers(): Promise<void> {
     const { store, sessions, logger } = this.options;
@@ -571,6 +583,8 @@ export class DelegateSessions {
       if (caller) this.seenCallers.add(caller.id);
       else if (!this.restoredAll && !this.seenCallers.has(info.callerId)) continue;
       if (!caller) {
+        const keep = s.record.createdWorktree !== undefined;
+        if (keep && s.record.archived && !turn && !s.connected) continue;
         try {
           if (this.forgetting.has(s.id)) continue;
           this.forgetting.add(s.id);
@@ -578,7 +592,12 @@ export class DelegateSessions {
           if (turn) {
             await this.stop(turn);
           }
-          if (store.getSession(s.id)) await sessions.forget(s.id);
+          const left = store.getSession(s.id);
+          if (left && keep) {
+            if (left.connected) await sessions.close(s.id);
+            if (!store.getSession(s.id)?.record.archived)
+              store.updateRecord(s.id, { archived: true });
+          } else if (left) await sessions.forget(s.id);
         } catch (err) {
           logger.warn(`Could not remove delegate ${s.id}: ${errorMessage(err)}`);
         } finally {
@@ -587,7 +606,7 @@ export class DelegateSessions {
         continue;
       }
       if (caller.connected) continue;
-      if (turn && turn.callerConnected && !turn.cancelled) void this.end(s.id);
+      if (turn && turn.callerConnected && !turn.cancelled) this.endQuietly(s.id);
       else if (!turn && s.connected && !this.closing.has(s.id)) {
         this.closing.add(s.id);
         void sessions

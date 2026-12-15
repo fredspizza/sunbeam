@@ -976,8 +976,10 @@ export class SessionsPanel implements vscode.Disposable {
   /** Archive: confirm when running, close the connection, hide; then offer to remove a clean worktree. */
   private async archive(session: SessionLive): Promise<void> {
     const active = this.deps.store.aggregateState(session.id);
+    // #236: a delegate's turn runs while it still reconnects, before the session reports any state.
+    const delegateWorking = delegateOf(session.record)?.turn?.state === 'running';
     if (
-      (active === 'running' || active === 'requires_action') &&
+      (active === 'running' || active === 'requires_action' || delegateWorking) &&
       !(await this.deps
         .prompter()
         .confirm(
