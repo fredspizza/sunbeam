@@ -31,13 +31,16 @@ export function delegatesUnder(store: SessionStore, callerId: string): SessionLi
 /**
  * `active` while a turn runs, so the menus offer Cancel Turn: from the delegate's turn state too, which is
  * `running` while the delegate still reconnects (no live ACP state yet). `connected`/`disconnected` for Close.
+ * `archived`/`unarchived` and `deletable` (#236) like other sessions, so a delegate shown at the root can be removed.
  */
 export function delegateContextValue(session: SessionLive): string {
   const tokens = ['sunbeam.delegateSession'];
   const working = delegateOf(session.record)?.turn?.state === 'running';
   if (working || session.state === 'running' || session.state === 'requires_action')
     tokens.push('active');
+  tokens.push(session.record.archived ? 'archived' : 'unarchived');
   tokens.push(session.connected ? 'connected' : 'disconnected');
+  if (session.connected && session.capabilities?.delete) tokens.push('deletable');
   return tokens.join(' ');
 }
 

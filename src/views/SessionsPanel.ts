@@ -591,9 +591,11 @@ export class SessionsPanel implements vscode.Disposable {
           'Delete Session',
         );
       if (!confirmed) return;
-      // Deleting forgets the record, and with it which worktree we created: offer removal first.
-      await this.run('Worktree cleanup', () => this.cleanup.offerForSession(session.id));
-      await this.run('Delete session', () => sessions.delete(session.id));
+      // Deleting forgets the record, and with it which worktree we created: the removal is offered first, and done
+      // after the agent deleted the session (that needs the connection, which removing the worktree would close).
+      await this.run('Delete session', () =>
+        this.cleanup.deleteSession(session.id, () => sessions.delete(session.id)),
+      );
     });
     // Temporary sessions (#134).
     register('sunbeam.temporary.revealOrigin', async (arg: SessionArg) => {
@@ -976,8 +978,10 @@ export class SessionsPanel implements vscode.Disposable {
   /** Archive: confirm when running, close the connection, hide; then offer to remove a clean worktree. */
   private async archive(session: SessionLive): Promise<void> {
     const active = this.deps.store.aggregateState(session.id);
+    // #236: a delegate's turn runs while it still reconnects, before the session reports any state.
+    const delegateWorking = delegateOf(session.record)?.turn?.state === 'running';
     if (
-      (active === 'running' || active === 'requires_action') &&
+      (active === 'running' || active === 'requires_action' || delegateWorking) &&
       !(await this.deps
         .prompter()
         .confirm(

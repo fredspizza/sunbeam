@@ -1148,11 +1148,19 @@ export class SessionService {
       store.setIssue(old.id, { kind: 'failed', message: errorMessage(err) });
       return 'failed';
     }
+    // The record as it is now: it may have been archived, renamed or regrouped while the session was created
+    // (#236 review: archiving a reconnecting delegate must not be lost).
+    const latest = store.getSession(old.id)?.record ?? old;
+    const delegate = delegateOf(latest);
     store.updateRecord(fresh.id, {
-      group: old.group,
-      archived: old.archived,
-      fixedTitle: old.fixedTitle,
-      ...(old.title !== undefined ? { title: old.title } : {}),
+      group: latest.group,
+      archived: latest.archived,
+      fixedTitle: latest.fixedTitle,
+      ...(latest.titleOverride !== old.titleOverride
+        ? { titleOverride: latest.titleOverride }
+        : {}),
+      ...(latest.title !== undefined ? { title: latest.title } : {}),
+      ...(delegate ? { delegate } : {}),
     });
     // Its delegates (#29) follow it: a caller that is gone takes its delegates with it.
     for (const s of store.topLevel()) {

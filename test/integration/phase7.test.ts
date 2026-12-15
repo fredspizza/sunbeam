@@ -325,6 +325,31 @@ suite('Phase 7: new session, worktrees, management, attention (integration)', fu
     assert.equal(api.store.getSession(active)!.record.createdWorktree, undefined);
   });
 
+  test('Delete Session with Remove Worktree: the agent deletes the session first, then the worktree goes', async () => {
+    const created = await api.worktrees.create({
+      repoRoot: repo,
+      branch: 'p7/delete',
+      source: 'main',
+      path: path.join(base, 'wts', 'p7-delete'),
+    });
+    const session = await api.sessions.startSession('mock-p7', created.path);
+    api.store.updateRecord(session.id, {
+      baseRef: 'main',
+      startCommit: created.startCommit,
+      createdWorktree: created.path,
+      createdBranch: created.branch,
+      worktreeRepo: created.repoRoot,
+    });
+    assert.ok(api.store.getSession(session.id)?.capabilities?.delete, 'the agent supports delete');
+    prompter.reset();
+    prompter.chooseWith = (_m, actions) => actions[0];
+    await vscode.commands.executeCommand('sunbeam.deleteSession', session.id);
+    assert.match(prompter.choices[0]?.message ?? '', /Remove the worktree/);
+    // #236 review: removing the worktree first closed the connection, and the agent's delete then failed.
+    assert.equal(api.store.get(session.id), undefined, 'the session is deleted');
+    assert.ok(!existsSync(created.path), 'and its worktree removed');
+  });
+
   test('group, filter and archive persist across a reload and render', async () => {
     const a = addSession(record(`p7-g-a-${Date.now()}`, repo, { titleOverride: 'Alpha task' }));
     const b = addSession(

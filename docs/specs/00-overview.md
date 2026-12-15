@@ -246,10 +246,19 @@ its caller exists: its row is a direct child of the caller's row, after the call
 with `· <last turn>` (starting, working, finished, failed, cancelled, interrupted by a reload) after harness and
 model; its settings show read-only in Session Info (only the caller changes it; §6.2, #203). Context menu: Open
 Chat, Cancel Turn (inline too, while active),
-Close Session (while connected), Copy Session ID, Reveal Working Directory, Open Protocol Log. No Rename, Archive,
-Group, Reconnect or drag and drop; Archive All Idle and Close All skip delegates. A delegate whose caller was
-removed, or whose caller's row is hidden (archived toggle, filter), shows at the root like any session. Delegates
-raise the usual attention signals (§8); their cost is never added to the caller's.
+Close Session (while connected), Archive / Unarchive Session, Delete Session (connected and supported, like other
+sessions; #236), Copy Session ID, Reveal Working Directory, Open Protocol Log. No Rename, Group, Reconnect or drag and
+drop; Archive All Idle and Close All skip delegates. Archiving a caller archives its delegates, and unarchiving it
+restores the ones archived with it (`delegate.archivedWithCaller`); a delegate archived on its own stays archived, and
+one the user unarchives while its caller stays archived is left shown. An archived delegate shows under its caller
+only with the archived toggle on. A delegate whose caller was removed, or whose caller's row is hidden (archived
+toggle, filter), shows at the root like any session. Once a window has restored its sessions, a delegate whose caller
+is archived is archived too, and one whose caller is missing is forgotten, or archived while it owns a worktree
+Sunbeam created (its record is what Worktree Cleanup needs; #236); one the user unarchives then stays shown. Archiving
+a delegate whose turn runs (also while it still reconnects) asks first and ends the turn as cancelled, and the
+caller's `continue` refuses an archived delegate. A delegate whose launch finishes after its caller was archived is
+archived with it, and one started fresh in place of a never-prompted delegate (#152) keeps the latest archive state.
+Delegates raise the usual attention signals (§8); their cost is never added to the caller's.
 
 **Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
 session row (no Subagents or Delegates category nodes). The settings and working directory are in the Session Info
@@ -423,7 +432,8 @@ action.
   the host refuses such webview messages). Cancel Turn or Close Session from anywhere ends the turn as cancelled,
   also while the preset's startup commands run. Between turns the agent process ends (the
   next turn resumes the session) unless the harness cannot resume. Closing or archiving the caller cancels a running
-  turn and ends its delegates; deleting the caller forgets them. A window reload marks a running turn interrupted;
+  turn and ends its delegates; deleting the caller forgets them (a delegate that owns a worktree Sunbeam created is
+  archived instead, #236). A window reload marks a running turn interrupted;
   delegates are never reconnected by a window load, and a caller replaced on reconnect (#152) keeps its delegates.
   Tools (group `mcp.delegation`): `list_agents` (harnesses with presets and whether their delegates stay alive
   between turns, plus the caller's delegates), `delegate` (agent, prompt, optional preset, title and `worktree`:
