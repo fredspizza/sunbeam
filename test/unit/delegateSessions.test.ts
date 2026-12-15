@@ -253,6 +253,22 @@ suite('Delegate sessions (#29, mock agent)', function () {
     assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
   });
 
+  test('continue refuses a delegate the user archived: nothing is resumed or sent (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    await r.service.setArchived(delegateId, true);
+    const launches = r.launches.length;
+    assert.throws(() => r!.delegates.continue(delegateId, 'Again.'), /archived this delegate/);
+    assert.equal(r.delegates.isRunning(delegateId), false);
+    assert.equal(r.launches.length, launches, 'not resumed');
+    const node = r.store.getSession(delegateId)!;
+    assert.equal(node.connected, false);
+    assert.equal(delegateOf(node.record)?.turn?.state, 'done', 'the last turn is unchanged');
+  });
+
   test('a harness that cannot resume keeps its delegate alive; so does the caller lifetime', async () => {
     r = rig(kv, path.join(dir, '.cache'));
     const caller = await r.service.startSession('temp-no-marker', dir);
@@ -667,6 +683,15 @@ suite('Delegate sessions: archived with the caller (#236)', () => {
     // Later checks leave it alone; once its worktree is cleaned up, it goes like any orphan.
     store.flush();
     await new Promise((res) => setTimeout(res, 5));
+    assert.deepEqual(forgotten, ['plain']);
+    // The user unarchives it: it stays shown, through later checks and a window load.
+    store.updateRecord('owner', { archived: false });
+    assert.equal(mark('owner'), false, "the user's choice is kept");
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    delegates.restored();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.equal(archived('owner'), false, 'not archived again');
     assert.deepEqual(forgotten, ['plain']);
     store.updateRecord('owner', { createdWorktree: undefined, createdBranch: undefined });
     store.flush();
