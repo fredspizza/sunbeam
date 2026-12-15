@@ -16,7 +16,7 @@ import {
   type MergeBaseResult,
   type StatusLetter,
 } from './mergeBase';
-import { GitCli } from './cli/gitCli';
+import { GitCli, GitCliError } from './cli/gitCli';
 import { textAt } from './snapshots';
 import { type API, type GitExtension, type Repository } from './vendor/git';
 
@@ -74,6 +74,11 @@ export interface GitService extends WorktreeProbe, BaseRefSource {
   /** The text of `file` in a shell-change snapshot tree of `repo` (#112); empty when absent. */
   snapshotText(repo: string, tree: string, file: string): Promise<string>;
   toGitUri(file: string, ref: string): vscode.Uri;
+  /**
+   * A repository's branch or remote refs changed (push, fetch, commit; #170), with its root. Fired by Sunbeam's
+   * own `.git` watcher, before the sessions in that repository are refreshed.
+   */
+  readonly onDidChangeRefs: vscode.Event<string>;
 }
 
 const DEFAULT_BRANCH_CANDIDATES = ['origin/HEAD', 'main', 'master'];
@@ -144,6 +149,8 @@ export class VscodeGitService implements GitService, vscode.Disposable {
   private readonly disposables: { dispose(): void }[] = [];
   /** Debounce timers per repository, so a change in one repo never swallows another's refresh. */
   private readonly refreshTimers = new Map<Repository, ReturnType<typeof setTimeout>>();
+  private readonly refsEmitter = new vscode.EventEmitter<string>();
+  readonly onDidChangeRefs = this.refsEmitter.event;
 
   constructor(
     private readonly store: SessionStore,
@@ -272,16 +279,22 @@ export class VscodeGitService implements GitService, vscode.Disposable {
     const watcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(vscode.Uri.file(gitDir), '{HEAD,index}'),
     );
+    const commonDir = await resolveCommonDir(gitDir);
+    // Recursive only below `refs/`: a recursive watcher on the git dir would also report every object write.
     const refsWatcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(
-        vscode.Uri.file(await resolveCommonDir(gitDir)),
-        '{packed-refs,refs/heads/**,refs/remotes/**}',
+        vscode.Uri.file(path.join(commonDir, 'refs')),
+        '{heads,remotes}/**',
       ),
+    );
+    const packedRefsWatcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(commonDir), 'packed-refs'),
     );
     // Closed while the common dir was resolved.
     if (this.watched.get(repo) !== own) {
       watcher.dispose();
       refsWatcher.dispose();
+      packedRefsWatcher.dispose();
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -292,6 +305,7 @@ export class VscodeGitService implements GitService, vscode.Disposable {
       timer = setTimeout(() => {
         if (refsChanged) {
           refsChanged = false;
+          this.refsEmitter.fire(root);
           this.background(this.refreshRepo(repo), 'refresh');
         }
         // A deleted repository (a worktree removed outside VS Code, or the delete that fired this event): its
@@ -323,6 +337,10 @@ export class VscodeGitService implements GitService, vscode.Disposable {
       refsWatcher.onDidChange(pokeRefs),
       refsWatcher.onDidCreate(pokeRefs),
       refsWatcher.onDidDelete(pokeRefs),
+      packedRefsWatcher,
+      packedRefsWatcher.onDidChange(pokeRefs),
+      packedRefsWatcher.onDidCreate(pokeRefs),
+      packedRefsWatcher.onDidDelete(pokeRefs),
       {
         dispose: () => {
           clearTimeout(timer);
@@ -497,10 +515,12 @@ export class VscodeGitService implements GitService, vscode.Disposable {
     const { baseRef, startCommit } = (await this.base(nodeId, repo)) ?? {};
     const base = { baseRef, startCommit };
     const root = await realpath(repo.rootUri.fsPath);
-    const up = await this.upstream(repo);
+    // The upstream matters only while working directly on the base branch (`resolveMergeBase` step 1): read it
+    // (a git process) only then. Its part of the key changes on push and fetch, while HEAD may not.
+    const onBase = !!base.baseRef && repo.state.HEAD?.name === base.baseRef;
+    const up = onBase ? await this.upstream(repo) : undefined;
     const upstream = up?.name;
-    // The upstream part changes on push and fetch, while HEAD may not.
-    const upstreamKey = `${upstream ?? ''}@${up?.version ?? ''}`;
+    const upstreamKey = onBase ? `${upstream ?? ''}@${up?.version ?? ''}` : '';
     const key = `${root}|${repo.state.HEAD?.commit ?? ''}|${upstreamKey}|${base.baseRef ?? ''}|${base.startCommit ?? ''}`;
     // Never cache without a known HEAD: the repository state may still be loading.
     let cached = repo.state.HEAD?.commit ? this.mergeBaseCache.get(key) : undefined;
@@ -544,7 +564,8 @@ export class VscodeGitService implements GitService, vscode.Disposable {
   /**
    * The current branch's upstream (short name and commit), read from git itself (#170): the Git extension's
    * `HEAD.upstream` keeps the pre-push commit while the window has no focus. Undefined without an upstream (or
-   * when it is gone, or HEAD is detached). Falls back to the extension's state when git cannot run. `version`
+   * when it is gone, or HEAD is detached). Falls back to the extension's state when git cannot run or fails for
+   * another reason. `version`
    * changes on push and fetch: the commit sha (from the extension: its commit and ahead/behind counts).
    */
   private async upstream(repo: Repository): Promise<{ name: string; version: string } | undefined> {
@@ -560,9 +581,13 @@ export class VscodeGitService implements GitService, vscode.Disposable {
           ]),
         );
         return up && { name: up.name, version: up.sha };
-      } catch {
-        // No upstream configured, the upstream ref is gone, or HEAD is detached.
-        return undefined;
+      } catch (err) {
+        // Exit 128 is git refusing the revision: no upstream configured, the upstream ref is gone, or HEAD is
+        // detached. Anything else (timeout, git not starting, a vanished folder) says nothing about the upstream.
+        if (err instanceof GitCliError && err.exitCode === 128) return undefined;
+        this.logger.debug(
+          `git rev-parse @{upstream} in ${repo.rootUri.fsPath} failed: ${errorMessage(err)}`,
+        );
       }
     }
     const head = repo.state.HEAD;
@@ -711,5 +736,6 @@ export class VscodeGitService implements GitService, vscode.Disposable {
     for (const timer of this.refreshTimers.values()) clearTimeout(timer);
     for (const repo of [...this.watched.keys()]) this.unwatch(repo);
     for (const d of this.disposables) d.dispose();
+    this.refsEmitter.dispose();
   }
 }
