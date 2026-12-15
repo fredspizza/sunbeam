@@ -234,6 +234,25 @@ suite('Delegate sessions (#29, mock agent)', function () {
     assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
   });
 
+  test('archiving a delegate while it reconnects ends its turn as cancelled (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    const second = r.delegates.continue(delegateId, 'Again.');
+    assert.equal(r.store.getSession(delegateId)?.connected, false, 'still reconnecting');
+    await r.service.setArchived(delegateId, true);
+    assert.equal((await second).state, 'cancelled');
+    const node = r.store.getSession(delegateId)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, false, 'not left running out of sight');
+    const sent = node.transcript.flatMap((t) =>
+      t.kind === 'message' && t.role === 'user' ? [t.text] : [],
+    );
+    assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
+  });
+
   test('a harness that cannot resume keeps its delegate alive; so does the caller lifetime', async () => {
     r = rig(kv, path.join(dir, '.cache'));
     const caller = await r.service.startSession('temp-no-marker', dir);
@@ -632,5 +651,25 @@ suite('Delegate sessions: archived with the caller (#236)', () => {
     await waitFor(() => forgotten.includes('orphan'), 2000, 'orphan forgotten');
     assert.equal(store.getSession('orphan'), undefined);
     assert.ok(store.getSession('stuck'), 'a delegate with a caller is kept');
+  });
+
+  test('an orphan that owns a worktree Sunbeam created is archived, not forgotten', async () => {
+    delegate('owner', 'gone', {
+      createdWorktree: '/w/app.worktrees/owner',
+      createdBranch: 'agent/owner',
+    });
+    delegate('plain', 'gone');
+    delegates.restored();
+    await waitFor(() => forgotten.includes('plain'), 2000, 'plain orphan forgotten');
+    await waitFor(() => archived('owner'), 2000, 'worktree owner archived');
+    assert.deepEqual(forgotten, ['plain'], 'the worktree owner is kept for Worktree Cleanup');
+    assert.equal(store.getSession('owner')?.record.createdWorktree, '/w/app.worktrees/owner');
+    // Later checks leave it alone; once its worktree is cleaned up, it goes like any orphan.
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.deepEqual(forgotten, ['plain']);
+    store.updateRecord('owner', { createdWorktree: undefined, createdBranch: undefined });
+    store.flush();
+    await waitFor(() => forgotten.includes('owner'), 2000, 'forgotten after cleanup');
   });
 });
