@@ -622,6 +622,13 @@ could not be removed. Decisions (user, recorded on #236):
   - Tests: unit (orphan worktree owner archived, then forgotten after cleanup; archive while reconnecting cancels the
     turn before its prompt) and integration (`delegateSessions.test.ts`: an archived delegate shows under its caller
     only with the archived toggle on).
+- Second review:
+  - **`continue` refuses an archived delegate** (`DelegateSessions.continue` throws, so the tool answers with an
+    error): the user archived it, and a resumed turn would run hidden. The caller can start a new delegate instead.
+  - **A kept orphan can be unarchived:** unarchiving a delegate whose caller is gone (like one whose caller is
+    archived) sets `archivedWithCaller: false`, and the caller checks no longer archive it again.
+  - Tests: unit (`continue` on an archived delegate resumes nothing; an unarchived worktree owner stays shown through
+    caller checks and a load).
 
 ## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
 

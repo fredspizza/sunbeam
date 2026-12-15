@@ -254,8 +254,9 @@ one the user unarchives while its caller stays archived is left shown. An archiv
 only with the archived toggle on. A delegate whose caller was removed, or whose caller's row is hidden (archived
 toggle, filter), shows at the root like any session. Once a window has restored its sessions, a delegate whose caller
 is archived is archived too, and one whose caller is missing is forgotten, or archived while it owns a worktree
-Sunbeam created (its record is what Worktree Cleanup needs; #236). Archiving a delegate whose turn runs (also while
-it still reconnects) asks first and ends the turn as cancelled. Delegates raise the usual attention signals (§8);
+Sunbeam created (its record is what Worktree Cleanup needs; #236); one the user unarchives then stays shown. Archiving
+a delegate whose turn runs (also while it still reconnects) asks first and ends the turn as cancelled, and the
+caller's `continue` refuses an archived delegate. Delegates raise the usual attention signals (§8);
 their cost is never added to the caller's.
 
 **Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
