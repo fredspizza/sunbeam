@@ -200,7 +200,7 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
         ? h(
             'div',
             { class: 'muted file-preview-note', 'data-preview-omitted': '' },
-            'Not previewed: this message already shows a lot of text. Open the file to see it.',
+            'Not previewed: this chat already shows a lot of file text. Open the file to see it.',
           )
         : card.text !== undefined
           ? collapsible(

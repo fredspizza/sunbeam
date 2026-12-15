@@ -269,6 +269,11 @@ const NOT_PREVIEWED = /\.(html?|svg)$/i;
 const SECRET_FILE =
   /(^\.env(\..*)?$|\.env$|^\.envrc$|^\.(npmrc|pypirc|netrc|pgpass)$|^credentials|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|jks|keystore)$)/i;
 
+/** Whether a file name or path names a file that usually holds secrets (`SECRET_FILE`, by its last segment). */
+function isSecretFile(nameOrPath: string): boolean {
+  return SECRET_FILE.test(path.basename(nameOrPath));
+}
+
 /** The largest part of a text file a `send_file` preview reads and shows (#241); the rest stays in the file. */
 export const PREVIEW_TEXT_MAX_BYTES = 256 * 1024;
 /**
@@ -276,6 +281,32 @@ export const PREVIEW_TEXT_MAX_BYTES = 256 * 1024;
  * later cards past this get no text and say why.
  */
 export const PREVIEW_ITEM_MAX_CHARS = 512 * 1024;
+/** The most preview text one chat carries across its `send_file` items, newest first (#241 review). */
+export const PREVIEW_CHAT_MAX_CHARS = 1024 * 1024;
+
+/**
+ * What `send_file` previews may still carry (#241 review), checked before a text is read so nothing past it is
+ * loaded. An item's budget has the chat's as its parent. Sticky: once something does not fit, nothing after it does
+ * (later cards of an item; older items of a chat, which are budgeted newest first).
+ */
+export class PreviewBudget {
+  private over = false;
+
+  constructor(
+    private left: number,
+    private readonly parent?: PreviewBudget,
+  ) {}
+
+  /** Takes `chars` when it fits here and in the parent; false (and from then on) when it does not. */
+  take(chars: number): boolean {
+    if (this.over || chars > this.left || (this.parent && !this.parent.take(chars))) {
+      this.over = true;
+      return false;
+    }
+    this.left -= chars;
+    return true;
+  }
+}
 
 /** How a `send_file` card shows its content inline (#241); undefined for types that keep only the card. */
 export function previewKind(
@@ -283,7 +314,7 @@ export function previewKind(
   mimeType: string | undefined,
 ): FilePreviewKind | undefined {
   if (imageType(name, mimeType)) return 'image';
-  if (SECRET_FILE.test(path.basename(name))) return undefined;
+  if (isSecretFile(name)) return undefined;
   if (NOT_PREVIEWED.test(name) || mimeType === 'text/html' || mimeType === 'image/svg+xml')
     return undefined;
   if (isMarkdown(name, mimeType)) return 'markdown';
@@ -350,6 +381,8 @@ export interface FileCardContext {
   facts?: FileFacts | undefined;
   /** A `send_file` card (#241): shows images, Markdown and text inline, large. */
   preview?: boolean | undefined;
+  /** The budget preview texts are taken from (#241 review); without it, texts are not limited. */
+  budget?: PreviewBudget | undefined;
 }
 
 /** The detail line of a local path: relative to the first root it is in, else absolute. */
@@ -446,10 +479,11 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const image: ImageView | undefined = type
         ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
         : undefined;
-      const content =
-        textual && stat && !outside && !tooLarge
-          ? ctx.facts?.text(source.path, ctx.roots, ctx.limitBytes)
-          : undefined;
+      // Taken from the budget before reading: by the size (UTF-8 text has at most as many characters as bytes).
+      const wanted = textual && stat && !outside && !tooLarge;
+      const allowed =
+        wanted && (ctx.budget?.take(Math.min(stat.bytes, PREVIEW_TEXT_MAX_BYTES)) ?? true);
+      const content = allowed ? ctx.facts?.text(source.path, ctx.roots, ctx.limitBytes) : undefined;
       return {
         ...base,
         detail: pathDetail(source.path, ctx.roots),
@@ -462,6 +496,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(preview ? { preview } : {}),
         ...(content ? { text: content.text } : {}),
         ...(content?.truncated ? { truncated: true } : {}),
+        ...(wanted && !allowed ? { previewOmitted: true } : {}),
       };
     }
     case 'embedded': {
@@ -495,34 +530,14 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image ? { image } : {}),
         ...(preview ? { preview } : {}),
-        ...(text !== undefined && !tooLarge && !type ? { text } : {}),
+        ...(text !== undefined && !tooLarge && !type
+          ? preview && ctx.budget && !ctx.budget.take(text.length)
+            ? { previewOmitted: true }
+            : { text }
+          : {}),
       };
     }
   }
-}
-
-/**
- * Keeps one item's preview texts within `PREVIEW_ITEM_MAX_CHARS` (#241 review): cards in order keep their text while
- * it fits; a card past the budget loses it and is marked `previewOmitted`.
- */
-export function capPreviewTexts(
-  cards: readonly FileCardView[],
-  maxChars = PREVIEW_ITEM_MAX_CHARS,
-): FileCardView[] {
-  let left = maxChars;
-  let over = false;
-  return cards.map((card) => {
-    if (!card.preview || card.text === undefined) return card;
-    if (!over && card.text.length <= left) {
-      left -= card.text.length;
-      return card;
-    }
-    over = true;
-    const rest = { ...card };
-    delete rest.text;
-    delete rest.truncated;
-    return { ...rest, previewOmitted: true };
-  });
 }
 
 /** Stat results are re-checked after this long, missing files sooner. */
@@ -535,8 +550,13 @@ const MAX_STATS = 2_000;
  */
 const MAX_THUMBNAILS = 64;
 const THUMBNAIL_IN_USE_MS = 10_000;
-/** Preview texts held (#241), at most `PREVIEW_TEXT_MAX_BYTES` each; evicted like thumbnails. */
+/**
+ * Preview texts held (#241): least recently used ones above `MAX_TEXTS` go first unless a render used them lately;
+ * above `MAX_TEXT_CHARS` in all (#241 review) they go whatever their use, so the cache stays bounded. The chat budget
+ * (`PREVIEW_CHAT_MAX_CHARS`) keeps what one chat shows well below that.
+ */
 const MAX_TEXTS = 16;
+const MAX_TEXT_CHARS = 8 * 1024 * 1024;
 
 /**
  * The host's `FileFacts`: `fs.stat` and thumbnail reads behind synchronous lookups. A lookup answers from the cache
@@ -564,6 +584,10 @@ export class FileFactsCache implements FileFacts {
     { value?: { text: string; truncated: boolean }; used: number }
   >();
   private readonly textPending = new Set<string>();
+  /** Characters of the texts held. */
+  private textChars = 0;
+  /** Texts evicted while in use (#241 review): reading one again does not re-render. */
+  private readonly forcedOut = new Set<string>();
   /** Files outside the session's folders the user acted on (#209); only these are stat-ed there. */
   private readonly checkedPaths = new Set<string>();
   /** The keys of thumbnails that left the cache, so reading one again does not re-render for nothing. */
@@ -648,7 +672,8 @@ export class FileFactsCache implements FileFacts {
   ): { text: string; truncated: boolean } | undefined {
     const stat = this.stats.get(absPath)?.value;
     if (!stat || base64Length(stat.bytes) > limitBytes) return undefined;
-    const id = [absPath, stat.mtime, limitBytes, ...roots].join('\0');
+    // The size too: a file replaced with its modification time kept has a new size (the stat cache sees it).
+    const id = [absPath, stat.mtime, stat.bytes, limitBytes, ...roots].join('\0');
     const cached = this.texts.get(id);
     if (cached) {
       this.texts.delete(id);
@@ -660,13 +685,40 @@ export class FileFactsCache implements FileFacts {
       void readPreviewText(absPath, roots, stat.bytes, limitBytes).then((value) => {
         this.textPending.delete(id);
         this.texts.set(id, { ...(value ? { value } : {}), used: this.now() });
-        // Only those not rendered lately go, so a text read again after it left the cache is one a render
-        // asks for now: re-render once to show it.
-        evictUnused(this.texts, MAX_TEXTS, this.now());
-        if (value) this.onChange();
+        this.textChars += value?.text.length ?? 0;
+        this.evictTexts();
+        // A text evicted while in use (the cache was full) is not shown again by this re-render: no endless
+        // re-render when more is in use than the cache holds.
+        const forced = this.forcedOut.has(id);
+        this.forcedOut.delete(id);
+        if (value && !forced) this.onChange();
       });
     }
     return undefined;
+  }
+
+  /**
+   * Drops least recently used texts: above `MAX_TEXTS` only those not rendered lately, above `MAX_TEXT_CHARS` (or
+   * `MAX_STATS` entries) any, remembering those so reading them again does not re-render.
+   */
+  private evictTexts(): void {
+    const now = this.now();
+    const drop = (id: string, entry: { value?: { text: string } }) => {
+      this.texts.delete(id);
+      this.textChars -= entry.value?.text.length ?? 0;
+    };
+    for (const [id, entry] of this.texts) {
+      if (this.texts.size <= MAX_TEXTS) break;
+      if (now - entry.used >= THUMBNAIL_IN_USE_MS) drop(id, entry);
+    }
+    for (const [id, entry] of this.texts) {
+      if (this.textChars <= MAX_TEXT_CHARS && this.texts.size <= MAX_STATS) break;
+      drop(id, entry);
+      if (now - entry.used < THUMBNAIL_IN_USE_MS) {
+        if (this.forcedOut.size >= MAX_STATS) this.forcedOut.clear();
+        this.forcedOut.add(id);
+      }
+    }
   }
 
   /** Drops least recently used thumbnails above `MAX_THUMBNAILS`, keeping those in use. */
@@ -682,18 +734,10 @@ export class FileFactsCache implements FileFacts {
   }
 }
 
-/** Drops least recently used entries above `max`, keeping those a render used in the last `THUMBNAIL_IN_USE_MS`. */
-function evictUnused(entries: Map<string, { used: number }>, max: number, now: number): void {
-  for (const [id, entry] of entries) {
-    if (entries.size <= max) return;
-    if (now - entry.used >= THUMBNAIL_IN_USE_MS) entries.delete(id);
-  }
-}
-
 /**
- * The start of a local text file (#241), when it is inside the roots (symlinks resolved) and within the limit: at
- * most `PREVIEW_TEXT_MAX_BYTES`, decoded as UTF-8 without a split character at the cut. Undefined for binary
- * content (a NUL byte) or when it cannot be read.
+ * The start of a local text file (#241), when it is inside the roots (symlinks resolved), not a secret by its
+ * resolved name, and within the limit: at most `PREVIEW_TEXT_MAX_BYTES`, decoded as UTF-8 without a split character
+ * at the cut. Undefined for binary content (a NUL byte) or when it cannot be read.
  */
 async function readPreviewText(
   absPath: string,
@@ -704,11 +748,21 @@ async function readPreviewText(
   try {
     if (base64Length(bytes) > limitBytes || !(await isAllowedPath(absPath, roots)))
       return undefined;
-    const handle = await fs.open(absPath, 'r');
+    // The file itself, symlinks resolved (#241 review): `notes.txt` linking to `.env` is a secret too. The resolved
+    // path (inside the resolved roots, checked above) is the one opened, so the name checked is the file read.
+    const real = await fs.realpath(absPath);
+    if (isSecretFile(real)) return undefined;
+    const handle = await fs.open(real, 'r');
     try {
       const shown = Math.min(bytes, PREVIEW_TEXT_MAX_BYTES);
       const buffer = Buffer.alloc(shown + 1);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      // One read may return less than asked before the end of the file: read until full or at the end.
+      let bytesRead = 0;
+      while (bytesRead < buffer.length) {
+        const r = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+        if (r.bytesRead === 0) break;
+        bytesRead += r.bytesRead;
+      }
       // More than the stat said (the file grew since) or than a preview shows: only the start, cut cleanly.
       const truncated = bytesRead > shown;
       const data = buffer.subarray(0, Math.min(bytesRead, shown));

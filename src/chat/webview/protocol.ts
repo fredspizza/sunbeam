@@ -266,7 +266,10 @@ export interface FileCardView {
   preview?: FilePreviewKind | undefined;
   /** `text` is the start of a larger file (`PREVIEW_TEXT_MAX_BYTES`, #241). */
   truncated?: boolean | undefined;
-  /** A preview whose text was left out: its item already carries `PREVIEW_ITEM_MAX_CHARS` (#241 review). */
+  /**
+   * A preview whose text was left out (#241 review): its item or chat already carries as much preview text as it
+   * may (`PREVIEW_ITEM_MAX_CHARS`, `PREVIEW_CHAT_MAX_CHARS`).
+   */
   previewOmitted?: boolean | undefined;
 }
 

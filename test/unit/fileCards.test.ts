@@ -16,9 +16,10 @@ import {
   type FileFacts,
   FileFactsCache,
   fileSource,
-  capPreviewTexts,
+  PREVIEW_CHAT_MAX_CHARS,
   PREVIEW_ITEM_MAX_CHARS,
   PREVIEW_TEXT_MAX_BYTES,
+  PreviewBudget,
   previewKind,
   safeFileName,
   writeEmbedded,
@@ -861,33 +862,131 @@ suite('File cards (#187)', () => {
     assert.equal(files.files[0].text, '# Report');
   });
 
-  test('one send_file item carries at most PREVIEW_ITEM_MAX_CHARS of preview text (#241 review)', () => {
-    const card = (index: number, chars: number): FileCardView => ({
-      index,
-      ref: `file:${String(index)}`,
-      name: `f${String(index)}.txt`,
-      source: 'file',
-      icon: 'file',
-      preview: 'text',
-      text: 'x'.repeat(chars),
-      truncated: true,
-    });
-    const capped = capPreviewTexts([card(0, 60), card(1, 50), card(2, 5), card(3, 0)], 100);
-    assert.deepEqual(
-      capped.map((c) => [c.text?.length, c.truncated, c.previewOmitted]),
-      [
-        [60, true, undefined],
-        [undefined, undefined, true],
-        [undefined, undefined, true],
-        [undefined, undefined, true],
-      ],
-      'later cards lose their text once one does not fit',
-    );
-    // Cards without preview text are left alone.
-    const image: FileCardView = { ...card(4, 0), preview: 'image' };
-    delete image.text;
-    assert.deepEqual(capPreviewTexts([image], 0), [image]);
+  test('preview budget: sticky, per item within the chat (#241 review)', () => {
+    const chat = new PreviewBudget(100);
+    const item = new PreviewBudget(70, chat);
+    assert.equal(item.take(60), true);
+    assert.equal(item.take(20), false, 'over the item budget');
+    assert.equal(item.take(5), false, 'sticky: nothing after it either');
+    const next = new PreviewBudget(70, chat);
+    assert.equal(next.take(30), true, 'the chat still has 40');
+    assert.equal(next.take(20), false, 'over the chat budget');
+    assert.equal(new PreviewBudget(70, chat).take(1), false, 'sticky for the chat too');
     assert.ok(PREVIEW_ITEM_MAX_CHARS >= 2 * PREVIEW_TEXT_MAX_BYTES, 'two full previews fit');
+    assert.ok(PREVIEW_CHAT_MAX_CHARS >= PREVIEW_ITEM_MAX_CHARS);
+  });
+
+  test('send_file previews: the newest get the chat budget; nothing past it is read (#241 review)', () => {
+    const repo = abs('repo');
+    const store = newStore(repo);
+    const size = 250 * 1024;
+    const sizes: Record<string, number> = {};
+    const texts: Record<string, { text: string; truncated: boolean }> = {};
+    const reads: string[] = [];
+    const sent = (name: string) => {
+      const file = path.join(repo, name);
+      sizes[file] = size;
+      texts[file] = { text: name, truncated: false };
+      return { type: 'resource_link', uri: fileUri(file), name };
+    };
+    // Oldest first; each item 500 KB (within its 512 KB), two of them fill most of the chat's 1 MB.
+    assert.ok(store.addSentFiles('s', [sent('old1.txt'), sent('old2.txt')]));
+    assert.ok(store.addSentFiles('s', [sent('mid1.txt'), sent('mid2.txt')]));
+    assert.ok(store.addSentFiles('s', [sent('new1.txt'), sent('new2.txt')]));
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts(sizes, {}, undefined, [], texts, reads),
+    };
+    const items = chatItems(ctx, store.get('s')!).flatMap((i) => (i.kind === 'files' ? [i] : []));
+    assert.deepEqual(
+      items.map((i) => i.files.map((c) => c.text ?? (c.previewOmitted ? 'omitted' : '-'))),
+      [
+        ['omitted', 'omitted'],
+        ['mid1.txt', 'mid2.txt'],
+        ['new1.txt', 'new2.txt'],
+      ],
+    );
+    assert.deepEqual(
+      reads.map((r) => path.basename(r)).sort(),
+      ['mid1.txt', 'mid2.txt', 'new1.txt', 'new2.txt'],
+      'the omitted ones are not read',
+    );
+  });
+
+  test('preview text cache: a file replaced with its time kept is read again (#241 review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-size-'));
+    try {
+      const file = path.join(dir, 'a.txt');
+      await fs.writeFile(file, 'abc');
+      const time = new Date('2026-01-01T00:00:00Z');
+      await fs.utimes(file, time, time);
+      let now = 0;
+      const cache = new FileFactsCache(
+        () => undefined,
+        new ImageRegistry(),
+        () => now,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      cache.stat(file);
+      await settle();
+      cache.text(file, [dir], 1e7);
+      await settle();
+      assert.equal(cache.text(file, [dir], 1e7)?.text, 'abc');
+      await fs.writeFile(file, 'abcdef');
+      await fs.utimes(file, time, time);
+      now += 60_000; // the stat is stale
+      cache.stat(file);
+      await settle();
+      cache.text(file, [dir], 1e7);
+      await settle();
+      assert.equal(cache.text(file, [dir], 1e7)?.text, 'abcdef');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('preview text cache: bounded in size, and no re-render loop when more is in use (#241 review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-bound-'));
+    try {
+      const files: string[] = [];
+      for (let i = 0; i < 40; i++) {
+        const f = path.join(dir, `f${String(i)}.txt`);
+        await fs.writeFile(f, String(i % 10).repeat(PREVIEW_TEXT_MAX_BYTES));
+        files.push(f);
+      }
+      let changes = 0;
+      // The clock stands still: every text is in use, as when one render shows them all.
+      const cache = new FileFactsCache(
+        () => changes++,
+        new ImageRegistry(),
+        () => 0,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 100));
+      const render = () =>
+        files.map((f) => (cache.stat(f) ? cache.text(f, [dir], 1e7) : undefined));
+      render();
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        render();
+        await settle();
+      }
+      const held = render().filter(Boolean).length;
+      assert.ok(
+        held <= (8 * 1024 * 1024) / PREVIEW_TEXT_MAX_BYTES,
+        `at most 8 MB held (${String(held)})`,
+      );
+      assert.ok(held > 0);
+      const before = changes;
+      for (let i = 0; i < 3; i++) {
+        render();
+        await settle();
+      }
+      assert.equal(changes, before, 'texts evicted while in use do not re-render');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('preview text cache: reads inside the roots, cuts long files, refuses binary and outside (#241)', async () => {
@@ -904,27 +1003,34 @@ suite('File cards (#187)', () => {
       await fs.writeFile(long, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1) + 'é' + 'tail');
       await fs.writeFile(binary, Buffer.from([0x41, 0x00, 0x42]));
       await fs.writeFile(outside, 'secret');
+      const env = path.join(dir, '.env');
+      const disguised = path.join(dir, 'notes.txt');
+      await fs.writeFile(env, 'TOKEN=secret');
       let symlinked = true;
       try {
         await fs.symlink(outside, link);
+        await fs.symlink(env, disguised);
       } catch {
         symlinked = false; // Windows without the privilege.
       }
       let changes = 0;
       const cache = new FileFactsCache(() => changes++, new ImageRegistry());
       const settle = () => new Promise((r) => setTimeout(r, 50));
-      const files = [small, long, binary, ...(symlinked ? [link] : [])];
+      const files = [small, long, binary, ...(symlinked ? [link, disguised] : [])];
       const read = () => files.map((f) => (cache.stat(f) ? cache.text(f, [dir], 1e7) : undefined));
       read();
       await settle();
       read();
       await settle();
-      const [a, l, b, s] = read();
+      const [a, l, b, s, d] = read();
       assert.deepEqual(a, { text: '# Title\nbody', truncated: false }, 'BOM dropped');
       assert.equal(l?.truncated, true);
       assert.equal(l.text, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1));
       assert.equal(b, undefined, 'binary is not shown');
-      if (symlinked) assert.equal(s, undefined, 'a symlink out of the roots is refused');
+      if (symlinked) {
+        assert.equal(s, undefined, 'a symlink out of the roots is refused');
+        assert.equal(d, undefined, 'a symlink to a secret file inside the roots is refused');
+      }
       // The outside file itself, with its own folder not among the roots.
       cache.stat(outside);
       await settle();
