@@ -620,6 +620,14 @@ HTML are follow-ups #242 and #243.
   file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG are not previewed even as
   source (#243). Images are not scaled up past their size. Markdown is capped by a line or length heuristic (20 lines
   or 2,000 characters), not by measuring the rendered height.
+- **Review fixes:** one `send_file` item carries at most 512 KB of preview text (`capPreviewTexts`,
+  `PREVIEW_ITEM_MAX_CHARS`; later cards get `previewOmitted` and a "Not previewed" note), since 20 files × 256 KB
+  would be serialized on every chat update. Collapsed text previews are also cut at 4,000 characters, so a one-line
+  minified file gets Show more. Secret-bearing files (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`,
+  `.pgpass`, `credentials*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) are
+  never previewed (`env` left the plain-text list). A file that grew after its stat is read only up to the stat size
+  and marked truncated. A truncated preview's copy button is titled "Copy shown text (the start of the file)". The
+  new unit tests use platform paths.
 - **Tests:** unit (`test/unit/fileCards.test.ts`: types, outside/over the limit/missing/unknown read nothing, scope to
   `send_file`, the cache on real files with truncation, binary and a symlink out of the roots); integration
   (`test/integration/chatFiles.test.ts`: a mock agent's `send_file` with a PNG, a Markdown and a TypeScript file shows
