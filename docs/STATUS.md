@@ -74,8 +74,10 @@ above are deliberate policy, not suppressions.
   picked in the composer) are unchanged. The name (`title`) lives on the transcript item and queued prompt; v1 sets
   it on the local message, v2 on the next new user message the agent reports (by ID for a steer). Replayed history
   has no name and shows expanded (accepted). Review follow-ups: a v2 steer is named by the message ID its response
-  reports (before or after the message arrives); a v2 prompt's pending name goes only to a user message whose text
-  matches the text sent, and is also set by ID at the turn's end. Queued prompts restored to the composer lose
+  reports (before or after the message arrives); a v2 prompt's pending name goes only to a user message that is
+  the text sent (a whole message: equal; a first chunk: a start of it, provisionally until the message diverges or
+  the turn's end confirms the ID, which moves the name to the right message). Queued names survive a `/clear`
+  replacement (#178 hand-off). Queued prompts restored to the composer lose
   their name (documented, not kept: the draft merges them).
 - Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone. Hidden tool calls leave
   no trace, failed ones included; only pending permission requests stay. A walkthrough's command reveals just its

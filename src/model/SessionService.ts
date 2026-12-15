@@ -1418,7 +1418,7 @@ export class SessionService {
   /** #178: queues `prompts` for `id` in order; they are sent as its turns end. */
   enqueuePrompts(id: string, prompts: readonly QueuedPrompt[]): void {
     this.requireTopLevel(id, 'Editing the queue');
-    for (const p of prompts) this.options.store.enqueuePrompt(id, p.text, p.attachments);
+    for (const p of prompts) this.options.store.enqueuePrompt(id, p.text, p.attachments, p.title);
   }
 
   /** Whether `text` is a `/clear` that would start a session in `node`'s place (#178). */

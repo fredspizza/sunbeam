@@ -428,6 +428,29 @@ suite('Steering and async questions (#84)', () => {
       'm2:Fix review finding',
       'm3:-',
     ]);
+    // A whole message must be the text sent: a steer that only starts it is not named (review).
+    store.expectTitle('root', 'Review', 'Review all changes');
+    store.apply('root', [user('st', 'Review')]);
+    store.apply('root', [user('real', 'Review all changes')]);
+    assert.deepEqual(titles().slice(-2), ['st:-', 'real:Review']);
+    // A first chunk names provisionally: dropped (and re-armed) once the message grows away from the text sent.
+    const chunk = (messageId: string, text: string): InternalEvent => ({
+      type: 'MessageChunk',
+      role: 'user',
+      messageId,
+      text,
+    });
+    store.expectTitle('root', 'Review', 'Review all changes');
+    store.apply('root', [chunk('c1', 'Review'), chunk('c1', ' only the docs')]);
+    store.apply('root', [chunk('c2', 'Review all'), chunk('c2', ' changes')]);
+    assert.deepEqual(titles().slice(-2), ['c1:-', 'c2:Review']);
+    // The confirmed ID moves a provisional name to the right message.
+    store.expectTitle('root', 'Review', 'Review all changes');
+    store.apply('root', [chunk('c3', 'Review')]);
+    store.apply('root', [user('c4', 'Review all changes')]);
+    store.nameMessage('root', 'c4', 'Review');
+    assert.deepEqual(titles().slice(-2), ['c3:-', 'c4:Review']);
+    store.expectTitle('root', undefined);
     // A first chunk matches the start of the text sent.
     store.expectTitle('root', 'Review', 'Review the branch');
     store.apply('root', [{ type: 'MessageChunk', role: 'user', messageId: 'm4', text: 'Review ' }]);

@@ -335,13 +335,21 @@ suite('SessionService against the mock agent', function () {
     const session = await r.service.startSession('mock', dir);
     r.store.enqueuePrompt(session.id, 'one', []);
     r.store.enqueuePrompt(session.id, '/reset', []);
-    r.store.enqueuePrompt(session.id, 'two', []);
+    r.store.enqueuePrompt(session.id, 'two', [], 'Review');
     const taken = r.service.takeQueuedPrompts(session.id);
     assert.deepEqual(
       taken.map((q) => q.text),
       ['one', 'two'],
     );
     assert.equal(r.store.getSession(session.id)?.queuedPrompts.length, 0);
+    // Handed to the replacement, generated prompts keep their name (#231).
+    r.store.setPromptInFlight(session.id, true);
+    r.service.enqueuePrompts(session.id, taken);
+    assert.deepEqual(
+      r.store.getSession(session.id)?.queuedPrompts.map((q) => `${q.text}:${q.title ?? '-'}`),
+      ['one:-', 'two:Review'],
+    );
+    r.store.restoreQueue(session.id);
   });
 
   test('#180: handOff moves the queue and later input to the replacement, held until released', async () => {

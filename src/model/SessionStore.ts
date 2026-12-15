@@ -154,6 +154,11 @@ export class SessionStore {
   private readonly pendingTitles = new Map<string, { title: string; text: string }>();
   /** v2 user messages named by ID (#231) before they arrived (a steer response): name per message ID, per session. */
   private readonly titledIds = new Map<string, Map<string, string>>();
+  /**
+   * v2 user messages named from their first chunk (#231), until the turn's end confirms the ID: the message and
+   * the text sent. The name is dropped when the message stops matching or the confirmed ID is another one.
+   */
+  private readonly provisionalTitles = new Map<string, { item: MessageItem; text: string }>();
   /** Top-level sessions whose history is being replayed (`session/load`, v2 resume with replay). */
   private readonly replaying = new Set<string>();
   /**
@@ -406,6 +411,7 @@ export class SessionStore {
     this.steeredIds.delete(id);
     this.pendingTitles.delete(id);
     this.titledIds.delete(id);
+    this.provisionalTitles.delete(id);
     // A restarted session starts with no modified files and no current plan, whatever the mode (#41, #43).
     s.modifiedFiles.clear();
     this.trackers.delete(id);
@@ -821,16 +827,18 @@ export class SessionStore {
               ...shiftFileOffsets(e.attachments, target.text.length),
             ];
           target.text += e.text;
+          this.checkProvisionalTitle(id, target);
         } else {
-          this.pushTranscript(node, {
+          const item: MessageItem = {
             kind: 'message',
             role: e.role,
             ...(e.messageId ? { messageId: e.messageId } : {}),
             text: e.text,
             ...(e.attachments ? { attachments: e.attachments } : {}),
             ...(this.takeSteered(id, e.role, e.messageId) ? { steered: true } : {}),
-            ...this.takeTitle(id, e.role, e.messageId, e.text),
-          });
+          };
+          this.nameNewMessage(id, item, false);
+          this.pushTranscript(node, item);
         }
         this.changed(id, 'transcript');
         return;
@@ -843,16 +851,19 @@ export class SessionStore {
           target.attachments = e.attachments;
           if (steered) target.steered = true;
           if (e.title) target.title = e.title;
+          else this.checkProvisionalTitle(id, target);
         } else {
-          this.pushTranscript(node, {
+          const item: MessageItem = {
             kind: 'message',
             role: e.role,
             messageId: e.messageId,
             text: e.text,
             ...(e.attachments ? { attachments: e.attachments } : {}),
             ...(steered ? { steered: true } : {}),
-            ...(e.title ? { title: e.title } : this.takeTitle(id, e.role, e.messageId, e.text)),
-          });
+            ...(e.title ? { title: e.title } : {}),
+          };
+          if (!e.title) this.nameNewMessage(id, item, true);
+          this.pushTranscript(node, item);
         }
         this.changed(id, 'transcript');
         return;
@@ -1119,21 +1130,31 @@ export class SessionStore {
   }
 
   /**
-   * Names the v2 user message that reports the prompt `text` just sent (#231): the next new live user message whose
-   * text matches it. `undefined` drops a name no message took (the turn ended).
+   * Names the v2 user message that reports the prompt `text` just sent (#231): the next new live user message with
+   * that text (a chunk: a start of it, provisionally). `undefined` drops a name no message took (the turn ended).
    */
   expectTitle(id: string, title: string | undefined, text = ''): void {
+    this.provisionalTitles.delete(id);
     if (title) this.pendingTitles.set(id, { title, text });
     else this.pendingTitles.delete(id);
   }
 
   /**
    * Names a v2 user message by its ID (#231), once the agent reports the ID (a steer response, a turn's end). A
-   * message not seen yet is named when it arrives.
+   * message not seen yet is named when it arrives. A message another one named provisionally under this name
+   * loses it.
    */
   nameMessage(id: string, messageId: string, title: string): void {
     const node = this.nodes.get(id);
     if (!node) return;
+    const provisional = this.provisionalTitles.get(id);
+    if (provisional?.item.title === title) {
+      this.provisionalTitles.delete(id);
+      if (provisional.item.messageId !== messageId) {
+        delete provisional.item.title;
+        this.changed(id, 'transcript');
+      }
+    }
     const target = this.findMessage(node, 'user', messageId, false);
     if (!target) {
       let titles = this.titledIds.get(id);
@@ -1147,27 +1168,42 @@ export class SessionStore {
   }
 
   /**
-   * The name (#231) for a new live user message: the one given to its ID, else the pending prompt's when the
-   * message's text matches the text sent (a chunk: a start of it). Replayed history never takes one.
+   * Names a new live user message (#231): by its ID when one was given, else the pending prompt's name when the
+   * message is the text sent. `whole`: the message's full text (an upsert), which must equal it; a first chunk
+   * need only start it, and is named provisionally. Replayed history is never named.
    */
-  private takeTitle(
-    id: string,
-    role: string,
-    messageId: string | undefined,
-    text: string,
-  ): { title?: string } {
-    if (role !== 'user' || this.replaying.has(id)) return {};
-    const titles = messageId ? this.titledIds.get(id) : undefined;
-    const byId = messageId ? titles?.get(messageId) : undefined;
-    if (titles && messageId && byId !== undefined) {
-      titles.delete(messageId);
+  private nameNewMessage(id: string, item: MessageItem, whole: boolean): void {
+    if (item.role !== 'user' || this.replaying.has(id)) return;
+    const titles = item.messageId ? this.titledIds.get(id) : undefined;
+    const byId = item.messageId ? titles?.get(item.messageId) : undefined;
+    if (titles && item.messageId && byId !== undefined) {
+      titles.delete(item.messageId);
       if (!titles.size) this.titledIds.delete(id);
-      return { title: byId };
+      item.title = byId;
+      return;
     }
     const pending = this.pendingTitles.get(id);
-    if (!pending || !sameUserText(pending.text, text)) return {};
+    if (!pending) return;
+    const sent = pending.text.trim();
+    const got = item.text.trim();
+    if (whole ? got !== sent : !got || !sent.startsWith(got)) return;
     this.pendingTitles.delete(id);
-    return { title: pending.title };
+    item.title = pending.title;
+    if (!whole) this.provisionalTitles.set(id, { item, text: sent });
+  }
+
+  /**
+   * A provisionally named message (#231) that grew or changed away from the text sent loses the name, which waits
+   * for the next message again.
+   */
+  private checkProvisionalTitle(id: string, target: MessageItem): void {
+    const provisional = this.provisionalTitles.get(id);
+    if (provisional?.item !== target) return;
+    if (provisional.text.startsWith(target.text.trim())) return;
+    this.provisionalTitles.delete(id);
+    if (target.title && !this.pendingTitles.has(id))
+      this.pendingTitles.set(id, { title: target.title, text: provisional.text });
+    delete target.title;
   }
 
   private takeSteered(id: string, role: string, messageId: string | undefined): boolean {
@@ -1498,14 +1534,4 @@ function mergeToolCall(prev: ToolCall | undefined, toolCallId: string, p: ToolCa
   return Object.fromEntries(
     Object.entries(tc).filter(([, v]) => v !== undefined),
   ) as unknown as ToolCall;
-}
-
-/**
- * Whether a reported user message (or its first chunk) is the prompt sent (#231): one text starts with the other,
- * ignoring surrounding white space. An empty message matches nothing.
- */
-function sameUserText(sent: string, reported: string): boolean {
-  const a = sent.trim();
-  const b = reported.trim();
-  return b !== '' && (a.startsWith(b) || b.startsWith(a));
 }
