@@ -146,3 +146,34 @@ export function shownArgs(values: readonly string[]): string[] {
       : redactSecrets(v);
   });
 }
+
+/**
+ * Secret problems of a raw preset; values unchanged from `before` (the settings now) are not checked. Used by
+ * `set_start_preset` and Manage Presets (#237).
+ */
+export function presetSecrets(
+  raw: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>> | undefined,
+): string[] {
+  const commandTexts = (r: Readonly<Record<string, unknown>> | undefined) => {
+    const list = r?.['startupCommands'];
+    return Array.isArray(list)
+      ? list.map((c: unknown) => {
+          if (typeof c === 'string') return c;
+          const text: unknown =
+            typeof c === 'object' && c !== null
+              ? (c as Record<string, unknown>)['text']
+              : undefined;
+          return typeof text === 'string' ? text : undefined;
+        })
+      : [];
+  };
+  const old = commandTexts(before);
+  return [
+    ...presetJsonProblems('configOptions', raw['configOptions'], before?.['configOptions']),
+    ...presetJsonProblems('meta', raw['meta'], before?.['meta']),
+    ...commandTexts(raw).flatMap((text, i) =>
+      textProblems(`startupCommands[${i}]`, text, old[i], false),
+    ),
+  ];
+}

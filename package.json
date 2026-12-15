@@ -49,6 +49,12 @@
         "icon": "$(server-process)"
       },
       {
+        "command": "sunbeam.managePresets",
+        "title": "Manage Presets",
+        "category": "Sunbeam",
+        "icon": "$(settings)"
+      },
+      {
         "command": "sunbeam.showProtocolLog",
         "title": "Show Protocol Log",
         "category": "Sunbeam"
@@ -914,6 +920,11 @@
           "command": "sunbeam.manageHarnesses",
           "when": "view == sunbeam.sessions",
           "group": "4_harnesses@1"
+        },
+        {
+          "command": "sunbeam.managePresets",
+          "when": "view == sunbeam.sessions",
+          "group": "4_harnesses@2"
         },
         {
           "command": "sunbeam.prompts.add",
@@ -1838,6 +1849,65 @@
           "minimum": 100,
           "maximum": 2000,
           "description": "Two clicks on the same session within this many milliseconds open its chat (double click)."
+        },
+        "sunbeam.defaultPreset": {
+          "scope": "application",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "description": "Harness ID."
+                },
+                "preset": {
+                  "type": "string",
+                  "description": "Start preset ID. Leave out for the harness defaults only."
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "markdownDescription": "The harness and start preset New Session opens with (set in **Manage Presets**). When the harness is removed or disabled, New Session starts with the most recently used harness; when the preset is gone, with the harness's default preset."
+        },
+        "sunbeam.harnessDefaultPresets": {
+          "scope": "application",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "markdownDescription": "The start preset New Session selects when you choose a harness: harness ID → preset ID (set in **Manage Presets**). A harness without one starts with its defaults only."
+        },
+        "sunbeam.reviewPresets": {
+          "scope": "application",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "description": "Harness ID."
+              },
+              "preset": {
+                "type": "string",
+                "description": "Start preset ID. Leave out for the harness defaults only."
+              }
+            },
+            "required": [
+              "harness"
+            ],
+            "additionalProperties": false
+          },
+          "default": [],
+          "markdownDescription": "The harnesses and start presets code reviews run on: **Run With…** lists them first, and runs on it straight away when there is only one (set in **Manage Presets**). Entries whose harness or preset is gone are skipped."
         },
         "sunbeam.modifiedFiles.defaultView": {
           "type": "string",
