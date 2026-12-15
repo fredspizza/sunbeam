@@ -19,6 +19,8 @@ import {
   PREVIEW_CHAT_MAX_CHARS,
   PREVIEW_ITEM_MAX_CHARS,
   PREVIEW_TEXT_MAX_BYTES,
+  HTML_PREVIEW_MAX_IMAGES,
+  htmlImageSources,
   PreviewBudget,
   previewKind,
   safeFileName,
@@ -87,6 +89,11 @@ function facts(
     markChecked: (p) => checked?.add(p),
     thumbnail: (p) => thumbs[p],
   };
+}
+
+/** The image keys a chat sends first for one `send_file` card. */
+function chatImageKeysOfCard(card: FileCardView): string[] {
+  return chatImageKeys([{ kind: 'files', id: 'f', files: [card] }]);
 }
 
 suite('File cards (#187)', () => {
@@ -725,8 +732,11 @@ suite('File cards (#187)', () => {
     assert.equal(previewKind('main.ts', undefined), 'text');
     assert.equal(previewKind('run.log', undefined), 'text');
     assert.equal(previewKind('data', 'application/json'), 'text');
-    assert.equal(previewKind('page.html', undefined), undefined, 'HTML is #243');
-    assert.equal(previewKind('logo.svg', undefined), undefined);
+    assert.equal(previewKind('page.html', undefined), 'html', '#243');
+    assert.equal(previewKind('page.HTM', undefined), 'html');
+    assert.equal(previewKind('page', 'text/html'), 'html');
+    assert.equal(previewKind('logo.svg', undefined), undefined, 'SVG is not part of #243');
+    assert.equal(previewKind('logo', 'image/svg+xml'), undefined);
     assert.equal(previewKind('report.pdf', undefined), undefined, 'PDF is #242');
     assert.equal(previewKind('bundle.zip', undefined), undefined);
     // Secret-bearing files keep only the card (#241 review), whatever their MIME type.
@@ -822,6 +832,99 @@ suite('File cards (#187)', () => {
     const pdf = fileCard(ctx(true, facts({ [PDF]: 10 })), link(PDF), 0);
     assert.equal(pdf.preview, undefined);
     assert.equal(pdf.text, undefined);
+  });
+
+  test('send_file HTML previews (#243): the text, and local images inside the folders by src', () => {
+    assert.deepEqual(
+      htmlImageSources(
+        `<IMG alt=x SRC="chart.png"><img src='img/a&amp;b.png'><img src=c.gif>
+         <img src="chart.png"><img src="https://x.test/r.png"><img src="//x.test/r.png">
+         <img src="data:image/png;base64,AA"><img src="/abs.png"><img src="file:///etc/x.png">
+         <img alt="no src"><img src="">`,
+      ),
+      ['chart.png', 'img/a&b.png', 'c.gif'],
+      'relative sources only, decoded, without repeats',
+    );
+
+    const HTML = abs('repo', 'out', 'page.html');
+    const CHART = abs('repo', 'out', 'chart.png');
+    const SUB = abs('repo', 'out', 'img', 'a b.png');
+    const UP = abs('repo', 'logo.png');
+    const AWAY = abs('elsewhere', 'x.png');
+    const BIG = abs('repo', 'out', 'big.png');
+    const relAway = path.relative(path.dirname(HTML), AWAY).split(path.sep).join('/');
+    const html = [
+      '<img src="chart.png?v=1">',
+      '<img src="img/a%20b.png">',
+      '<img src="../logo.png">',
+      `<img src="${relAway}">`,
+      '<img src="big.png">',
+      '<img src="notes.txt">',
+      '<img src="https://x.test/r.png">',
+    ].join('');
+    const link = fileSource({ type: 'resource_link', uri: fileUri(HTML), name: 'page.html' })!;
+    const sizes = {
+      [HTML]: html.length,
+      [CHART]: 30,
+      [SUB]: 30,
+      [UP]: 30,
+      [AWAY]: 30,
+      [BIG]: 5000,
+    };
+    const thumbs = { [CHART]: 'k1', [SUB]: 'k2', [UP]: 'k3', [AWAY]: 'k4', [BIG]: 'k5' };
+    const stats: string[] = [];
+    const ctx = (budget?: PreviewBudget): Parameters<typeof fileCard>[0] => ({
+      roots: [abs('repo')],
+      limitBytes: 1000,
+      facts: facts(sizes, thumbs, undefined, stats, { [HTML]: { text: html, truncated: false } }),
+      preview: true,
+      ...(budget ? { budget } : {}),
+    });
+    const card = fileCard(ctx(), link, 0);
+    assert.equal(card.preview, 'html');
+    assert.equal(card.text, html);
+    assert.deepEqual(
+      card.htmlImages,
+      { 'chart.png?v=1': 'k1', 'img/a%20b.png': 'k2', '../logo.png': 'k3' },
+      'inside the folders and within the limit only',
+    );
+    assert.ok(!stats.includes(AWAY), 'nothing outside the folders is looked at');
+    assert.deepEqual(chatImageKeysOfCard(card), ['k1', 'k2', 'k3'], 'their data is sent');
+
+    // Images take from the preview budget after the text; once one does not fit, the rest show as missing.
+    const tight = fileCard(ctx(new PreviewBudget(html.length + 40 + 40)), link, 0);
+    assert.deepEqual(tight.htmlImages, { 'chart.png?v=1': 'k1', 'img/a%20b.png': 'k2' });
+    assert.equal(fileCard(ctx(new PreviewBudget(html.length)), link, 0).htmlImages, undefined);
+
+    // At most HTML_PREVIEW_MAX_IMAGES images.
+    const many = Array.from({ length: HTML_PREVIEW_MAX_IMAGES + 4 }, (_, i) => `i${String(i)}.png`);
+    const manyHtml = many.map((src) => `<img src="${src}">`).join('');
+    const manyFacts = facts(
+      {
+        [HTML]: manyHtml.length,
+        ...Object.fromEntries(many.map((m) => [abs('repo', 'out', m), 4])),
+      },
+      Object.fromEntries(many.map((m) => [abs('repo', 'out', m), m])),
+      undefined,
+      [],
+      { [HTML]: { text: manyHtml, truncated: false } },
+    );
+    const capped = fileCard(
+      { roots: [abs('repo')], limitBytes: 1000, facts: manyFacts, preview: true },
+      link,
+      0,
+    );
+    assert.equal(Object.keys(capped.htmlImages ?? {}).length, HTML_PREVIEW_MAX_IMAGES);
+
+    // Embedded HTML is previewed without images (nothing to resolve them against).
+    const embedded = fileCard(
+      { roots: [abs('repo')], limitBytes: 1000, preview: true },
+      { kind: 'embedded', name: 'page.html', mimeType: 'text/html', text: '<img src="chart.png">' },
+      0,
+    );
+    assert.equal(embedded.preview, 'html');
+    assert.equal(embedded.text, '<img src="chart.png">');
+    assert.equal(embedded.htmlImages, undefined);
   });
 
   test('send_file items preview their files; tool call cards do not (#241)', () => {

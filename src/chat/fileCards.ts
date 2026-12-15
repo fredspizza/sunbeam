@@ -260,8 +260,10 @@ function isMarkdown(name: string, mimeType: string | undefined): boolean {
 
 /** Plain text files besides code and Markdown that `send_file` previews show (#241). */
 const PLAIN_TEXT = /\.(txt|text|log|csv|tsv|diff|patch|ini|cfg|conf|properties)$/i;
-/** HTML and SVG are not previewed as text: a safe rendered preview is #243. */
-const NOT_PREVIEWED = /\.(html?|svg)$/i;
+/** HTML files get a sanitized rendered preview (#243). */
+const HTML = /\.html?$/i;
+/** SVG is not previewed as text or rendered (left out of #243). */
+const NOT_PREVIEWED = /\.svg$/i;
 /**
  * Files that usually hold secrets keep only the card, so nothing shows on screen without a click (#241 review):
  * `.env` and `*.env*`, `.envrc`, package-manager and netrc credentials, `credentials*`, keys and certificates.
@@ -315,8 +317,8 @@ export function previewKind(
 ): FilePreviewKind | undefined {
   if (imageType(name, mimeType)) return 'image';
   if (isSecretFile(name)) return undefined;
-  if (NOT_PREVIEWED.test(name) || mimeType === 'text/html' || mimeType === 'image/svg+xml')
-    return undefined;
+  if (HTML.test(name) || mimeType === 'text/html') return 'html';
+  if (NOT_PREVIEWED.test(name) || mimeType === 'image/svg+xml') return undefined;
   if (isMarkdown(name, mimeType)) return 'markdown';
   if (
     CODE.test(name) ||
@@ -462,7 +464,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const bytes = stat?.bytes ?? source.bytes;
       const type = imageType(source.name, source.mimeType);
       const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
-      const textual = preview === 'markdown' || preview === 'text';
+      const textual = preview === 'markdown' || preview === 'text' || preview === 'html';
       // Flagged only when inline content is what the limit withholds (#211): an image (or, on a `send_file` card, a
       // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline.
       const tooLarge =
@@ -484,6 +486,8 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const allowed =
         wanted && (ctx.budget?.take(Math.min(stat.bytes, PREVIEW_TEXT_MAX_BYTES)) ?? true);
       const content = allowed ? ctx.facts?.text(source.path, ctx.roots, ctx.limitBytes) : undefined;
+      const htmlImages =
+        preview === 'html' && content ? localHtmlImages(ctx, source.path, content.text) : undefined;
       return {
         ...base,
         detail: pathDetail(source.path, ctx.roots),
@@ -497,6 +501,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(content ? { text: content.text } : {}),
         ...(content?.truncated ? { truncated: true } : {}),
         ...(wanted && !allowed ? { previewOmitted: true } : {}),
+        ...(htmlImages ? { htmlImages } : {}),
       };
     }
     case 'embedded': {
@@ -538,6 +543,79 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       };
     }
   }
+}
+
+/** The most local images one HTML preview shows (#243); later ones show as missing. */
+export const HTML_PREVIEW_MAX_IMAGES = 16;
+
+const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' };
+
+/** Decodes the character references an attribute value may hold, as the browser does when it parses it. */
+function decodeAttribute(value: string): string {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
+    if (ref.startsWith('#')) {
+      const code =
+        ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : Number(ref.slice(1));
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return ENTITIES[ref.toLowerCase()] ?? whole;
+  });
+}
+
+/**
+ * The `src` values of an HTML text's `<img>` elements that name a relative local file, decoded as the webview reads
+ * them (`getAttribute`), in order and without repeats. URLs with a scheme (`http:`, `data:`, `file:`, …), protocol
+ * relative (`//host`) and root-relative (`/x`) ones are left out: the preview never loads them (#243).
+ */
+export function htmlImageSources(html: string): string[] {
+  const found = new Set<string>();
+  const tag = /<img\b[^>]*>/gi;
+  for (const [img] of html.matchAll(tag)) {
+    const m = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(img);
+    if (!m) continue;
+    const src = decodeAttribute((m[1] ?? m[2] ?? m[3] ?? '').trim());
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('\\'))
+      continue;
+    found.add(src);
+  }
+  return [...found];
+}
+
+/** The local file a relative image `src` names, next to the HTML file; undefined when it cannot be decoded. */
+function imagePath(htmlFile: string, src: string): string | undefined {
+  const bare = src.replace(/[?#].*$/, '');
+  try {
+    return path.resolve(path.dirname(htmlFile), decodeURIComponent(bare));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The images an HTML preview shows (#243): its relative `<img>` sources that are image files inside the session's
+ * folders, within the limit, by `src` → image key. Their data is taken from the preview budget like the text; once
+ * one does not fit (or past `HTML_PREVIEW_MAX_IMAGES`), the rest show as missing. Undefined when there are none.
+ */
+function localHtmlImages(
+  ctx: FileCardContext,
+  htmlFile: string,
+  html: string,
+): Record<string, string> | undefined {
+  const images: Record<string, string> = {};
+  let shown = 0;
+  for (const src of htmlImageSources(html)) {
+    if (shown >= HTML_PREVIEW_MAX_IMAGES) break;
+    const file = imagePath(htmlFile, src);
+    if (!file || !imageMimeForName(file) || !isWithinRoots(file, ctx.roots)) continue;
+    const stat = ctx.facts?.stat(file);
+    if (!stat || base64Length(stat.bytes) > ctx.limitBytes) continue;
+    const key = ctx.facts?.thumbnail(file, ctx.roots, ctx.limitBytes);
+    if (!key) continue;
+    if (ctx.budget && !ctx.budget.take(base64Length(stat.bytes))) break;
+    images[src] = key;
+    shown++;
+  }
+  return shown ? images : undefined;
 }
 
 /** Stat results are re-checked after this long, missing files sooner. */

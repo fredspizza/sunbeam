@@ -285,6 +285,11 @@ export interface FileCardView {
   /** `text` is the start of a larger file (`PREVIEW_TEXT_MAX_BYTES`, #241). */
   truncated?: boolean | undefined;
   /**
+   * An HTML preview's local images (#243): `<img src>` as written → image key. Images not listed are not shown
+   * (remote, outside the session's folders, over the limit or budget).
+   */
+  htmlImages?: Record<string, string> | undefined;
+  /**
    * A preview whose text was left out (#241 review): its item or chat already carries as much preview text as it
    * may (`PREVIEW_ITEM_MAX_CHARS`, `PREVIEW_CHAT_MAX_CHARS`).
    */
@@ -292,7 +297,7 @@ export interface FileCardView {
 }
 
 /** How a `send_file` card shows its content (#241). */
-export type FilePreviewKind = 'image' | 'markdown' | 'text';
+export type FilePreviewKind = 'image' | 'markdown' | 'text' | 'html';
 
 /** A file in an agent message (#187), shown at character `at` of its text. */
 export interface MessageFile {
@@ -572,12 +577,18 @@ export interface RenderedFileCard {
   /** The `data-action` of each action button, e.g. `file-preview`. */
   actions: string[];
   thumbnail: boolean;
-  /** A `send_file` preview (#241): `image`, `markdown` or `text`; absent without one. */
+  /** A `send_file` preview (#241): `image`, `markdown`, `text` or `html` (#243); absent without one. */
   preview?: string | undefined;
   /** The preview's text as shown (Markdown rendered, text cut to its first lines while collapsed). */
   previewText?: string | undefined;
   /** Whether the preview offers Show more / Show less. */
   previewMore?: boolean | undefined;
+  /** An HTML preview's rendered markup (#243): its root element in the shadow root. */
+  previewHtml?: string | undefined;
+  /** An HTML preview root's computed text color (#243): whether the page's styles applied. */
+  previewColor?: string | undefined;
+  /** An HTML preview's host keeps the chat's clipping whatever the page's CSS says (#243). */
+  previewContained?: boolean | undefined;
 }
 
 export interface RenderedImages {

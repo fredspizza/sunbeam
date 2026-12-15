@@ -305,9 +305,13 @@ export function fileCardSource(
   return undefined;
 }
 
-/** Thumbnail image keys of file cards (#187). */
+/** Thumbnail image keys of file cards (#187) and their HTML previews' images (#243). */
 function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
-  return cards.flatMap((c) => (c?.image?.key ? [c.image.key] : []));
+  return cards.flatMap((c) => [
+    ...(c?.image?.key ? [c.image.key] : []),
+    // An HTML preview's local images (#243).
+    ...Object.values(c?.htmlImages ?? {}),
+  ]);
 }
 
 /** Image keys the items show (#59), so their data can be sent first. */
