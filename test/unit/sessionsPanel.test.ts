@@ -220,6 +220,21 @@ suite('session presentation', () => {
       ],
     });
     assert.equal(sessionDescription(s, 'Codex'), 'Codex · Opus (Anthropic)', 'the slowest choice');
+    const onOff = (currentValue: string) => {
+      speed({
+        id: 'fast',
+        type: 'select',
+        currentValue,
+        options: [
+          { value: 'off', name: 'Off' },
+          { value: 'on', name: 'On' },
+        ],
+      });
+    };
+    onOff('off');
+    assert.equal(sessionDescription(s, 'Claude'), 'Claude · Opus (Anthropic)', 'select off');
+    onOff('on');
+    assert.equal(sessionDescription(s, 'Claude'), 'Claude · Opus (Anthropic) · Fast', 'select on');
     speed({ id: 'fast', type: 'boolean', currentValue: false });
     assert.equal(sessionDescription(s, 'Claude'), 'Claude · Opus (Anthropic)', 'boolean off');
     speed({ id: 'fast', type: 'boolean', currentValue: true });

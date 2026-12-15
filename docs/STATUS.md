@@ -83,8 +83,15 @@ above are deliberate policy, not suppressions.
   started afterwards (off hides the chips at once). The v1 driver uses the stable SDK, which does not know the
   variant: it comes through the unknown-update path (an info log line per update), which already passes it to the
   adapter. Suggestions are composer text: `resource_link` blocks become Markdown file links, as sent prompts are
-  written. Blank and duplicate suggestions are dropped. The webview hides the chips right after Send, before the
-  host's next update.
+  written. Blank and duplicate suggestions are dropped. The webview hides the chips right after Send, until the host
+  sends a different list.
+- Deviation from the draft: the draft keeps the latest list until the agent sends another. Sunbeam drops it when a
+  turn starts (also one the agent starts) and on reconnect: the list answers the turn before, and an agent that sends
+  no new list (or `[]` only on the next prompt) would otherwise leave stale chips. A prompt that fails at once loses
+  them.
+- Review fixes: the one-click toggle applies only to the header's boolean Speed option (any other id goes through
+  `sunbeam.changeSetting`); a select speed of `on` shows as `Fast`; a locked composer (#180 reset) hides the chips
+  and ignores clicks on them.
 - Out of scope, moved to #253: session goals (`/goal`) and Codex's suggestions. Both are sent only to JetBrains AIR
   clients (`clientCapabilities._meta.jetbrains.air`), and Sunbeam does not claim to be one.
 

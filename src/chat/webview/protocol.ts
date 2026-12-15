@@ -116,6 +116,8 @@ interface ChatComposer {
    * connected, and when `sunbeam.chat.promptSuggestions` is on. Clicking one fills the input.
    */
   promptSuggestions: string[];
+  /** #88: changes with every suggestion update the agent sends (also a list identical to the last). */
+  promptSuggestionsSeq: number;
 }
 
 export interface QueuedPromptView {

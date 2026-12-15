@@ -409,6 +409,8 @@ export class SessionStore {
     s.promptInFlight = false;
     s.reportedState = undefined;
     s.turnStart = undefined;
+    // #88: they answered the old connection's last turn; replayed ones are ignored, so none come back.
+    s.promptSuggestions = undefined;
     this.echoes.delete(id);
     this.steeredIds.delete(id);
     this.pendingTitles.delete(id);
@@ -435,7 +437,17 @@ export class SessionStore {
       this.replaying.add(id);
     }
     this.recompute(id);
-    this.changed(id, 'transcript', 'toolCalls', 'plans', 'files', 'subagents', 'pending', 'state');
+    this.changed(
+      id,
+      'transcript',
+      'toolCalls',
+      'plans',
+      'files',
+      'subagents',
+      'pending',
+      'state',
+      'suggestions',
+    );
   }
 
   /**
@@ -1093,6 +1105,7 @@ export class SessionStore {
         // Agents should not replay them; any that arrive with history are stale (#88).
         if (this.isReplayingTree(id)) return;
         node.promptSuggestions = e.suggestions.length ? e.suggestions : undefined;
+        node.promptSuggestionsSeq = (node.promptSuggestionsSeq ?? 0) + 1;
         this.changed(id, 'suggestions');
         return;
       case 'ReplayComplete':

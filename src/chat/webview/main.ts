@@ -879,6 +879,7 @@ function lockComposer(): void {
     button.disabled = true;
   if (!stopMode()) sendButton.disabled = true;
   renderQueue(view?.composer.queued ?? [], false);
+  promptChips.hidden = true;
 }
 
 /**
@@ -935,10 +936,19 @@ function setInput(text: string, onlyIfEmpty: boolean): void {
   reportRendered();
 }
 
+/**
+ * #88: the suggestion update (`promptSuggestionsSeq`) a sent prompt answered. Its chips stay hidden until the agent
+ * sends another update: views that arrive meanwhile (the attachments reset, a slash-command fallback) still carry it.
+ */
+let sentSuggestions: number | undefined;
+
 /** #88: suggestion chips, shown while the input is empty; picking one fills it, the user edits or sends it. */
 function renderPromptSuggestions(): void {
   const list = view?.composer.promptSuggestions ?? [];
-  promptChips.hidden = list.length === 0 || input.disabled || input.value.trim() !== '';
+  const seq = view?.composer.promptSuggestionsSeq ?? 0;
+  if (sentSuggestions !== undefined && sentSuggestions !== seq) sentSuggestions = undefined;
+  promptChips.hidden =
+    list.length === 0 || seq === sentSuggestions || input.disabled || input.value.trim() !== '';
   renderKeyed(promptChips, JSON.stringify(list), () =>
     list.map((text) => {
       const b = h(
@@ -948,6 +958,8 @@ function renderPromptSuggestions(): void {
         h('span', { class: 'prompt-suggestion-text' }, text),
       );
       b.addEventListener('click', () => {
+        // A locked composer (#180 reset) takes no text.
+        if (input.disabled) return;
         setInput(text, false);
         input.focus();
         input.setSelectionRange(text.length, text.length);
@@ -1029,9 +1041,10 @@ function send(steer = false): void {
     attachmentIds: attachments.map((a) => a.id),
     ...(steer ? { steer: true } : {}),
   });
+  // #88: the sent prompt answers them; hidden until the agent's next list (or none). Before clearing the input,
+  // which renders them.
+  sentSuggestions = view.composer.promptSuggestionsSeq;
   clearInput();
-  // #88: the sent prompt answers them; the next update brings the agent's new list (or none).
-  promptChips.hidden = true;
 }
 
 function clearInput(): void {
@@ -1807,7 +1820,7 @@ function renderedComposer(): RenderedComposer {
     endAtRight: lastTool ? sendBox.left > lastTool.right && sendBox.right >= box.right - 1 : false,
     // Buttons beside the input, outside the row, the queue and the attachment chips.
     others: [...composer.querySelectorAll('button')].filter(
-      (b) => !b.closest('.button-row, .queue, .attachments, .suggest'),
+      (b) => !b.closest('.button-row, .queue, .attachments, .suggest, .prompt-suggestions'),
     ).length,
   };
 }

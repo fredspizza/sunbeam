@@ -563,6 +563,8 @@ export interface SessionData {
    * likely first. Not part of history: replayed updates are ignored and a new turn clears them.
    */
   promptSuggestions?: string[] | undefined;
+  /** #88: counts the agent's suggestion updates, so the chat can tell a resent identical list from the old one. */
+  promptSuggestionsSeq?: number | undefined;
   pendingRequests: PendingRequest[];
   /** Permission / elicitation requests of this node, pending and answered (by key). */
   interactions: Map<string, Interaction>;

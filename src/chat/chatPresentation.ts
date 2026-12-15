@@ -1390,6 +1390,7 @@ export function chatView(
         node.kind === 'session' && !temporary && !delegate && connected && !(inFlight || running)
           ? (node.promptSuggestions ?? [])
           : [],
+      promptSuggestionsSeq: node.promptSuggestionsSeq ?? 0,
     },
     pendingKeys: node.pendingRequests.map((r) => r.key),
   };

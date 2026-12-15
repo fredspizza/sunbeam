@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LinkService } from '../links/LinkService';
-import { nextMode } from '../model/config';
+import { getConfig, nextMode } from '../model/config';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
@@ -970,9 +970,10 @@ class ChatPanel implements vscode.Disposable {
         // Top-level sessions only; the host's command checks the option and the connection again.
         const session = deps.store.getSession(this.sessionId);
         if (!session) return;
-        // #88: a boolean (Claude Agent's Fast mode) flips with one click instead of an On/Off QuickPick.
-        const option = session.configOptions.find((o) => o.id === msg.optionId);
-        if (option?.type === 'boolean' && session.connected) {
+        // #88: the header's boolean Speed (Claude Agent's Fast mode) flips with one click instead of an On/Off
+        // QuickPick; any other option goes through the command and its checks.
+        const option = getConfig(session, 'speed')?.option;
+        if (option?.id === msg.optionId && option.type === 'boolean' && session.connected) {
           await deps.sessions.setConfig(this.sessionId, option.id, option.currentValue !== true);
           return;
         }

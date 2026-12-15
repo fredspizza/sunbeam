@@ -118,6 +118,19 @@ suite('Speed and prompt suggestions (integration)', function () {
       await waitFor(() => rendered(id)?.input === 'Review the diff', 10_000, 'filled');
       assert.deepEqual(rendered(id)?.promptSuggestions, [], 'hidden once the input has text');
       assert.equal(api.store.getSession(id)?.promptInFlight, false, 'not sent');
+      // Sending answers them: hidden at once (also through the attachments reset that follows Send), and the
+      // agent's next list shows again even when it is the same (#88 review).
+      const turns = api.store.getSession(id)!.promptSuggestionsSeq;
+      api.chat.testClick(id, '.send');
+      await waitFor(() => rendered(id)?.input === '', 10_000, 'sent');
+      assert.deepEqual(rendered(id)?.promptSuggestions, [], 'hidden after Send');
+      await waitFor(
+        () =>
+          (api.store.getSession(id)?.promptSuggestionsSeq ?? 0) > (turns ?? 0) &&
+          rendered(id)?.promptSuggestions.join('|') === SUGGESTIONS.join('|'),
+        10_000,
+        'the next list shows',
+      );
     });
   }
 
