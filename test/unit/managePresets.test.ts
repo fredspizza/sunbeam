@@ -18,6 +18,7 @@ import {
   withUserPresetMoved,
 } from '../../src/harness/presetSettings';
 import { type ConfigOption } from '../../src/model/types';
+import { moveTarget } from '../../src/chat/webview/presetOrder';
 import { AGENT_DEFAULTS_LABEL, presetSubtitle } from '../../src/views/presetsPresentation';
 
 const option = (
@@ -83,6 +84,28 @@ suite('Manage Presets (#237)', () => {
         ),
         'old',
       );
+    });
+  });
+
+  suite('drop position (#240 review)', () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    test('before the target, or after it (before the next one, the end when last)', () => {
+      assert.equal(moveTarget(ids, 'd', 'b', false), 'b');
+      assert.equal(moveTarget(ids, 'a', 'c', true), 'd');
+      assert.equal(moveTarget(ids, 'a', 'd', true), undefined);
+    });
+    test('a drop that keeps it where it is moves nothing', () => {
+      // Lower half of the row right above it, upper half of the row right below it.
+      assert.equal(moveTarget(ids, 'c', 'b', true), null);
+      assert.equal(moveTarget(ids, 'b', 'c', false), null);
+      assert.equal(moveTarget(ids, 'd', 'c', true), null);
+      assert.equal(moveTarget(ids, 'b', 'b', false), null);
+      assert.equal(moveTarget(ids, 'x', 'b', false), null);
+    });
+    test('the full order counts, also for presets a filter hides', () => {
+      // Only a and c shown: dropping a after c puts it after c, before d (not at the end).
+      assert.equal(moveTarget(ids, 'a', 'c', true), 'd');
+      assert.equal(moveTarget(ids, 'c', 'a', true), 'b');
     });
   });
 

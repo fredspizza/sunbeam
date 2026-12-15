@@ -92,6 +92,15 @@ suite('Manage Presets (integration, #237)', function () {
           args: plain.args,
           env: plain.env,
         },
+        {
+          id: 'mock-off',
+          displayName: 'Mock Off',
+          enabled: false,
+          command: plain.command,
+          args: plain.args,
+          env: plain.env,
+          presets: [{ id: 'p', label: 'Off preset' }],
+        },
       ],
       vscode.ConfigurationTarget.Global,
     );
@@ -152,9 +161,14 @@ suite('Manage Presets (integration, #237)', function () {
 
     // The filter narrows the list.
     type('input[name="filter"]', 'remote');
-    await until((x) => x.rows.length === 1 && x.rows[0]?.key === 'mock-presets/rc', 'filtered');
+    const filtered = await until(
+      (x) => x.rows.length === 1 && x.rows[0]?.key === 'mock-presets/rc',
+      'filtered',
+    );
+    assert.equal(filtered.rows[0]?.movable, false, 'no dragging while filtered (#240 review)');
     type('input[name="filter"]', '');
-    await until((x) => x.rows.length === 2, 'filter cleared');
+    const all = await until((x) => x.rows.length === 3, 'filter cleared');
+    assert.equal(row(all, 'mock-presets/rc')?.movable, true);
   });
 
   test('add a preset: settings from the probe, saved to the user list, stays selected', async () => {
@@ -182,7 +196,11 @@ suite('Manage Presets (integration, #237)', function () {
       'the new preset is selected',
     );
     assert.match(row(r, 'mock-presets/sonnet-fast')?.subtitle ?? '', /sonnet/i);
-    assert.equal(r.rows.at(-1)?.key, 'mock-presets/sonnet-fast', 'added at the end');
+    assert.equal(
+      r.rows.filter((x) => x.key.startsWith('mock-presets/')).at(-1)?.key,
+      'mock-presets/sonnet-fast',
+      'added at the end',
+    );
   });
 
   test('edit keeps the id, _meta and unknown keys; secret-looking commands are refused', async () => {
@@ -283,6 +301,21 @@ suite('Manage Presets (integration, #237)', function () {
       'list follows',
     );
     assert.equal(r.error, '');
+    // #240 review: dropped on the lower half of the row right above it, it stays where it is.
+    manager().test({
+      type: 'testDrag',
+      from: '.item[data-row="mock-presets/sonnet-fast"]',
+      to: '.item[data-row="mock-presets/rc"]',
+      after: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(
+      userPresets('mock-presets')
+        .map((p) => p.id)
+        .join(),
+      'keep,rc,sonnet-fast',
+      'not swapped',
+    );
   });
 
   test('designations: written to the settings; New Session and Run With… follow them', async () => {
@@ -356,7 +389,61 @@ suite('Manage Presets (integration, #237)', function () {
       'New Session filled in',
     );
     assert.equal(f.fields.harness.value, 'mock-presets');
+
+    // #240 review: an open New Session form is replaced only when the user agrees.
+    await form.set('harness', 'mock-other');
+    prompter.confirmAnswer = false;
+    click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+    await waitFor(() => prompter.confirms.length === 1, 5000, 'asked');
+    assert.match(prompter.confirms[0]!.message, /Replace the open New Session form/);
+    assert.equal(form.rendered()?.fields.harness.value, 'mock-other', 'kept');
+    prompter.confirmAnswer = true;
+    click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+    await form.until(
+      (x) => x.fields.harness.value === 'mock-presets' && x.fields.preset.value === 'rc',
+      'replaced',
+    );
     api.sessionsPanel.newSessionForms.dispose();
+  });
+
+  test('a disabled harness: its presets cannot be designated (#240 review)', async () => {
+    await open('mock-off/p', false);
+    // The checkbox is disabled; a message sent anyway is refused by the host.
+    type(`${E('mock-off/p')} input[name="use-default"]`, 'true');
+    await until((x) => x.error.includes('disabled'), 'refused');
+    assert.notDeepEqual(config().get('defaultPreset'), { harness: 'mock-off', preset: 'p' });
+    type(`${E('mock-off/p')} input[name="use-review"]`, 'true');
+    await waitFor(
+      () => manager().rendered()?.error.includes('disabled') === true,
+      5000,
+      'review refused',
+    );
+    assert.ok(
+      !(config().get<{ harness: string }[]>('reviewPresets') ?? []).some(
+        (r) => r.harness === 'mock-off',
+      ),
+    );
+  });
+
+  test('unsaved changes survive closing the panel (#240 review)', async () => {
+    await open('mock-presets/keep', false);
+    type(`${E('mock-presets/keep')} input[name="description"]`, 'Draft');
+    await waitFor(
+      () => manager().pendingDraft()?.values.description === 'Draft',
+      5000,
+      'draft kept by the host',
+    );
+    manager().closePanel();
+    await waitFor(() => !manager().isOpen(), 5000, 'closed');
+    await vscode.commands.executeCommand('sunbeam.managePresets');
+    const r = await until(
+      (x) => x.editing === 'mock-presets/keep' && x.dirty && x.values?.description === 'Draft',
+      'restored',
+    );
+    assert.equal(r.values?.label, 'Kept');
+    click(`${E('mock-presets/keep')} button[data-action="revert"]`);
+    await until((x) => !x.dirty, 'reverted');
+    await waitFor(() => manager().pendingDraft() === undefined, 5000, 'draft dropped');
   });
 
   test('delete asks first and clears the designations of the preset', async () => {

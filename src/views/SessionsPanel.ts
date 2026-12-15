@@ -721,8 +721,22 @@ export class SessionsPanel implements vscode.Disposable {
     );
   }
 
-  /** #240: the New Session form filled in with a harness and preset (Start Session in Manage Presets). */
+  /**
+   * #240: the New Session form filled in with a harness and preset (Start Session in Manage Presets). An open form
+   * (or one being built) is replaced only after the user agrees: it may hold a title, a prompt or a worktree.
+   */
   async newSessionWithPreset(harnessId: string, presetId: string | undefined): Promise<void> {
+    if (
+      this.newSessionForms.isOpen &&
+      !(await this.deps
+        .prompter()
+        .confirm(
+          'Replace the open New Session form?',
+          'It is filled in with this preset instead; what you entered there is lost.',
+          'Replace',
+        ))
+    )
+      return;
     await this.newSessionForms.open((plan) => this.submitPlan(plan), {
       harnessId,
       ...(presetId !== undefined ? { presetId } : {}),

@@ -109,6 +109,18 @@ export interface PresetForm {
   remoteControl: boolean;
 }
 
+/** #240 review: the open editor's unsaved changes, kept by the host when the panel closes. */
+export interface PresetDraft {
+  harness: string;
+  /** Undefined: a new preset. */
+  preset?: string | undefined;
+  /** The row's `version` the editor was built from (Save still refuses when the preset changed since). */
+  version: string;
+  values: PresetForm;
+  /** Settings the user picked (config id → value). */
+  edited: Record<string, string>;
+}
+
 export type PresetsHostMessage =
   | { type: 'state'; state: PresetsState; testMode: boolean }
   /** The settings fields for an open form (answer to `fields`). */
@@ -126,6 +138,8 @@ export type PresetsHostMessage =
   | { type: 'error'; message: string; form?: string | undefined }
   /** The form was saved; `preset`: its id (a new preset gets one), so the panel keeps it selected. */
   | { type: 'saved'; form: string; preset: string }
+  /** Unsaved changes from before the panel was closed: the editor opens with them. */
+  | { type: 'restoreDraft'; draft: PresetDraft }
   /** The answer to `leave` (#240): what to do with unsaved changes. */
   | { type: 'leave'; request: number; choice: 'save' | 'discard' | 'cancel' }
   /** Test mode only. */
@@ -159,6 +173,8 @@ export type PresetsWebviewMessage =
   | { type: 'move'; harness: string; preset: string; before?: string | undefined }
   /** Opens New Session filled in with the preset (#240); `preset` undefined: the harness defaults. */
   | { type: 'startSession'; harness: string; preset?: string | undefined }
+  /** The open editor's unsaved changes (undefined: none), so closing the panel does not lose them. */
+  | { type: 'draft'; draft?: PresetDraft | undefined }
   /** The open form has unsaved changes and the user picked something else (#240): ask Save / Discard / Cancel. */
   | { type: 'leave'; request: number; label: string }
   /** `ref` undefined: no global default. */
@@ -187,6 +203,8 @@ export interface RenderedPresets {
   editing: string;
   /** The open form has unsaved changes. */
   dirty: boolean;
+  /** The open form's values (without settings). */
+  values?: Omit<PresetForm, 'settings'> | undefined;
   /** Narrow layout: which pane shows (`both` when wide). */
   pane: 'both' | 'list' | 'editor';
   /** The open form's settings fields: config id → value. */

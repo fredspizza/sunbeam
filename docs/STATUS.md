@@ -627,9 +627,18 @@ starting sessions with it is future work.
   (Duplicate is out of scope, so the menu would hold one item). The harness's "harness defaults only" choice moved from
   a list row to the pickers ("Harness defaults" in the default, review and harness-default dropdowns). A conflict
   refusal now says to use Revert.
-- **Tests:** unit `managePresets.test.ts` (subtitle, reorder); integration `presetManager.test.ts` (9 tests: list,
-  filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top pickers, Start
-  Session, delete, conflicts and review fixes).
+- **Review fixes:** a drop on the lower half of the row right above a preset no longer swaps them (`moveTarget` in
+  `src/chat/webview/presetOrder.ts` works on the harness's full order and returns null for "stays where it is"); no
+  dragging while a filter is active; Start Session asks before replacing an open New Session form, and is off for a
+  disabled harness; designations of a disabled harness are refused by the host (`checkedRef(…, true)`) and their
+  checkboxes can only clear; a new preset stays selected when a state sent before its save arrives
+  (`awaitingSaved`); unsaved changes are reported to the host as a draft (`draft` / `restoreDraft`) and restored
+  when the panel opens again in the same window (a webview cannot veto closing); each harness is a `group` with a
+  `listbox` of only its presets.
+- **Tests:** unit `managePresets.test.ts` (subtitle, reorder, drop position); integration `presetManager.test.ts`
+  (11 tests: list, filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top
+  pickers, Start Session and its replace confirmation, disabled harness, restored draft, delete, conflicts and review
+  fixes).
 - **Not done:** the manual F5 check in the Extension Development Host (also outstanding for #237); the narrow layout is
   checked only in a headless browser screenshot.
 

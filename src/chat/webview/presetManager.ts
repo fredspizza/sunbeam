@@ -10,6 +10,7 @@ import { type SettingField } from '../../views/newSession/webview/protocol';
 import { h, icon, untitledButtons } from './dom';
 import {
   type PresetChoice,
+  type PresetDraft,
   type PresetForm,
   type PresetHarness,
   type PresetRefMessage,
@@ -20,6 +21,7 @@ import {
   type RenderedPresets,
   type StaleNote,
 } from './presetManagerProtocol';
+import { moveTarget } from './presetOrder';
 
 interface VsCodeApi {
   postMessage(message: PresetsWebviewMessage): void;
@@ -43,6 +45,8 @@ let filter = '';
 /** The selected preset; `preset` undefined: a new preset of `harness`. */
 let selection: { harness: string; preset: string | undefined } | undefined;
 let narrow = false;
+/** A new preset just saved under this key: kept selected until a state lists it (another state may come first). */
+let awaitingSaved: string | undefined;
 /** Narrow layout only: which pane shows. */
 let pane: 'list' | 'editor' = 'list';
 
@@ -109,9 +113,12 @@ function option(
   description: string,
   checked: boolean,
   onChange: (on: boolean) => void,
+  disabled = false,
 ): HTMLElement {
   const box = h('input', { type: 'checkbox', name, 'aria-label': title });
   box.checked = checked;
+  // Clearing stays possible, so a designation made before the harness was turned off can be removed.
+  box.disabled = disabled && !checked;
   box.addEventListener('change', () => {
     onChange(box.checked);
   });
@@ -196,6 +203,8 @@ interface OpenForm {
   initial: string;
   saving: boolean;
   read(): PresetForm;
+  /** Puts `values` in the fields (a restored draft); the settings come back through `edited`. */
+  apply(values: PresetForm): void;
 }
 let form: OpenForm | undefined;
 let requests = 0;
@@ -370,6 +379,9 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     'add',
   );
   addCommand.hidden = readOnly;
+  const remoteTexts = new Set(
+    (preset?.commands ?? []).filter((c) => c.remoteControl).map((c) => c.text),
+  );
   const remote = h('input', {
     type: 'checkbox',
     name: 'remoteControl',
@@ -493,9 +505,35 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     initial: '',
     saving: false,
     read,
+    apply: (values) => {
+      label.value = values.label;
+      description.value = values.description;
+      remote.checked = values.remoteControl;
+      commands.replaceChildren();
+      for (const c of values.commands)
+        commandRow(c.text, c.rerunOnReconnect, commands, remoteTexts.has(c.text), readOnly);
+    },
   };
   f.initial = snapshot(f);
   return f;
+}
+
+/** Start Session: New Session with the preset as saved; off for a disabled harness, which New Session does not offer. */
+function startButton(harness: PresetHarness, preset: PresetRow): HTMLButtonElement {
+  const b = button(
+    'Start Session',
+    harness.disabled
+      ? `${harness.name} is disabled. Turn it on in Manage Harnesses first.`
+      : 'Open New Session filled in with this preset (as saved)',
+    'start-session',
+    () => {
+      post({ type: 'startSession', harness: harness.id, preset: preset.id });
+    },
+    'secondary',
+    'play',
+  );
+  b.disabled = harness.disabled;
+  return b;
 }
 
 /** Fills in the parts of the editor that follow the state: header, probe note, designations. */
@@ -537,18 +575,7 @@ function renderEditorState(
         ),
       ),
       h('span', { class: 'spacer' }),
-      preset
-        ? button(
-            'Start Session',
-            'Open New Session filled in with this preset',
-            'start-session',
-            () => {
-              post({ type: 'startSession', harness: harness.id, preset: preset.id });
-            },
-            'secondary',
-            'play',
-          )
-        : null,
+      preset ? startButton(harness, preset) : null,
       preset?.inUserSettings
         ? iconButton('trash', 'Delete this preset from your User settings', 'delete', () => {
             post({ type: 'remove', harness: harness.id, preset: preset.id });
@@ -581,40 +608,53 @@ function renderEditorState(
     return;
   }
   const others = (list: string[]) => (list.length ? ` Now: ${list.join(', ')}.` : '');
+  const off = harness.disabled;
   f.use.replaceChildren(
-    option(
-      'use-default',
-      'As the default preset',
-      'New Session opens with it filled in, and Sunbeam uses it when it starts a session for you.' +
-        (isDefault || !s.defaultRef ? '' : ` Replaces the current default (${s.defaultLabel}).`),
-      isDefault,
-      (on) => {
-        post({ type: 'setDefault', ...(on ? { ref } : {}) });
-      },
-    ),
-    option(
-      'use-harness-default',
-      `When ${harness.name} is picked in New Session`,
-      `Selected when you pick ${harness.name}.` +
-        (preset.isHarnessDefault ? '' : ` Now: ${harness.harnessDefaultLabel}.`),
-      preset.isHarnessDefault,
-      (on) => {
-        post({
-          type: 'setHarnessDefault',
-          harness: harness.id,
-          ...(on ? { preset: preset.id } : {}),
-        });
-      },
-    ),
-    option(
-      'use-review',
-      'For code reviews',
-      'Run With… lists it first; with only one, it runs without asking.' +
-        others(s.reviews.filter((r) => !sameRef(r.ref, ref)).map((r) => r.label)),
-      preset.isReview,
-      (on) => {
-        post({ type: 'setReview', ref, on });
-      },
+    ...present(
+      off
+        ? h(
+            'div',
+            { class: 'hint', 'data-disabled-note': '' },
+            `${harness.name} is disabled. Turn it on in Manage Harnesses to use its presets.`,
+          )
+        : null,
+      option(
+        'use-default',
+        'As the default preset',
+        'New Session opens with it filled in, and Sunbeam uses it when it starts a session for you.' +
+          (isDefault || !s.defaultRef ? '' : ` Replaces the current default (${s.defaultLabel}).`),
+        isDefault,
+        (on) => {
+          post({ type: 'setDefault', ...(on ? { ref } : {}) });
+        },
+        off,
+      ),
+      option(
+        'use-harness-default',
+        `When ${harness.name} is picked in New Session`,
+        `Selected when you pick ${harness.name}.` +
+          (preset.isHarnessDefault ? '' : ` Now: ${harness.harnessDefaultLabel}.`),
+        preset.isHarnessDefault,
+        (on) => {
+          post({
+            type: 'setHarnessDefault',
+            harness: harness.id,
+            ...(on ? { preset: preset.id } : {}),
+          });
+        },
+        off,
+      ),
+      option(
+        'use-review',
+        'For code reviews',
+        'Run With… lists it first; with only one, it runs without asking.' +
+          others(s.reviews.filter((r) => !sameRef(r.ref, ref)).map((r) => r.label)),
+        preset.isReview,
+        (on) => {
+          post({ type: 'setReview', ref, on });
+        },
+        off,
+      ),
     ),
   );
 }
@@ -630,7 +670,65 @@ function updateFooter(): void {
 /** Something in the form changed: update the unsaved-changes markers. */
 function changed(): void {
   updateFooter();
+  scheduleDraft();
   scheduleReport();
+}
+
+// ---------------- drafts (#240 review) ----------------
+
+/** The last draft sent to the host (JSON; `null`: none), so an unchanged one is not sent again. */
+let lastDraft = 'null';
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleDraft(): void {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(sendDraft, 250);
+}
+
+/** Tells the host the open editor's unsaved changes (or that there are none), so closing the panel keeps them. */
+function sendDraft(): void {
+  const f = form;
+  const draft: PresetDraft | undefined =
+    f && isDirty(f)
+      ? {
+          harness: f.harness,
+          ...(f.preset !== undefined ? { preset: f.preset } : {}),
+          version: f.version,
+          values: f.read(),
+          edited: { ...f.edited },
+        }
+      : undefined;
+  const json = JSON.stringify(draft ?? null);
+  if (json === lastDraft) return;
+  lastDraft = json;
+  post({ type: 'draft', ...(draft ? { draft } : {}) });
+}
+
+/** Opens the editor with the changes it had when the panel was closed (when its preset still exists). */
+function restoreDraft(draft: PresetDraft): void {
+  const harness = harnessOf(draft.harness);
+  if (!harness || (draft.preset !== undefined && !presetOf(harness, draft.preset)) || isDirty()) {
+    // Nothing to restore it into: the host forgets it.
+    lastDraft = '';
+    scheduleDraft();
+    return;
+  }
+  // The host holds this one: clearing it (Revert, Save) must be sent even before it was sent again from here.
+  lastDraft = JSON.stringify(draft);
+  selection = { harness: draft.harness, preset: draft.preset };
+  pane = 'editor';
+  rebuild();
+  const f = form;
+  if (!f) return;
+  // The version it was edited from: Save still refuses when the preset changed since.
+  f.version = draft.version;
+  f.apply(draft.values);
+  f.edited = { ...draft.edited };
+  f.footer
+    .querySelector('.dirty-state')
+    ?.append(h('span', { class: 'hint' }, ' (restored from when the panel was closed)'));
+  if (harness.probed) requestFields(f);
+  changed();
 }
 
 function saveForm(): void {
@@ -695,6 +793,7 @@ function choosePreset(harness: string, preset: string | undefined): void {
     return;
   }
   leaveForm(() => {
+    awaitingSaved = undefined;
     selection = { harness, preset };
     pane = 'editor';
     rebuild();
@@ -738,7 +837,7 @@ const shadowBanner = h(
 const errorBanner = h('div', { class: 'banner error', role: 'alert' });
 const notes = h('div', { class: 'notes' });
 const roles = h('div', { class: 'roles' });
-const list = h('div', { class: 'list', role: 'listbox', 'aria-label': 'Presets' });
+const list = h('div', { class: 'list' });
 const detail = h('div', { class: 'detail' });
 
 document.body.append(
@@ -875,19 +974,10 @@ function clearDropMarks(): void {
     el.classList.remove('drop-before', 'drop-after');
 }
 
-/** Where a drop on `item` puts the dragged preset: before it, or after it (before the next movable one). */
-function dropTarget(
-  item: HTMLElement,
-  clientY: number,
-): { before: string | undefined; after: boolean } {
+/** Whether a drop at `clientY` lands on the lower half of `item` (after it). */
+function dropsAfter(item: HTMLElement, clientY: number): boolean {
   const rect = item.getBoundingClientRect();
-  const after = clientY > rect.top + rect.height / 2;
-  if (!after) return { before: item.dataset['preset'], after };
-  let next = item.nextElementSibling;
-  while (next && !(next instanceof HTMLElement && next.dataset['movable'] !== undefined))
-    next = next.nextElementSibling;
-  const before = next instanceof HTMLElement ? next.dataset['preset'] : undefined;
-  return { before: before === dragging?.preset ? item.dataset['preset'] : before, after };
+  return clientY > rect.top + rect.height / 2;
 }
 
 function makeDraggable(item: HTMLElement, harness: PresetHarness, p: PresetRow): void {
@@ -907,7 +997,7 @@ function makeDraggable(item: HTMLElement, harness: PresetHarness, p: PresetRow):
     if (dragging?.harness !== harness.id || dragging.preset === p.id) return;
     e.preventDefault();
     clearDropMarks();
-    item.classList.add(dropTarget(item, e.clientY).after ? 'drop-after' : 'drop-before');
+    item.classList.add(dropsAfter(item, e.clientY) ? 'drop-after' : 'drop-before');
   });
   item.addEventListener('dragleave', () => {
     item.classList.remove('drop-before', 'drop-after');
@@ -917,9 +1007,11 @@ function makeDraggable(item: HTMLElement, harness: PresetHarness, p: PresetRow):
     if (from?.harness !== harness.id || from.preset === p.id) return;
     e.preventDefault();
     clearDropMarks();
-    const { before } = dropTarget(item, e.clientY);
     dragging = undefined;
-    if (before !== from.preset)
+    // The harness's full order (not the rows shown), so a drop never skips presets hidden by a filter.
+    const ids = harness.presets.filter((x) => x.movable).map((x) => x.id);
+    const before = moveTarget(ids, from.preset, p.id, dropsAfter(item, e.clientY));
+    if (before !== null)
       post({
         type: 'move',
         harness: harness.id,
@@ -933,6 +1025,8 @@ function listItem(harness: PresetHarness, p: PresetRow): HTMLElement {
   const key = keyOf(harness.id, p.id);
   const selected = !!selection && keyOf(selection.harness, selection.preset) === key;
   const isDefault = sameRef(state?.defaultRef, { harness: harness.id, preset: p.id });
+  // Not while filtering: the drop marks could not show where hidden presets are.
+  const draggable = p.movable && harness.writable && !filter;
   const item = h(
     'div',
     {
@@ -946,7 +1040,7 @@ function listItem(harness: PresetHarness, p: PresetRow): HTMLElement {
       ...(isDefault ? { 'data-default': '' } : {}),
       ...(p.isHarnessDefault ? { 'data-harness-default': '' } : {}),
       ...(p.isReview ? { 'data-review': '' } : {}),
-      title: p.movable ? 'Drag to change the order' : undefined,
+      title: draggable ? 'Drag to change the order' : undefined,
     },
     h(
       'span',
@@ -976,7 +1070,7 @@ function listItem(harness: PresetHarness, p: PresetRow): HTMLElement {
       pick();
     }
   });
-  if (p.movable && harness.writable) makeDraggable(item, harness, p);
+  if (draggable) makeDraggable(item, harness, p);
   return item;
 }
 
@@ -1010,9 +1104,31 @@ function harnessGroup(harness: PresetHarness): HTMLElement | null {
   harnessDefault.dataset['harness'] = harness.id;
   harnessDefault.disabled = harness.disabled;
   const newSelected = selection?.harness === harness.id && selection.preset === undefined;
+  // A group per harness; only the presets are options of its listbox (the controls stay outside it).
+  const options = [
+    ...shown.map((p) => listItem(harness, p)),
+    newSelected
+      ? h(
+          'div',
+          {
+            class: 'item selected',
+            role: 'option',
+            'aria-selected': 'true',
+            'data-row': keyOf(harness.id, undefined),
+          },
+          h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, 'New preset')),
+          h('span', { class: 'dirty-dot', hidden: !isDirty() }),
+        )
+      : null,
+  ].filter((x): x is HTMLElement => x !== null);
   return h(
     'div',
-    { class: `group${harness.disabled ? ' disabled' : ''}`, 'data-harness': harness.id },
+    {
+      class: `group${harness.disabled ? ' disabled' : ''}`,
+      role: 'group',
+      'aria-label': harness.name,
+      'data-harness': harness.id,
+    },
     h(
       'div',
       { class: 'group-head' },
@@ -1025,13 +1141,11 @@ function harnessGroup(harness: PresetHarness): HTMLElement | null {
     harness.disabled
       ? h('div', { class: 'group-sub' }, 'Turn it on in Manage Harnesses to load its settings.')
       : h('label', { class: 'group-sub' }, 'When picked in New Session: ', harnessDefault),
-    ...shown.map((p) => listItem(harness, p)),
-    newSelected
+    options.length
       ? h(
           'div',
-          { class: 'item selected', 'data-row': keyOf(harness.id, undefined) },
-          h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, 'New preset')),
-          h('span', { class: 'dirty-dot', hidden: !isDirty() }),
+          { class: 'options', role: 'listbox', 'aria-label': `${harness.name} presets` },
+          ...options,
         )
       : null,
     !harness.presets.length && !newSelected
@@ -1067,6 +1181,7 @@ function render(): void {
         h('div', {}, 'Select a preset to edit it, or add a new one.'),
       ),
     );
+  scheduleDraft();
   document.body.classList.toggle('narrow', narrow);
   document.body.dataset['pane'] = narrow ? pane : 'both';
   scheduleReport();
@@ -1079,7 +1194,11 @@ function applyState(next: PresetsState): void {
   if (selection) {
     const harness = harnessOf(selection.harness);
     const preset = presetOf(harness, selection.preset);
-    if (!harness || (selection.preset !== undefined && !preset)) {
+    const key = keyOf(selection.harness, selection.preset);
+    if (preset && awaitingSaved === key) awaitingSaved = undefined;
+    if (harness && !preset && awaitingSaved === key) {
+      // Just saved as a new preset; this state was sent before the save: keep it selected.
+    } else if (!harness || (selection.preset !== undefined && !preset)) {
       // Deleted (here or elsewhere): its editor goes too.
       selection = undefined;
       form = undefined;
@@ -1128,6 +1247,7 @@ function report(): void {
     })),
     editing: form?.key ?? '',
     dirty: isDirty(),
+    ...(form ? { values: (({ settings: _s, ...rest }) => rest)(form.read()) } : {}),
     pane: narrow ? pane : 'both',
     fields: form?.fields ?? {},
     defaultLabel: state?.defaultLabel ?? '',
@@ -1220,10 +1340,14 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
       }
       selection = { harness: form.harness, preset: msg.preset };
       const row = presetOf(harnessOf(form.harness), msg.preset);
+      if (!row) awaitingSaved = keyOf(form.harness, msg.preset);
       if (row && (form.preset === undefined || row.version !== form.version)) rebuild();
       else render();
       return;
     }
+    case 'restoreDraft':
+      restoreDraft(msg.draft);
+      return;
     case 'leave': {
       const leave = pendingLeave;
       if (leave?.request !== msg.request) return;

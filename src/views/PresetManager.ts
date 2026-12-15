@@ -1,13 +1,14 @@
 /**
  * Manage Presets (#237): one editor tab with every harness's start presets, grouped by harness, in a list beside an
- * editor (master-detail, #240). Add, edit, reorder and delete presets (user `sunbeam.harnesses`, through `serializedSettingsWrite`), choose the global default, each
- * harness's default preset, and the review presets (`sunbeam.defaultPreset`, `sunbeam.harnessDefaultPresets`,
+ * editor (master-detail, #240). Add, edit, reorder and delete presets (user `sunbeam.harnesses`, through
+ * `serializedSettingsWrite`), choose the global default, each harness's default preset, and the review presets (`sunbeam.defaultPreset`, `sunbeam.harnessDefaultPresets`,
  * `sunbeam.reviewPresets`). User decision (#237): a new allowed webview, like Manage Harnesses (#160).
  */
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
   type PresetChoice,
+  type PresetDraft,
   type PresetForm,
   type PresetHarness,
   type PresetRefMessage,
@@ -126,6 +127,21 @@ function parseForm(raw: unknown): PresetForm | undefined {
   };
 }
 
+function parseDraft(raw: unknown): PresetDraft | undefined {
+  if (!isRecord(raw)) return undefined;
+  const values = parseForm(raw['values']);
+  const edited = parseStrings(raw['edited']);
+  if (!isString(raw['harness']) || !isString(raw['version']) || !values || !edited)
+    return undefined;
+  return {
+    harness: raw['harness'],
+    ...(isString(raw['preset']) ? { preset: raw['preset'] } : {}),
+    version: raw['version'],
+    values,
+    edited,
+  };
+}
+
 /** Checks a message from the panel (untrusted input). */
 function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
   if (!isRecord(raw)) return undefined;
@@ -164,6 +180,11 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
         : undefined;
     case 'startSession':
       return isString(harness) ? { type: 'startSession', harness, preset } : undefined;
+    case 'draft': {
+      if (m['draft'] === undefined || m['draft'] === null) return { type: 'draft' };
+      const draft = parseDraft(m['draft']);
+      return draft ? { type: 'draft', draft } : undefined;
+    }
     case 'leave':
       return typeof m['request'] === 'number' && isString(m['label'])
         ? { type: 'leave', request: m['request'], label: m['label'] }
@@ -202,6 +223,16 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
         })),
         editing: isString(m['editing']) ? m['editing'] : '',
         dirty: m['dirty'] === true,
+        ...(isRecord(m['values'])
+          ? {
+              values: {
+                label: isString(m['values']['label']) ? m['values']['label'] : '',
+                description: isString(m['values']['description']) ? m['values']['description'] : '',
+                commands: [],
+                remoteControl: m['values']['remoteControl'] === true,
+              },
+            }
+          : {}),
         pane: m['pane'] === 'list' || m['pane'] === 'editor' ? m['pane'] : 'both',
         fields: parseStrings(m['fields']) ?? {},
         defaultLabel: isString(m['defaultLabel']) ? m['defaultLabel'] : '',
@@ -251,6 +282,11 @@ export class PresetManager implements vscode.Disposable {
   private ready = false;
   private lastRendered: RenderedPresets | undefined;
   private readonly testMessages = new Map<number, PresetsHostMessage>();
+  /**
+   * #240 review: the open editor's unsaved changes, as the panel last reported them. Kept when the panel closes (it
+   * cannot ask first), so opening it again in this window restores them.
+   */
+  private draft: PresetDraft | undefined;
   private testSeq = 0;
   private readonly disposables: { dispose(): unknown }[] = [];
 
@@ -536,6 +572,7 @@ export class PresetManager implements vscode.Disposable {
       case 'ready':
         this.ready = true;
         this.postState();
+        if (this.draft) this.post({ type: 'restoreDraft', draft: this.draft });
         for (const m of this.testMessages.values()) this.post(m);
         return;
       case 'fields':
@@ -548,7 +585,7 @@ export class PresetManager implements vscode.Disposable {
         await this.remove(msg.harness, msg.preset);
         return;
       case 'setDefault':
-        await this.designate((d) => withDefault(d, msg.ref && this.checkedRef(msg.ref)));
+        await this.designate((d) => withDefault(d, msg.ref && this.checkedRef(msg.ref, true)));
         return;
       case 'setHarnessDefault':
         await this.designate((d) =>
@@ -557,20 +594,23 @@ export class PresetManager implements vscode.Disposable {
             msg.harness,
             msg.preset === undefined
               ? undefined
-              : this.checkedRef({ harness: msg.harness, preset: msg.preset }).preset,
+              : this.checkedRef({ harness: msg.harness, preset: msg.preset }, true).preset,
           ),
         );
         return;
       case 'setReview':
         await this.designate((d) =>
-          withReview(d, msg.on ? this.checkedRef(msg.ref) : msg.ref, msg.on),
+          withReview(d, msg.on ? this.checkedRef(msg.ref, true) : msg.ref, msg.on),
         );
+        return;
+      case 'draft':
+        this.draft = msg.draft;
         return;
       case 'move':
         await this.move(msg.harness, msg.preset, msg.before);
         return;
       case 'startSession':
-        this.checkedRef(msg);
+        this.checkedRef(msg, true);
         await this.deps.startSession?.(msg.harness, msg.preset);
         return;
       case 'leave': {
@@ -607,11 +647,18 @@ export class PresetManager implements vscode.Disposable {
     }
   }
 
-  /** `ref` when its harness and preset exist (in the list the panel shows); else a refusal. */
-  private checkedRef(ref: PresetRefMessage): PresetRef {
+  /**
+   * `ref` when its harness and preset exist (in the list the panel shows); else a refusal. `enabled`: the harness must
+   * also be turned on (a designation of a disabled harness would only be skipped, #240 review).
+   */
+  private checkedRef(ref: PresetRefMessage, enabled = false): PresetRef {
     const list = this.userList();
     const def = this.defs(typeof list === 'string' ? [] : list).find((d) => d.id === ref.harness);
     if (!def) throw new Refusal(`The harness "${ref.harness}" no longer exists.`);
+    if (enabled && def.disabled)
+      throw new Refusal(
+        `${def.displayName} is disabled, so its presets cannot be used. Turn it on in Manage Harnesses first.`,
+      );
     if (ref.preset !== undefined && !def.startPresets?.some((p) => p.id === ref.preset))
       throw new Refusal(`The preset "${ref.preset}" of ${def.displayName} no longer exists.`);
     return ref.preset === undefined
@@ -875,6 +922,16 @@ export class PresetManager implements vscode.Disposable {
 
   rendered(): RenderedPresets | undefined {
     return this.lastRendered;
+  }
+
+  /** The unsaved changes the panel last reported. */
+  pendingDraft(): PresetDraft | undefined {
+    return this.draft;
+  }
+
+  /** Closes the panel as the user would (the draft is kept). */
+  closePanel(): void {
+    this.panel?.dispose();
   }
 
   test(message: TestMessage): void {
