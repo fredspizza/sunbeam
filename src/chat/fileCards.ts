@@ -84,15 +84,39 @@ function baseName(uri: string): string {
   }
 }
 
-/** A local path for a `file:` URI (or an absolute path); undefined for anything else. */
+/** A UNC or other network-style path (`\\host\share`, `//host/share`, `\\?\…`, `\\.\…`), either slash (#209). */
+const NETWORK_PATH = /^[\\/]{2}/;
+
+/** Whether a URI or path names a file: a `file:` URI or a path, local or not. */
+function isFileReference(uri: string): boolean {
+  return /^file:/i.test(uri) || NETWORK_PATH.test(uri) || path.isAbsolute(uri);
+}
+
+/**
+ * A local path for a `file:` URI (or an absolute path); undefined for anything else. Network locations are not
+ * local (#209): a `file:` URI with a host other than `localhost`, or a path that is a UNC path (also once
+ * converted). Looking at them (even `fs.stat`) could connect to the host with the user's credentials.
+ */
 function localPath(uri: string): string | undefined {
-  if (path.isAbsolute(uri)) return uri;
+  if (NETWORK_PATH.test(uri)) return undefined;
+  if (path.isAbsolute(uri)) return normalizedLocal(uri);
   if (!/^file:/i.test(uri)) return undefined;
   try {
-    return fileURLToPath(uri);
+    const host = new URL(uri).hostname.toLowerCase();
+    if (host && host !== 'localhost') return undefined;
+    return normalizedLocal(fileURLToPath(uri));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A local path without `.`/`..` segments, the one every check and file-system call uses (#209 review): the roots
+ * check normalizes, but the file system walks `/net/host/../../repo/x` through the network mount first.
+ */
+function normalizedLocal(file: string): string | undefined {
+  const normal = path.normalize(file);
+  return NETWORK_PATH.test(file) || NETWORK_PATH.test(normal) ? undefined : normal;
 }
 
 /** A URI as a source: a local file, an http(s) link, or another link that can only be copied. */
@@ -128,8 +152,8 @@ export function fileSource(block: unknown): FileSource | undefined {
     case 'image': {
       const data = str(block['data']);
       const uri = str(block['uri']);
-      // An image without data but with a file URI (allowed by ACP) is the file itself.
-      if (!data && uri && localPath(uri))
+      // An image without data but with a file URI (allowed by ACP) is the file itself (a link when not local).
+      if (!data && uri && isFileReference(uri))
         return uriSource(uri, undefined, mimeType, num(block['bytes']));
       const ext = mimeType?.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png';
       return {
@@ -254,8 +278,15 @@ function iconFor(source: FileSource): string {
 
 /** What a card needs from the host's file checks (synchronous; undefined while unknown). */
 export interface FileFacts {
-  /** `fs.stat` of a local file: its size, `null` when it does not exist (any folder; only metadata is read). */
+  /**
+   * `fs.stat` of a local file: its size, `null` when it does not exist (only metadata is read). Not used for files
+   * outside the session's folders until the user acted on them (`checked`, #209).
+   */
   stat(absPath: string): { bytes: number } | null | undefined;
+  /** Whether the user acted on a file outside the session's folders, so it may be checked (#209). */
+  checked(absPath: string): boolean;
+  /** Records that the user acted on a file outside the session's folders (#209), and re-renders. */
+  markChecked(absPath: string): void;
   /** The image key of a thumbnail of a local image file inside `roots` within `limitBytes`. */
   thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined;
 }
@@ -301,7 +332,10 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       };
     case 'file': {
       const outside = !isWithinRoots(source.path, ctx.roots);
-      const stat = ctx.facts?.stat(source.path);
+      // Outside the session's folders nothing is looked at until the user acts on the card (#209): the path could
+      // be a network mount (`/net/<host>/…`, a mapped drive) that a stat would connect to.
+      const stat =
+        outside && !ctx.facts?.checked(source.path) ? undefined : ctx.facts?.stat(source.path);
       const bytes = stat?.bytes ?? source.bytes;
       const type = imageType(source.name, source.mimeType);
       // Flagged only when a thumbnail is what the limit withholds (#211): an image inside the folders that is not
@@ -397,6 +431,8 @@ export class FileFactsCache implements FileFacts {
     { block?: Record<string, unknown>; key: string; used: number }
   >();
   private readonly thumbPending = new Set<string>();
+  /** Files outside the session's folders the user acted on (#209); only these are stat-ed there. */
+  private readonly checkedPaths = new Set<string>();
   /** The keys of thumbnails that left the cache, so reading one again does not re-render for nothing. */
   private readonly evictedKeys = new Map<string, string>();
 
@@ -405,6 +441,17 @@ export class FileFactsCache implements FileFacts {
     private readonly images: ImageRegistry | undefined,
     private readonly now: () => number = Date.now,
   ) {}
+
+  checked(absPath: string): boolean {
+    return this.checkedPaths.has(absPath);
+  }
+
+  markChecked(absPath: string): void {
+    if (this.checkedPaths.has(absPath)) return;
+    if (this.checkedPaths.size >= MAX_STATS) this.checkedPaths.clear();
+    this.checkedPaths.add(absPath);
+    this.onChange();
+  }
 
   stat(absPath: string): { bytes: number } | null | undefined {
     const entry = this.stats.get(absPath);

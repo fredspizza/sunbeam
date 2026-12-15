@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — File cards: no automatic checks outside the session's folders (chat spec §3; #209)
+
+- Chat spec §3 file cards: network locations (`file://host/…`, UNC and `//` paths) are Copy-only link cards; files
+  outside the roots are not stat-ed until the user acts on the card; opening asks before any file-system access.
+
 ### 2026-12-14 — "Too large to show" only for inline content (chat spec §3; #211)
 
 - Chat spec §3 Inline limit: only cards that would show content inline are flagged (an image inside the session's
@@ -574,6 +579,39 @@ could run before the second question existed. It now waits for a new question, a
 - **Review fixes (2026-12-14):** upstream read only on the base branch, narrower ref watchers, exit-128 handling,
   ref-only test via `onDidChangeRefs`. Afterwards the Git suite again passed 10 consecutive runs, the Code review
   suite 3 runs, and `npm run check:full` passed (736 unit, 220 integration, packaging gate and VSIX smoke).
+
+## #209 — File cards: no automatic stat of agent-supplied paths ✅
+
+Branch: `fix/209-no-auto-stat-outside`. Decision (user, recorded in #209 on 2026-12-14): files outside the session's
+folders are checked only after the user acts on the card.
+
+- **Network locations (`src/chat/fileCards.ts`):** `localPath` refuses `file:` URIs whose host is not empty or
+  `localhost`, and paths starting with two slashes or backslashes (UNC, `\\?\…`, `\\.\…`, `//host/…`), also
+  after `fileURLToPath`. Their cards are `link` cards (Copy URI only). An `image` block without data that names any
+  file reference goes the same way, so a host-named image is a link, not an embedded placeholder.
+- **Outside the folders:** `fileCard` asks `FileFacts.stat` only for paths inside the roots or ones the user acted on
+  (`FileFacts.checked`). `FileFactsCache.markChecked` records the path (bounded like the stat cache) and re-renders;
+  `ChatPanel` calls it through the new `FileActionHost.checked` once an action goes ahead.
+- **Actions (`src/chat/fileActions.ts`):** a path outside the roots by its text alone asks the once-per-card
+  question before `fs.stat`; the symlink check (`isAllowedPath`, which resolves the path) runs only for paths inside
+  the roots. Save As of an outside file still does not ask, but marks the path checked.
+- **Small decisions (Claude):**
+  - "Acted on" is per path and window, not per card: another card for the same file shows its size once the user
+    opened one.
+  - Copy Path is not "acting on" the file: it touches nothing.
+  - Paths inside the roots are stat-ed as before, also when a symlink there leads elsewhere; the agent can reach
+    such a target itself, and opening re-checks with symlinks resolved.
+  - Tool-call title links (#24) already filter candidates to the roots before checking; unchanged.
+- **Review fixes (same PR):**
+  - `localPath` normalizes absolute paths (and converted `file:` URIs), and that path is the card's: the roots check
+    normalized, but the file system walked a raw `/net/host/../../repo/x` through the network mount first.
+  - Tests build local paths and `file:` URIs per platform (`path.resolve`, `pathToFileURL`); the mock agent has a
+    `${cwdUri}` variable (the folder as a `file:` URI), used by the `files-v1` scenario instead of
+    `file://${cwd}`, which is not a valid URI on Windows.
+- **Tests:** unit `fileCards.test.ts` (URI and path classification incl. UNC, `file://host`, `file:////host`,
+  `\\?\UNC`, a host-named image; no stat outside until marked; the cache's `markChecked`). Integration
+  `chatFiles.test.ts`: the `files-v1` scenario adds `file://files-host.invalid/share/remote.png` (a Copy-only link)
+  and an outside `away.txt` that does not exist, shown without Missing until the user opens it.
 
 ## #211 — File cards: "Too large to show" only for inline content ✅
 

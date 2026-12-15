@@ -7,12 +7,14 @@
  * `session/prompt` it runs the scenario's `prompt` steps for the negotiated version: scripted session updates,
  * permission / elicitation requests and (v1) fs / terminal requests. Results of client-served requests are
  * echoed back as `agent_message_chunk` text (`permission:<optionId>`, `read:<content>`, …) so tests can check them.
- * Strings in steps may use `${cwd}` and `${sessionId}`.
+ * Strings in steps may use `${cwd}`, `${cwdUri}` (the folder as a `file:` URI, right on every platform) and
+ * `${sessionId}`.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 // Unstable entries: their request schemas keep initial `configOptions` (#28), which the stable ones strip.
 import * as v1 from '@agentclientprotocol/sdk/unstable';
 import * as v2 from '@agentclientprotocol/sdk/experimental/v2/unstable';
@@ -248,7 +250,7 @@ async function runSteps(
   signal: AbortSignal,
 ): Promise<void> {
   const session = sessions.get(sessionId)!;
-  const vars = { cwd: session.cwd, sessionId };
+  const vars = { cwd: session.cwd, cwdUri: pathToFileURL(session.cwd).href, sessionId };
   const steps = expand((version === 1 ? scenario.prompt.v1 : scenario.prompt.v2) ?? [], vars);
   const say = (text: string) =>
     peer.notify('session/update', {
@@ -689,7 +691,11 @@ function afterSetup(
   cwd: string,
   steps = scenario.afterSetup,
 ): void {
-  const updates = expand((version === 1 ? steps?.v1 : steps?.v2) ?? [], { cwd, sessionId });
+  const updates = expand((version === 1 ? steps?.v1 : steps?.v2) ?? [], {
+    cwd,
+    cwdUri: pathToFileURL(cwd).href,
+    sessionId,
+  });
   if (!updates.length) return;
   setTimeout(() => {
     void (async () => {

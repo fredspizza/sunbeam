@@ -36,7 +36,7 @@
           "sessionUpdate": "agent_message_chunk",
           "content": {
             "type": "resource_link",
-            "uri": "file://${cwd}/files-fixture/report.md",
+            "uri": "${cwdUri}/files-fixture/report.md",
             "name": "report.md",
             "mimeType": "text/markdown"
           }
@@ -76,8 +76,28 @@
           "sessionUpdate": "agent_message_chunk",
           "content": {
             "type": "resource_link",
-            "uri": "file://${cwd}/files-fixture/gone.txt",
+            "uri": "${cwdUri}/files-fixture/gone.txt",
             "name": "gone.txt"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "file://files-host.invalid/share/remote.png",
+            "name": "remote.png"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "${cwdUri}/../sunbeam-209-not-there/away.txt",
+            "name": "away.txt"
           }
         }
       },

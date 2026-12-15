@@ -8,6 +8,7 @@ import {
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   disposeEmbeddedFiles,
   embeddedBytes,
@@ -54,16 +55,24 @@ function newStore(): SessionStore {
   return store;
 }
 
-/** File facts from a table: path → size (null: missing); thumbnails for listed keys. */
+/**
+ * File facts from a table: path → size (null: missing); thumbnails for listed keys. Outside paths count as checked
+ * unless `checked` is given; `stats` records the paths looked up.
+ */
 function facts(
   sizes: Record<string, number | null>,
   thumbs: Record<string, string> = {},
+  checked?: Set<string>,
+  stats: string[] = [],
 ): FileFacts {
   return {
     stat: (p) => {
+      stats.push(p);
       const size = sizes[p];
       return size === undefined ? undefined : size === null ? null : { bytes: size };
     },
+    checked: (p) => checked?.has(p) ?? true,
+    markChecked: (p) => checked?.add(p),
     thumbnail: (p) => thumbs[p],
   };
 }
@@ -185,6 +194,87 @@ suite('File cards (#187)', () => {
     assert.equal(longCard.text, undefined, 'text above the limit is not inlined');
     assert.equal(longCard.tooLarge, true);
     assert.equal(longCard.markdown, true);
+  });
+
+  /** A platform absolute path (`/repo/x` or `C:\repo\x`) and its `file:` URI, so these tests run on Windows too. */
+  const abs = (...segments: string[]) => path.resolve(path.sep, ...segments);
+  const fileUri = (p: string) => pathToFileURL(p).href;
+
+  test('network locations are links, never local files (#209)', () => {
+    const kind = (uri: string) => fileSource({ type: 'resource_link', uri, name: 'x.png' })?.kind;
+    const local = abs('repo', 'x.png');
+    assert.equal(kind(fileUri(local)), 'file');
+    assert.equal(kind(fileUri(local).replace('file:///', 'file://localhost/')), 'file');
+    assert.equal(kind(fileUri(local).replace('file:///', 'file://LOCALHOST/')), 'file');
+    assert.equal(kind(local), 'file');
+    assert.equal(kind('file://host/share/x.png'), 'link');
+    assert.equal(kind('file:////host/share/x.png'), 'link');
+    assert.equal(kind('\\\\host\\share\\x.png'), 'link');
+    assert.equal(kind('//host/share/x.png'), 'link');
+    assert.equal(kind('\\\\?\\UNC\\host\\share\\x.png'), 'link');
+    assert.equal(kind('\\\\.\\pipe\\x'), 'link');
+    // An image without data that names a file on another host: a link too, not an embedded image.
+    const image = fileSource({ type: 'image', mimeType: 'image/png', uri: 'file://host/x.png' });
+    assert.equal(image?.kind, 'link');
+    const localImage = fileSource({ type: 'image', mimeType: 'image/png', uri: fileUri(local) });
+    assert.equal(localImage?.kind, 'file');
+    // A link card has no size or flags to look up.
+    const stats: string[] = [];
+    const link = fileSource({ type: 'resource_link', uri: 'file://host/share/x.png', name: 'x' })!;
+    fileCard(
+      { roots: [abs('repo')], limitBytes: 1000, facts: facts({}, {}, new Set(), stats) },
+      link,
+      0,
+    );
+    assert.deepEqual(stats, []);
+  });
+
+  test('local paths are normalized before any check or file-system call (#209 review)', () => {
+    const inside = abs('repo', 'x.txt');
+    const raw = [abs('net', 'host'), '..', '..', 'repo', 'x.txt'].join(path.sep);
+    const source = fileSource({ type: 'resource_link', uri: raw, name: 'x.txt' });
+    assert.ok(source?.kind === 'file');
+    assert.equal(source.path, inside, 'no `..` left for the file system to walk');
+    const viaUri = fileSource({
+      type: 'resource_link',
+      uri: `${fileUri(abs('net', 'host'))}/../../repo/x.txt`,
+      name: 'x.txt',
+    });
+    assert.ok(viaUri?.kind === 'file');
+    assert.equal(viaUri.path, inside);
+    const stats: string[] = [];
+    const ctx = { roots: [abs('repo')], limitBytes: 1000, facts: facts({}, {}, new Set(), stats) };
+    fileCard(ctx, source, 0);
+    assert.deepEqual(stats, [inside]);
+  });
+
+  test('outside the folders, nothing is stat-ed until the user acted on the file (#209)', () => {
+    const [a, b, c] = [abs('repo', 'a.txt'), abs('net', 'host', 'b.txt'), abs('tmp', 'c.txt')];
+    const checked = new Set<string>();
+    const stats: string[] = [];
+    const f = facts({ [a]: 5, [b]: 7, [c]: null }, {}, checked, stats);
+    const ctx = { roots: [abs('repo')], limitBytes: 1000, facts: f };
+    const src = (p: string) => fileSource({ type: 'resource_link', uri: fileUri(p), name: 'n' })!;
+    assert.equal(fileCard(ctx, src(a), 0).bytes, 5, 'inside: checked');
+    const away = fileCard(ctx, src(b), 0);
+    assert.equal(away.outside, true);
+    assert.equal(away.bytes, undefined);
+    const gone = fileCard(ctx, src(c), 0);
+    assert.equal(gone.missing, undefined, 'no Missing before the user acted');
+    assert.deepEqual(stats, [a]);
+    f.markChecked(c);
+    assert.equal(fileCard(ctx, src(c), 0).missing, true);
+    assert.deepEqual(stats, [a, c]);
+  });
+
+  test('the facts cache re-renders once when a file is marked checked (#209)', () => {
+    let renders = 0;
+    const cache = new FileFactsCache(() => renders++, undefined);
+    assert.equal(cache.checked('/tmp/x'), false);
+    cache.markChecked('/tmp/x');
+    cache.markChecked('/tmp/x');
+    assert.equal(cache.checked('/tmp/x'), true);
+    assert.equal(renders, 1);
   });
 
   test('"Too large to show" only for content that would be shown inline (#211)', () => {
