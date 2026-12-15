@@ -85,9 +85,9 @@ above are deliberate policy, not suppressions.
   the turn's end confirms the ID, which moves the name to the right message). Queued names survive a `/clear`
   replacement (#178 hand-off). Queued prompts restored to the composer lose
   their name (documented, not kept: the draft merges them).
-- Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone. Hidden tool calls leave
-  no trace, failed ones included; only pending permission requests stay. A walkthrough's command reveals just its
-  card until the setting changes. `toolGroups.ts` became `toolVisibility.ts`.
+- Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone (restored as the shown
+  state in #233). Hidden tool calls leave no trace, failed ones included; only pending permission requests stay. A
+  walkthrough's command reveals just its card until the setting changes. `toolGroups.ts` became `toolVisibility.ts`.
 
 ### 2026-12-14 — File cards: no automatic checks outside the session's folders (chat spec §3; #209)
 

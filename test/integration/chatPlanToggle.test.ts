@@ -49,7 +49,7 @@ suite('Chat view, hidden plans and tool call lines (integration, #122, #233)', f
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 
-  test('a hidden plan card does not split a run of hidden tool calls', async () => {
+  test("a hidden plan card does not split a run's tool call line (#122, #233)", async () => {
     api.chat.testInput(sessionId, 'read, plan, search');
     api.chat.testClick(sessionId, '.send');
     await waitFor(
