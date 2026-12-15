@@ -86,17 +86,18 @@ Changes go to `sunbeam.harnesses` in your user settings. An added registry agent
 ### Manage Presets
 
 **Sunbeam: Manage Presets** (also in the AI Sessions `…` menu, below Manage Harnesses) lists each harness's start
-presets grouped by model. Add, edit and delete presets (name, description, model, effort, mode and other settings,
-startup commands, Remote Control), and choose:
+presets on the left; select one to edit it on the right (name, description, model, effort, mode and other settings,
+startup commands, Remote Control). Drag your own presets to change their order in New Session. **Start Session**
+opens New Session filled in with the preset. At the top you choose:
 
-- **The default** (star): New Session opens with this harness and preset (`sunbeam.defaultPreset`).
-- **A harness's default preset** (circle): selected whenever you pick that harness in New Session
-  (`sunbeam.harnessDefaultPresets`).
-- **Review presets** (checklist): **Run With…** on the Review button lists them first, and runs on it straight away
-  when there is only one (`sunbeam.reviewPresets`).
+- **The default preset**: New Session opens with it filled in (`sunbeam.defaultPreset`). Sunbeam will also use it
+  when it starts a session for you.
+- **Code reviews run on**: **Run With…** on the Review button lists these presets first, and runs on it straight
+  away when there is only one (`sunbeam.reviewPresets`).
 
-Model, effort and mode can be edited once Sunbeam has loaded the agent's settings. Presets go to
-`sunbeam.harnesses` in your user settings.
+Each harness also has a **When picked in New Session** choice: the preset selected whenever you pick that harness
+(`sunbeam.harnessDefaultPresets`). Model, effort and mode can be edited once Sunbeam has loaded the agent's settings.
+Presets go to `sunbeam.harnesses` in your user settings.
 
 ### Custom and local-model harnesses
 

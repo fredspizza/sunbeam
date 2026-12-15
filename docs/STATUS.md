@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Manage Presets master-detail layout (overview §6.6; #240)
+
+- §6.6 rewritten for the list + editor layout: designations strip at the top, list grouped by harness in New Session
+  order (the #237 model groups are dropped, so drag and drop can show the order), editor with Start Session, Use this
+  preset, sticky Save/Revert, Save / Discard / Cancel before switching, narrow layout. The default preset is described
+  as what New Session is filled in with (and, in future, what Sunbeam starts sessions with), not what sessions start
+  with.
+
 ### 2026-12-15 — `send_file` previews inline (chat spec §2; #241)
 
 - Chat spec §2 file cards: `send_file` cards show images large, Markdown rendered and text/code highlighted inline,
@@ -598,6 +606,54 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #240 — Manage Presets: master-detail redesign ✅
+
+Branch: `manage-presets-redesign`. The #237 panel was a long page of rows with inline forms; it is now a list beside an
+editor, following an approved mock-up. Decisions by the user on 2026-12-15, recorded on #240: switching away from
+unsaved changes asks Save / Discard / Cancel; Start Session opens New Session filled in (never starts a session
+directly); drag and drop to reorder presets is in scope (keyboard navigation beyond Tab and Duplicate are not);
+narrow panels show the list or the editor with a Back button. The default preset only fills in New Session; Sunbeam
+starting sessions with it is future work.
+
+- **Host:** `PresetManager` sends rows in `startPresets` order with a `subtitle` (`presetSubtitle` in
+  `presetsPresentation.ts`, replacing `groupByModel`) and `movable`, the pickers' `choices`, `defaultRef`, `reviews`,
+  each harness's `harnessDefaultLabel`, and stale notes with a `clear` action. New messages: `move`
+  (`withUserPresetMoved` in `presetSettings.ts`), `startSession` (`SessionsPanel.newSessionWithPreset`;
+  `FormPrefill.folder` is now optional), `leave` (the Save / Discard / Cancel modal through the `Prompter`), and
+  `saved` carries the id. `fields` replies list the config ids the preset sets (`setByPreset`).
+- **Webview:** rewritten (`presetManager.ts`, own `presetManager.css`; no longer uses `harnessManager.css`). The editor
+  keeps its DOM across state updates and is rebuilt only for another selection or when the preset changed and has no
+  unsaved changes. Save sends the version the editor was built from (a newer one from the state would have let a save
+  overwrite a change made elsewhere; caught by the integration test).
+- **Own decisions:** only user presets that are not copies of built-in ones can be dragged, and only within their
+  harness (New Session lists built-in presets first, then the user's own in their order). Designation checkboxes apply
+  at once and are not part of Save. Delete is an icon button in the editor header instead of an overflow menu
+  (Duplicate is out of scope, so the menu would hold one item). The harness's "harness defaults only" choice moved from
+  a list row to the pickers ("Harness defaults" in the default, review and harness-default dropdowns). A conflict
+  refusal now says to use Revert.
+- **Review fixes:** a drop on the lower half of the row right above a preset no longer swaps them (`moveTarget` in
+  `src/chat/webview/presetOrder.ts` works on the harness's full order and returns null for "stays where it is"); no
+  dragging while a filter is active; Start Session asks before replacing an open New Session form, and is off for a
+  disabled harness; designations of a disabled harness are refused by the host (`checkedRef(…, true)`) and their
+  checkboxes can only clear; a new preset stays selected when a state sent before its save arrives
+  (`awaitingSaved`); unsaved changes are reported to the host as a draft (`draft` / `restoreDraft`) and restored
+  when the panel opens again in the same window (a webview cannot veto closing); each harness is a `group` with a
+  `listbox` of only its presets.
+- **Third review round:** the editor is a `fieldset` disabled while a save is in flight (no edit the save would
+  drop); drafts are sent on every change, not debounced (a panel closed right after typing, Save or Revert leaves the
+  host up to date); Start Session checks the effective registry (a workspace list that lacks the preset is refused,
+  one that differs is confirmed); a preset deleted elsewhere with unsaved changes becomes a new preset in the editor
+  (Save or Discard), a removed harness keeps the editor to discard, and a restored draft of a deleted preset comes
+  back as a new one. The host tells the panel when the user confirmed a Delete (`deleting`), so only that removal
+  drops the edits. The banners and designations scroll in a box of at most 40% of the height; the new preset's row
+  opens its editor again (narrow layout).
+- **Tests:** unit `managePresets.test.ts` (subtitle, reorder, drop position); integration `presetManager.test.ts`
+  (13 tests: list, filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top
+  pickers, Start Session and its replace confirmation, the workspace harness list, disabled harness, restored and
+  immediate drafts, delete, conflicts and review fixes, a preset deleted elsewhere).
+- **Not done:** the manual F5 check in the Extension Development Host (also outstanding for #237); the narrow layout is
+  checked only in a headless browser screenshot.
 
 ## #241 — `send_file`: image previews and content inline in the chat ✅
 

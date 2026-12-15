@@ -7,8 +7,9 @@ All notable changes to this extension are listed here. The format follows
 
 ### Added
 
-- **Manage Presets**: add, edit and delete start presets grouped by harness and model, and choose the default
-  preset, each harness's default preset and the presets code reviews run on (Run With…).
+- **Manage Presets**: add, edit, reorder and delete start presets in a list beside an editor, and choose the
+  default preset, each harness's default preset and the presets code reviews run on (Run With…). Start Session
+  opens New Session filled in with a preset.
 
 - Reconnect after a window reload: sessions are restored as disconnected with their cached transcript, then
   resumed with ACP `session/resume`, or with `session/load`, which replays the history. Up to

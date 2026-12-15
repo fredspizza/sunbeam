@@ -1,12 +1,14 @@
 /**
- * Manage Presets (#237): one editor tab with every harness's start presets, grouped by harness and model. Add, edit
- * and delete presets (user `sunbeam.harnesses`, through `serializedSettingsWrite`), choose the global default, each
- * harness's default preset, and the review presets (`sunbeam.defaultPreset`, `sunbeam.harnessDefaultPresets`,
+ * Manage Presets (#237): one editor tab with every harness's start presets, grouped by harness, in a list beside an
+ * editor (master-detail, #240). Add, edit, reorder and delete presets (user `sunbeam.harnesses`, through
+ * `serializedSettingsWrite`), choose the global default, each harness's default preset, and the review presets (`sunbeam.defaultPreset`, `sunbeam.harnessDefaultPresets`,
  * `sunbeam.reviewPresets`). User decision (#237): a new allowed webview, like Manage Harnesses (#160).
  */
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
+  type PresetChoice,
+  type PresetDraft,
   type PresetForm,
   type PresetHarness,
   type PresetRefMessage,
@@ -15,6 +17,7 @@ import {
   type PresetsState,
   type PresetsWebviewMessage,
   type RenderedPresets,
+  type StaleNote,
 } from '../chat/webview/presetManagerProtocol';
 import { readDesignations, writeDesignations } from '../harness/designationStore';
 import { type HarnessRegistry } from '../harness/HarnessRegistry';
@@ -39,6 +42,7 @@ import {
   userPresets,
   withoutUserPreset,
   withUserPreset,
+  withUserPresetMoved,
 } from '../harness/presetSettings';
 import {
   hasRemoteControl,
@@ -49,11 +53,11 @@ import {
 } from '../harness/startOptions';
 import { type HarnessDefinition } from '../harness/types';
 import { presetSecrets } from '../mcp/config/configSecrets';
-import { type HarnessProbes, modelOption } from '../model/harnessProbe';
+import { type HarnessProbes, modelOption, optionsForModel } from '../model/harnessProbe';
 import { errorMessage, type Logger } from '../util/logger';
 import { chosenOptions, settingsFields } from './newSession/settingsFields';
 import { describeStartOptions } from './newSessionPresentation';
-import { groupByModel } from './presetsPresentation';
+import { presetSubtitle } from './presetsPresentation';
 import { type Prompter } from './Prompter';
 
 const VIEW_TYPE = 'sunbeam.presetManager';
@@ -62,6 +66,8 @@ export interface PresetManagerDeps {
   registry: HarnessRegistry;
   probes?: Pick<HarnessProbes, 'get' | 'probe' | 'onDidChange'> | undefined;
   prompter(): Prompter;
+  /** #240: opens New Session filled in with the preset (`preset` undefined: the harness defaults). */
+  startSession?(harness: string, preset: string | undefined): Promise<void>;
   extensionUri: vscode.Uri;
   log: Logger;
   testMode?: boolean | undefined;
@@ -121,6 +127,21 @@ function parseForm(raw: unknown): PresetForm | undefined {
   };
 }
 
+function parseDraft(raw: unknown): PresetDraft | undefined {
+  if (!isRecord(raw)) return undefined;
+  const values = parseForm(raw['values']);
+  const edited = parseStrings(raw['edited']);
+  if (!isString(raw['harness']) || !isString(raw['version']) || !values || !edited)
+    return undefined;
+  return {
+    harness: raw['harness'],
+    ...(isString(raw['preset']) ? { preset: raw['preset'] } : {}),
+    version: raw['version'],
+    values,
+    edited,
+  };
+}
+
 /** Checks a message from the panel (untrusted input). */
 function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
   if (!isRecord(raw)) return undefined;
@@ -148,6 +169,26 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
       return isString(harness) && preset !== undefined
         ? { type: 'remove', harness, preset }
         : undefined;
+    case 'move':
+      return isString(harness) && preset !== undefined
+        ? {
+            type: 'move',
+            harness,
+            preset,
+            before: isString(m['before']) ? m['before'] : undefined,
+          }
+        : undefined;
+    case 'startSession':
+      return isString(harness) ? { type: 'startSession', harness, preset } : undefined;
+    case 'draft': {
+      if (m['draft'] === undefined || m['draft'] === null) return { type: 'draft' };
+      const draft = parseDraft(m['draft']);
+      return draft ? { type: 'draft', draft } : undefined;
+    }
+    case 'leave':
+      return typeof m['request'] === 'number' && isString(m['label'])
+        ? { type: 'leave', request: m['request'], label: m['label'] }
+        : undefined;
     case 'setDefault': {
       const ref = m['ref'] === undefined || m['ref'] === null ? undefined : parseRef(m['ref']);
       return m['ref'] !== undefined && m['ref'] !== null && !ref
@@ -173,14 +214,26 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
         type: 'rendered',
         rows: list(m['rows']).map((r) => ({
           key: isString(r['key']) ? r['key'] : '',
-          group: isString(r['group']) ? r['group'] : '',
+          subtitle: isString(r['subtitle']) ? r['subtitle'] : '',
           label: isString(r['label']) ? r['label'] : '',
           isDefault: r['isDefault'] === true,
           isHarnessDefault: r['isHarnessDefault'] === true,
           isReview: r['isReview'] === true,
-          actions: strings(r['actions']),
+          movable: r['movable'] === true,
         })),
         editing: isString(m['editing']) ? m['editing'] : '',
+        dirty: m['dirty'] === true,
+        ...(isRecord(m['values'])
+          ? {
+              values: {
+                label: isString(m['values']['label']) ? m['values']['label'] : '',
+                description: isString(m['values']['description']) ? m['values']['description'] : '',
+                commands: [],
+                remoteControl: m['values']['remoteControl'] === true,
+              },
+            }
+          : {}),
+        pane: m['pane'] === 'list' || m['pane'] === 'editor' ? m['pane'] : 'both',
         fields: parseStrings(m['fields']) ?? {},
         defaultLabel: isString(m['defaultLabel']) ? m['defaultLabel'] : '',
         reviewLabels: strings(m['reviewLabels']),
@@ -229,6 +282,11 @@ export class PresetManager implements vscode.Disposable {
   private ready = false;
   private lastRendered: RenderedPresets | undefined;
   private readonly testMessages = new Map<number, PresetsHostMessage>();
+  /**
+   * #240 review: the open editor's unsaved changes, as the panel last reported them. Kept when the panel closes (it
+   * cannot ask first), so opening it again in this window restores them.
+   */
+  private draft: PresetDraft | undefined;
   private testSeq = 0;
   private readonly disposables: { dispose(): unknown }[] = [];
 
@@ -360,16 +418,32 @@ export class PresetManager implements vscode.Disposable {
     def: HarnessDefinition,
     preset: StartPreset,
     own: ReadonlySet<string>,
+    builtinIds: ReadonlySet<string>,
     d: PresetDesignations,
     version: string,
   ): PresetRow {
     const command = def.remoteControlCommand;
     const ref = { harness: def.id, preset: preset.id };
+    const result = this.probeResult(def.id);
+    const model = result ? modelOption(result.options) : undefined;
+    const modelValue = model && preset.configOptions.find((o) => o.configId === model.id)?.value;
+    const isRemote = (text: string) =>
+      !!command &&
+      hasRemoteControl(
+        { configOptions: [], startupCommands: [{ text, rerunOnReconnect: false }] },
+        command,
+      );
     return {
       id: preset.id,
       label: preset.label,
       ...(preset.description ? { description: preset.description } : {}),
       summary: describeStartOptions(preset),
+      subtitle: presetSubtitle(
+        preset,
+        result && optionsForModel(result, typeof modelValue === 'string' ? modelValue : undefined),
+        isRemote,
+      ),
+      movable: own.has(preset.id) && !builtinIds.has(preset.id),
       builtin: !own.has(preset.id),
       inUserSettings: own.has(preset.id),
       isDefault: isDefault(d, ref),
@@ -403,18 +477,16 @@ export class PresetManager implements vscode.Disposable {
     const defs = this.defs(list);
     const d = readDesignations();
     const offered = this.offered(defs);
+    const builtins = this.defs([]);
     const harnesses = defs.map((def): PresetHarness => {
       const own = new Set(
         userPresets(list, def.id).flatMap((p) => (isString(p['id']) ? [p['id'].trim()] : [])),
       );
+      const builtinIds = new Set(
+        (builtins.find((b) => b.id === def.id)?.startPresets ?? []).map((p) => p.id),
+      );
       const result = this.probeResult(def.id);
-      const model = result ? modelOption(result.options) : undefined;
-      const groups = groupByModel({
-        id: def.id,
-        name: def.displayName,
-        presets: def.startPresets ?? [],
-        model: model && { configId: model.id, choices: model.choices },
-      });
+      const harnessDefault = d.harnessDefaults[def.id];
       const readOnlyReason = this.writable(def, list);
       const probeNote = this.probeNote(def);
       return {
@@ -424,56 +496,70 @@ export class PresetManager implements vscode.Disposable {
         writable: readOnlyReason === undefined,
         ...(readOnlyReason ? { readOnlyReason } : {}),
         defaultsSummary: describeStartOptions(def.startDefaults),
+        harnessDefaultLabel:
+          (harnessDefault !== undefined &&
+            def.startPresets?.find((p) => p.id === harnessDefault)?.label) ||
+          'Harness defaults',
         defaultsIsDefault: isDefault(d, { harness: def.id }),
         defaultsIsReview: isReview(d, { harness: def.id }),
         defaultsIsHarnessDefault: !Object.hasOwn(d.harnessDefaults, def.id),
         remoteControl: !!def.remoteControlCommand,
         probed: result !== undefined,
         ...(probeNote ? { probeNote } : {}),
-        groups: groups.map((g) => ({
-          model: g.model ?? '',
-          label: g.label,
-          presets: g.presets.map((p) =>
-            this.row(def, p, own, d, this.userPresetJson(list, def.id, p.id)),
-          ),
-        })),
+        presets: (def.startPresets ?? []).map((p) =>
+          this.row(def, p, own, builtinIds, d, this.userPresetJson(list, def.id, p.id)),
+        ),
       };
     });
-    const staleNotes: string[] = [];
+    const staleNotes: StaleNote[] = [];
     const usable = (ref: PresetRef) => {
       const h = offered.find((x) => x.id === ref.harness);
       return !!h && (ref.preset === undefined || h.presets.some((p) => p.id === ref.preset));
     };
     let defaultLabel = 'None: New Session starts with the most recently used harness.';
+    let defaultRef: PresetRef | undefined;
     if (d.defaultPreset) {
       const initial = initialChoice(d, offered);
       if (!initial) {
-        staleNotes.push(
-          `The default preset ${this.refLabel(d.defaultPreset, defs)} cannot be used (its harness is removed or disabled).`,
-        );
+        staleNotes.push({
+          text: `The default preset ${this.refLabel(d.defaultPreset, defs)} cannot be used (its harness is removed or disabled).`,
+          clear: { what: 'default' },
+        });
       } else {
         defaultLabel = this.refLabel(initial, defs);
+        defaultRef = initial;
         if (!usable(d.defaultPreset))
-          staleNotes.push(
-            `The default preset "${d.defaultPreset.preset ?? ''}" no longer exists; New Session uses ${defaultLabel}.`,
-          );
+          staleNotes.push({
+            text: `The default preset "${d.defaultPreset.preset ?? ''}" no longer exists; New Session uses ${defaultLabel}.`,
+            clear: { what: 'default' },
+          });
       }
     }
     for (const [harness, preset] of Object.entries(d.harnessDefaults))
       if (!usable({ harness, preset }))
-        staleNotes.push(
-          `The default preset of ${this.refLabel({ harness }, defs).replace(/ · harness defaults$/, '')} ("${preset}") is not available; its harness defaults are used.`,
-        );
+        staleNotes.push({
+          text: `The default preset of ${this.refLabel({ harness }, defs).replace(/ · harness defaults$/, '')} ("${preset}") is not available; its harness defaults are used.`,
+          clear: { what: 'harnessDefault', harness },
+        });
     for (const r of d.review)
       if (!usable(r))
-        staleNotes.push(
-          `The review preset ${this.refLabel(r, defs)} is not available; it is skipped.`,
-        );
-    if (typeof listOrError === 'string') staleNotes.unshift(listOrError);
+        staleNotes.push({
+          text: `The review preset ${this.refLabel(r, defs)} is not available; it is skipped.`,
+          clear: { what: 'review', ref: r },
+        });
+    if (typeof listOrError === 'string') staleNotes.unshift({ text: listOrError });
+    const choice = (ref: PresetRef): PresetChoice => ({ ref, label: this.refLabel(ref, defs) });
+    const usableReviews = d.review.filter(usable);
     return {
       harnesses,
       defaultLabel,
-      reviewLabels: d.review.filter(usable).map((r) => this.refLabel(r, defs)),
+      ...(defaultRef ? { defaultRef } : {}),
+      reviewLabels: usableReviews.map((r) => this.refLabel(r, defs)),
+      reviews: usableReviews.map(choice),
+      choices: offered.flatMap((h) => [
+        choice({ harness: h.id }),
+        ...h.presets.map((p) => choice({ harness: h.id, preset: p.id })),
+      ]),
       staleNotes,
       shadowed: this.shadowed(),
     };
@@ -486,6 +572,7 @@ export class PresetManager implements vscode.Disposable {
       case 'ready':
         this.ready = true;
         this.postState();
+        if (this.draft) this.post({ type: 'restoreDraft', draft: this.draft });
         for (const m of this.testMessages.values()) this.post(m);
         return;
       case 'fields':
@@ -498,7 +585,7 @@ export class PresetManager implements vscode.Disposable {
         await this.remove(msg.harness, msg.preset);
         return;
       case 'setDefault':
-        await this.designate((d) => withDefault(d, msg.ref && this.checkedRef(msg.ref)));
+        await this.designate((d) => withDefault(d, msg.ref && this.checkedRef(msg.ref, true)));
         return;
       case 'setHarnessDefault':
         await this.designate((d) =>
@@ -507,15 +594,39 @@ export class PresetManager implements vscode.Disposable {
             msg.harness,
             msg.preset === undefined
               ? undefined
-              : this.checkedRef({ harness: msg.harness, preset: msg.preset }).preset,
+              : this.checkedRef({ harness: msg.harness, preset: msg.preset }, true).preset,
           ),
         );
         return;
       case 'setReview':
         await this.designate((d) =>
-          withReview(d, msg.on ? this.checkedRef(msg.ref) : msg.ref, msg.on),
+          withReview(d, msg.on ? this.checkedRef(msg.ref, true) : msg.ref, msg.on),
         );
         return;
+      case 'draft':
+        this.draft = msg.draft;
+        return;
+      case 'move':
+        await this.move(msg.harness, msg.preset, msg.before);
+        return;
+      case 'startSession':
+        await this.startSession(msg.harness, msg.preset);
+        return;
+      case 'leave': {
+        const answer = await this.deps
+          .prompter()
+          .choose(
+            `Save the changes to "${msg.label}"?`,
+            'Your changes are lost if you don’t save them.',
+            ['Save', 'Discard'],
+          );
+        this.post({
+          type: 'leave',
+          request: msg.request,
+          choice: answer === 'Save' ? 'save' : answer === 'Discard' ? 'discard' : 'cancel',
+        });
+        return;
+      }
       case 'retryProbe':
         // Not awaited: a probe may take minutes; `probes.onDidChange` updates the panel.
         void this.deps.probes?.probe(msg.harness);
@@ -535,11 +646,18 @@ export class PresetManager implements vscode.Disposable {
     }
   }
 
-  /** `ref` when its harness and preset exist (in the list the panel shows); else a refusal. */
-  private checkedRef(ref: PresetRefMessage): PresetRef {
+  /**
+   * `ref` when its harness and preset exist (in the list the panel shows); else a refusal. `enabled`: the harness must
+   * also be turned on (a designation of a disabled harness would only be skipped, #240 review).
+   */
+  private checkedRef(ref: PresetRefMessage, enabled = false): PresetRef {
     const list = this.userList();
     const def = this.defs(typeof list === 'string' ? [] : list).find((d) => d.id === ref.harness);
     if (!def) throw new Refusal(`The harness "${ref.harness}" no longer exists.`);
+    if (enabled && def.disabled)
+      throw new Refusal(
+        `${def.displayName} is disabled, so its presets cannot be used. Turn it on in Manage Harnesses first.`,
+      );
     if (ref.preset !== undefined && !def.startPresets?.some((p) => p.id === ref.preset))
       throw new Refusal(`The preset "${ref.preset}" of ${def.displayName} no longer exists.`);
     return ref.preset === undefined
@@ -576,7 +694,73 @@ export class PresetManager implements vscode.Disposable {
       start: resolveStartOptions(def, msg.preset).configOptions,
       edited: new Map(Object.entries(msg.edited)),
     });
-    this.post({ type: 'fields', form: msg.form, request: msg.request, fields });
+    const own = def.startPresets?.find((p) => p.id === msg.preset)?.configOptions ?? [];
+    this.post({
+      type: 'fields',
+      form: msg.form,
+      request: msg.request,
+      fields,
+      setByPreset: own.map((o) => o.configId),
+    });
+  }
+
+  /**
+   * Start Session (#240): New Session filled in with the preset. The panel shows the user list, but New Session uses
+   * the effective one (a workspace list may replace it): checked against that first, before an open form is replaced.
+   */
+  private async startSession(harnessId: string, presetId: string | undefined): Promise<void> {
+    this.checkedRef(
+      presetId === undefined ? { harness: harnessId } : { harness: harnessId, preset: presetId },
+      true,
+    );
+    const list = this.userList();
+    const shown = this.defs(typeof list === 'string' ? [] : list).find((d) => d.id === harnessId);
+    const effective = this.deps.registry.get(harnessId);
+    const name = shown?.displayName ?? harnessId;
+    if (!effective || effective.disabled)
+      throw new Refusal(
+        `${name} is not available in this workspace (its settings remove or disable it), so New Session cannot use it here.`,
+      );
+    if (presetId !== undefined) {
+      const mine = shown?.startPresets?.find((p) => p.id === presetId);
+      const theirs = effective.startPresets?.find((p) => p.id === presetId);
+      if (!theirs)
+        throw new Refusal(
+          `This workspace's harness list has no preset "${mine?.label ?? presetId}" for ${name}, so New Session cannot ` +
+            'use it here. Presets saved in this panel apply in your other workspaces.',
+        );
+      if (JSON.stringify(theirs) !== JSON.stringify(mine)) {
+        const ok = await this.deps
+          .prompter()
+          .confirm(
+            `Open New Session with this workspace's "${theirs.label}"?`,
+            `This workspace's settings define the preset "${presetId}" of ${name} differently from your User ` +
+              'settings; New Session uses the workspace version.',
+            'Open New Session',
+          );
+        if (!ok) return;
+      }
+    }
+    await this.deps.startSession?.(harnessId, presetId);
+  }
+
+  /** Drag and drop (#240): moves a user preset within its harness's user list. */
+  private async move(
+    harnessId: string,
+    presetId: string,
+    before: string | undefined,
+  ): Promise<void> {
+    if (before === presetId) return;
+    await serializedSettingsWrite(async () => {
+      const list = this.userList();
+      if (typeof list === 'string') throw new Refusal(list);
+      const next = withUserPresetMoved(list, harnessId, presetId, before);
+      if (typeof next === 'string') throw new Refusal(next);
+      if (JSON.stringify(next) === JSON.stringify(list)) return;
+      await vscode.workspace
+        .getConfiguration('sunbeam')
+        .update('harnesses', next, vscode.ConfigurationTarget.Global);
+    });
   }
 
   private async save(msg: Extract<PresetsWebviewMessage, { type: 'save' }>): Promise<void> {
@@ -589,6 +773,7 @@ export class PresetManager implements vscode.Disposable {
       return;
     }
     const description = msg.values.description.trim() || undefined;
+    let savedId = '';
     try {
       await serializedSettingsWrite(async () => {
         // Read when the write runs: another window, an agent or New Session may have changed the list.
@@ -609,7 +794,7 @@ export class PresetManager implements vscode.Disposable {
           this.userPresetJson(list, def.id, msg.preset) !== (msg.version ?? '')
         )
           throw new Refusal(
-            'This preset changed elsewhere since you opened it, so nothing was saved. Cancel and edit it again.',
+            'This preset changed elsewhere since you opened it, so nothing was saved. Revert to load the new version.',
           );
         const own = userPresets(list, def.id);
         const taken = new Set([
@@ -617,6 +802,7 @@ export class PresetManager implements vscode.Disposable {
           ...own.flatMap((p) => (isString(p['id']) ? [p['id'].trim()] : [])),
         ]);
         const id = existing?.id ?? presetIdFromLabel(label, taken);
+        savedId = id;
         const before = own.findLast((p) => isString(p['id']) && p['id'].trim() === id);
         const raw = this.presetRaw(def, id, label, description, existing, msg.values, before);
         const secrets = presetSecrets(raw, before);
@@ -635,7 +821,7 @@ export class PresetManager implements vscode.Disposable {
       }
       throw err;
     }
-    this.post({ type: 'saved', form: msg.form });
+    this.post({ type: 'saved', form: msg.form, preset: savedId });
   }
 
   /**
@@ -733,6 +919,7 @@ export class PresetManager implements vscode.Disposable {
         'Delete',
       );
     if (!ok) return;
+    this.post({ type: 'deleting', harness: harnessId, preset: presetId });
     let cleared: string[] = [];
     await serializedSettingsWrite(async () => {
       const fresh = this.userList();
@@ -775,6 +962,16 @@ export class PresetManager implements vscode.Disposable {
 
   rendered(): RenderedPresets | undefined {
     return this.lastRendered;
+  }
+
+  /** The unsaved changes the panel last reported. */
+  pendingDraft(): PresetDraft | undefined {
+    return this.draft;
+  }
+
+  /** Closes the panel as the user would (the draft is kept). */
+  closePanel(): void {
+    this.panel?.dispose();
   }
 
   test(message: TestMessage): void {

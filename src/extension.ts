@@ -591,6 +591,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     registry,
     probes: harnessProbes,
     prompter: () => prompter,
+    // Created below; only called from the panel, after activation.
+    startSession: (harness, preset) => sessionsPanel.newSessionWithPreset(harness, preset),
     extensionUri: context.extensionUri,
     log,
     testMode,

@@ -102,7 +102,8 @@ export interface FormContext {
 export interface FormPrefill {
   harnessId?: string | undefined;
   presetId?: string | undefined;
-  folder: string;
+  /** Undefined: the usual first choice (#240: Start Session from Manage Presets). */
+  folder?: string | undefined;
   /** #33: the closed session the new one replaces; absent for a plain folder prefill (#61). */
   replaces?: { sessionId: string; title: string } | undefined;
   /** #212: the replaced session's settings (config id → value), chosen in the form where still offered. */

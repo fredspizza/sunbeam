@@ -162,3 +162,43 @@ export function withoutUserPreset(
   next[index] = entry;
   return next;
 }
+
+/**
+ * #240: the user's harness list with the preset `presetId` of `harnessId` moved right before `beforeId` (undefined:
+ * to the end). New Session lists presets in this order (after the built-in ones). A string says why it cannot be
+ * written (duplicate entries or presets, a preset that is not in the user list).
+ */
+export function withUserPresetMoved(
+  list: readonly unknown[],
+  harnessId: string,
+  presetId: string,
+  beforeId: string | undefined,
+): unknown[] | string {
+  const entries = idIndexes(list, harnessId);
+  if (entries.length > 1)
+    return (
+      `User settings have ${entries.length} entries for the harness "${harnessId}"; Sunbeam uses the last one. ` +
+      'Remove the duplicates in the settings first.'
+    );
+  const index = entries[0] ?? -1;
+  const found = list[index];
+  const presets: unknown[] =
+    isRecord(found) && Array.isArray(found['presets']) ? [...(found['presets'] as unknown[])] : [];
+  const at = idIndexes(presets, presetId);
+  const target = beforeId === undefined ? [] : idIndexes(presets, beforeId);
+  if (at.length > 1 || target.length > 1)
+    return (
+      `The User settings entry of "${harnessId}" has presets with the same id; Sunbeam uses the last one. ` +
+      'Remove the duplicates in the settings first.'
+    );
+  if (!isRecord(found) || at[0] === undefined)
+    return `No preset "${presetId}" for "${harnessId}" in User settings.`;
+  if (beforeId !== undefined && target[0] === undefined)
+    return `No preset "${beforeId}" for "${harnessId}" in User settings.`;
+  const [moved] = presets.splice(at[0], 1);
+  const to = beforeId === undefined ? presets.length : idIndexes(presets, beforeId)[0];
+  presets.splice(to ?? presets.length, 0, moved);
+  const next = [...list];
+  next[index] = { ...found, presets };
+  return next;
+}

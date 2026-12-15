@@ -514,34 +514,61 @@ other workspaces.
   that is configured already shows "Added as …" or "Built-in: …". Add is disabled where the agent cannot run.
 - An open New Session form follows the harness list at once (an added harness appears, a disabled one goes).
 
-### 6.6 Manage Presets (editor tab; WebviewPanel `sunbeam.presetManager`, #237)
+### 6.6 Manage Presets (editor tab; WebviewPanel `sunbeam.presetManager`, #237; layout #240)
 
 Opened by **Manage Presets** (Command Palette; the AI Sessions `…` menu, right below Manage Harnesses, and from Save
-as Start Option's confirmation). User decision (#237): an allowed webview, like Manage Harnesses. One section per
-harness (disabled ones dimmed): a **Harness defaults only** row, then its start presets grouped by model (the preset's
-value for the probe's model option, shown by the model's name; presets without a model under **Agent's default
-model** first), by label within a group.
+as Start Option's confirmation). User decision (#237): an allowed webview, like Manage Harnesses. Master-detail
+layout (#240):
 
-- **Add Preset** / **Edit** (form: name, description, the probed settings as in New Session, startup commands as
-  multi-line fields with "again on reconnect", the Remote Control checkbox where the harness has a command; the
-  preset's own Remote Control command stays in its place, locked to the checkbox; `_meta` shown read-only and kept,
-  as are keys Sunbeam does not know). Save is disabled until the extension answers, and refuses when the preset
-  changed elsewhere since the form opened. Without a probe result (not loaded, failed, harness disabled) the settings are
-  read-only and kept; a note offers **Check Again**. Saved config options: the values that differ from the agent's
-  own, plus every one the preset set before, minus values equal to the harness defaults it did not set itself (unlike
-  Save as Start Option, nothing else is pinned). A new preset's id comes from its name, unique per harness. A built-in
-  preset shows **Customize**, which saves a user preset with its id. Presets are written only to the user
-  `sunbeam.harnesses` entry (built-ins get one; a harness without a user entry is read-only), through the shared
-  settings write queue; duplicate entries or ids are refused with the reason, and so are secret-looking values or
-  `${env:…}` (as for `set_start_preset`). A banner says when the workspace list replaces the user list here.
-- **Delete** (user presets only) after a modal confirmation that names the designations it clears; deleting clears
-  them (unless a built-in preset of that id takes its place) and says so.
-- **Designations** (row buttons, also on the defaults row): **star** — the default, New Session's first choice
-  (`sunbeam.defaultPreset`; click again to clear; the defaults row means the harness defaults only, never its default
-  preset); **circle** — the harness's default preset, selected whenever the
-  harness is chosen in New Session (`sunbeam.harnessDefaultPresets`; the defaults row means none); **checklist** — a
-  review preset (`sunbeam.reviewPresets`, in the order set). The top shows the default and the review presets in
-  words, and a warning for each designation whose harness or preset is gone (skipped, never an error).
+- **Top:** title, a **Filter presets** box (name, subtitle, description, harness), **New Preset** (for the selected
+  preset's harness, else the first writable one) and "Open settings.json". Below it a banner when the workspace list
+  replaces the user list here, and a warning for each designation whose harness or preset is gone (skipped, never an
+  error), with a button that clears it.
+- **Designations strip:** **Default preset** — a dropdown of every enabled harness's presets plus "Harness defaults"
+  (`sunbeam.defaultPreset`; "None" clears it). New Session opens with it filled in; Sunbeam will also use it when it
+  starts a session by itself (future work). **Code reviews run on** — chips with a remove button and an **Add…**
+  dropdown (`sunbeam.reviewPresets`, in the order set).
+- **List (left):** one group per harness (disabled ones dimmed, with a note to turn them on in Manage Harnesses): a
+  header with the preset count and **+** (new preset), a "When picked in New Session" dropdown (the harness's default
+  preset, `sunbeam.harnessDefaultPresets`; "Harness defaults" clears it), then its presets in the order New Session
+  lists them (built-in ones first, then the user's own). Each row: name, a subtitle in the agent's words where the
+  probe knows them (`Opus 5.5 · Effort: High · Remote Control · 1 command`; "Agent defaults" when the preset sets
+  nothing), icons for default, harness default, review and Remote Control, and a dot for unsaved changes. User
+  presets that are not copies of built-in ones can be **dragged** to another place among the user's own presets of
+  that harness; the order is written to the user list (not while a filter is active). The model groups of #237 were
+  dropped for this: they could not show the order.
+- **Editor (right):** header with the name, harness, badges, **Start Session** (opens New Session filled in with the
+  harness and preset as saved, never starts one by itself; checked against the harness list New Session uses, so a
+  workspace list without the preset is refused with the reason and a workspace version that differs is confirmed first;
+  an open New Session form is replaced only after a confirmation; off for a disabled harness) and **Delete** (user
+  presets only). Sections: **General** (name, description); **Settings** (the probed settings as in New Session; values
+  the preset sets are marked "Set by this preset"; without a probe result — not loaded, failed, harness disabled — they
+  are read-only and kept, and a note offers **Check Again**); **When a session starts** (the Remote Control checkbox
+  where the harness has a command, the preset's own Remote Control command locked in its place; startup commands as
+  multi-line fields with "Again on reconnect"); **Advanced: \_meta** (read-only, kept, as are keys Sunbeam does not
+  know); **Use this preset** (checkboxes for the default, the harness default and code reviews; they apply at once, not
+  on Save; a new preset has to be saved first; for a disabled harness they can only be cleared, and the extension
+  refuses designating it). A sticky footer shows "Unsaved changes", **Revert** and **Save** (enabled only with changes,
+  disabled until the extension answers; while a save is in flight the editor is locked, so no edit is made that the save
+  would drop). A harness without a user entry is read-only, with the reason.
+- **Unsaved changes:** selecting another preset (or New Preset) asks **Save / Discard / Cancel** in a modal; Save
+  switches only when it succeeds. A state update rebuilds the editor only when it has no unsaved changes. Closing
+  the panel cannot ask, so the extension keeps the unsaved changes (in memory, for this window) and reopening the
+  panel restores them in the editor (drafts are sent at once, not debounced). A preset deleted elsewhere while it
+  has unsaved changes stays in the editor as a new preset (Save keeps it, **Discard** drops it); a harness removed
+  elsewhere keeps the editor open to discard. Banners and designations above the list scroll on their own (at most
+  40% of the height).
+- **Saving:** Save refuses when the preset changed elsewhere since the editor loaded it (Revert loads the new
+  version). Saved config options: the values that differ from the agent's own, plus every one the preset set before,
+  minus values equal to the harness defaults it did not set itself (unlike Save as Start Option, nothing else is
+  pinned). A new preset's id comes from its name, unique per harness, and it stays selected after saving. A built-in
+  preset saves a user preset with its id. Presets are written only to the user `sunbeam.harnesses` entry (built-ins
+  get one), through the shared settings write queue; duplicate entries or ids are refused with the reason, and so
+  are secret-looking values or `${env:…}` (as for `set_start_preset`).
+- **Delete** after a modal confirmation that names the designations it clears; deleting clears them (unless a
+  built-in preset of that id takes its place) and says so.
+- **Narrow panels** (under 700 px): the list or the editor, not both; selecting a preset shows the editor, whose
+  header has a back arrow.
 - **Run With…** for a review (§6.3, chat spec §4a) lists the review presets first; with exactly one, it runs on it
   without asking. The composer's Review button and `sunbeam.review.*` keep reviewing in the session itself.
 

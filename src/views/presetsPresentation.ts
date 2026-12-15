@@ -1,69 +1,49 @@
 /**
- * Manage Presets (#237): start presets grouped by harness, then by model (the preset's value for the harness's model
- * option). Presets that set no model start with the agent's own default model and are grouped under that. Pure: no
- * VS Code API.
+ * Manage Presets (#237, #240): how a preset reads in the list. Pure: no VS Code API.
  */
+import { type ConfigOption } from '../model/types';
 
-/** The config id presets use for the model when the harness was never probed. */
-const FALLBACK_MODEL_ID = 'model';
-
-export const NO_MODEL_LABEL = 'Agent’s default model';
-
-interface GroupPreset {
-  id: string;
-  label: string;
+interface SubtitlePreset {
   configOptions: readonly { configId: string; value: string | boolean }[];
+  startupCommands: readonly { text: string }[];
 }
 
-export interface GroupHarness<P extends GroupPreset> {
-  id: string;
-  name: string;
-  presets: readonly P[];
-  /** The probe's model option, when known: its id and choices (value → display name). */
-  model?: { configId: string; choices: readonly { value: string; name: string }[] } | undefined;
-}
+/** The text for a list row's second line when a preset sets nothing. */
+export const AGENT_DEFAULTS_LABEL = 'Agent defaults';
 
-export interface ModelGroup<P> {
-  /** The model value; undefined: presets that set no model. */
-  model: string | undefined;
-  label: string;
-  presets: P[];
-}
-
-/** The model value a preset sets, if any. */
-export function presetModel(
-  preset: GroupPreset,
-  modelConfigId: string | undefined,
-): string | undefined {
-  const id = modelConfigId ?? FALLBACK_MODEL_ID;
-  const value = preset.configOptions.find((o) => o.configId === id)?.value;
-  return typeof value === 'string' && value ? value : undefined;
+function optionText(
+  configId: string,
+  value: string | boolean,
+  options: readonly ConfigOption[] | undefined,
+): string {
+  const option = options?.find((o) => o.id === configId);
+  if (!option) return `${configId}: ${String(value)}`;
+  const shown =
+    typeof value === 'boolean' || option.type === 'boolean'
+      ? String(value) === 'true'
+        ? 'On'
+        : 'Off'
+      : (option.choices.find((c) => c.value === value)?.name ?? value);
+  // The model is what tells presets apart: its name alone.
+  return option.category === 'model' ? shown : `${option.name}: ${shown}`;
 }
 
 /**
- * A harness's presets by model: presets without a model first, then the models by display name (the probe's choice
- * name, else the raw value); presets by label within a group.
+ * A preset in one line, in the agent's words where the harness probe knows them (`Opus 5.5 · Effort: High ·
+ * Remote Control · 1 command`). `options`: the probe's config options for the preset's model; undefined: not probed
+ * (config ids and raw values). `isRemoteControl`: whether a startup command is the Remote Control one.
  */
-export function groupByModel<P extends GroupPreset>(harness: GroupHarness<P>): ModelGroup<P>[] {
-  const groups = new Map<string | undefined, ModelGroup<P>>();
-  for (const p of harness.presets) {
-    const model = presetModel(p, harness.model?.configId);
-    let group = groups.get(model);
-    if (!group) {
-      const label =
-        model === undefined
-          ? NO_MODEL_LABEL
-          : (harness.model?.choices.find((c) => c.value === model)?.name ?? model);
-      group = { model, label, presets: [] };
-      groups.set(model, group);
-    }
-    group.presets.push(p);
-  }
-  const byLabel = (a: { label: string }, b: { label: string }) =>
-    a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
-  const list = [...groups.values()];
-  for (const g of list) g.presets.sort(byLabel);
-  return list.sort(
-    (a, b) => Number(b.model === undefined) - Number(a.model === undefined) || byLabel(a, b),
-  );
+export function presetSubtitle(
+  preset: SubtitlePreset,
+  options: readonly ConfigOption[] | undefined,
+  isRemoteControl: (text: string) => boolean = () => false,
+): string {
+  const remote = preset.startupCommands.filter((c) => isRemoteControl(c.text)).length;
+  const commands = preset.startupCommands.length - remote;
+  const parts = [
+    ...preset.configOptions.map((o) => optionText(o.configId, o.value, options)),
+    ...(remote ? ['Remote Control'] : []),
+    ...(commands ? [commands === 1 ? '1 command' : `${commands} commands`] : []),
+  ];
+  return parts.join(' · ') || AGENT_DEFAULTS_LABEL;
 }
