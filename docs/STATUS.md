@@ -72,6 +72,11 @@ above are deliberate policy, not suppressions.
 - Chat spec §3 file cards: network locations (`file://host/…`, UNC and `//` paths) are Copy-only link cards; files
   outside the roots are not stat-ed until the user acts on the card; opening asks before any file-system access.
 
+### 2026-12-14 — "Too large to show" only for inline content (chat spec §3; #211)
+
+- Chat spec §3 Inline limit: only cards that would show content inline are flagged (an image inside the session's
+  folders, embedded image data, embedded text); other files are not, whatever their size.
+
 ### 2026-12-14 — Slash commands and the Prompt Library (chat spec §4a; #223)
 
 - Chat spec §4a: built-in ids follow the slash command names; new optional built-ins for commands not every
@@ -573,6 +578,15 @@ folders are checked only after the user acts on the card.
   `\\?\UNC`, a host-named image; no stat outside until marked; the cache's `markChecked`). Integration
   `chatFiles.test.ts`: the `files-v1` scenario adds `file://files-host.invalid/share/remote.png` (a Copy-only link)
   and an outside `away.txt` that does not exist, shown without Missing until the user opens it.
+
+## #211 — File cards: "Too large to show" only for inline content ✅
+
+Branch: `fix/211-too-large-flag`. `fileCard` sets `tooLarge` only when the limit withholds something the card would
+show: for a local file, an image (by MIME type or extension) inside the session's folders that is not missing; for
+embedded content, image data, or text that is not an image. A 10 MB PDF, zip or non-image blob is no longer flagged.
+Implementation choices: a large image outside the folders or missing is not flagged either (it would get no thumbnail
+anyway, and its own flag says why); while the stat is pending, the block's declared size still decides. Unit test in
+`test/unit/fileCards.test.ts`.
 
 ## #223 — Prompt Library: slash-command prompts and fallback ✅
 
