@@ -330,7 +330,10 @@ export class SessionsTreeProvider
         return [
           ...this.shownChildren(node.id).map((c) => this.subagentElement(c.id)),
           ...(node.kind === 'session'
-            ? delegatesUnder(this.store, node.id).map((d) => this.sessionElement(d.id))
+            ? delegatesUnder(this.store, node.id)
+                // #236: an archived delegate shows under its caller only with the archived toggle on.
+                .filter((d) => this.showArchived || !d.record.archived)
+                .map((d) => this.sessionElement(d.id))
             : []),
         ];
     }

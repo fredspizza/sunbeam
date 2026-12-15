@@ -343,6 +343,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const restoreAndReconnect = async (): Promise<{ reconnected: Promise<ReconnectOutcome[]> }> => {
     await sessionService.restore();
     temps.markInterrupted();
+    // #236: delegates of archived callers are archived, and ones whose caller is gone are forgotten.
+    delegates.restored();
     // #139: a cap lowered since the last run applies now, not only when the next run ends.
     void temps.prune();
     if (!settings().get<boolean>('reconnectOnStartup', true))

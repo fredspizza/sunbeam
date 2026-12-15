@@ -13,7 +13,7 @@ import { RecordPersistence, RECORDS_KEY, TranscriptCache } from '../../src/model
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
-import { delegateOf, type SessionRecord } from '../../src/model/types';
+import { delegateOf, type SessionLive, type SessionRecord } from '../../src/model/types';
 import {
   MemoryLogger,
   MemorySink,
@@ -234,6 +234,41 @@ suite('Delegate sessions (#29, mock agent)', function () {
     assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
   });
 
+  test('archiving a delegate while it reconnects ends its turn as cancelled (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    const second = r.delegates.continue(delegateId, 'Again.');
+    assert.equal(r.store.getSession(delegateId)?.connected, false, 'still reconnecting');
+    await r.service.setArchived(delegateId, true);
+    assert.equal((await second).state, 'cancelled');
+    const node = r.store.getSession(delegateId)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, false, 'not left running out of sight');
+    const sent = node.transcript.flatMap((t) =>
+      t.kind === 'message' && t.role === 'user' ? [t.text] : [],
+    );
+    assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
+  });
+
+  test('continue refuses a delegate the user archived: nothing is resumed or sent (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    await r.service.setArchived(delegateId, true);
+    const launches = r.launches.length;
+    assert.throws(() => r!.delegates.continue(delegateId, 'Again.'), /archived this delegate/);
+    assert.equal(r.delegates.isRunning(delegateId), false);
+    assert.equal(r.launches.length, launches, 'not resumed');
+    const node = r.store.getSession(delegateId)!;
+    assert.equal(node.connected, false);
+    assert.equal(delegateOf(node.record)?.turn?.state, 'done', 'the last turn is unchanged');
+  });
+
   test('a harness that cannot resume keeps its delegate alive; so does the caller lifetime', async () => {
     r = rig(kv, path.join(dir, '.cache'));
     const caller = await r.service.startSession('temp-no-marker', dir);
@@ -318,6 +353,31 @@ suite('Delegate sessions (#29, mock agent)', function () {
     assert.deepEqual(delegatesOf(r.store, deleted.id), []);
   });
 
+  test('a caller archived while its delegate launches takes the new delegate along, archived (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const service = r.service;
+    const startSession = service.startSession.bind(service);
+    let launched: string | undefined;
+    // Archived before the delegate is in the store: the cascade cannot see it yet.
+    service.startSession = async (...args: Parameters<typeof startSession>) => {
+      await service.setArchived(caller.id, true);
+      const s = await startSession(...args);
+      launched = s.id;
+      return s;
+    };
+    await assert.rejects(r.delegates.start(start(caller.id)), /caller session was archived/);
+    const late = r.store.getSession(launched!)!;
+    assert.equal(late.record.archived, true, 'archived with its caller');
+    assert.equal(delegateOf(late.record)?.archivedWithCaller, true);
+    assert.equal(late.connected, false, 'closed');
+    assert.equal(r.delegates.isRunning(late.id), false);
+    // Unarchiving the caller brings it back, like a delegate that was there already.
+    await r.service.setArchived(caller.id, false);
+    assert.equal(r.store.getSession(late.id)?.record.archived, false);
+  });
+
   test('a caller that was connected at the request but closed before start gets no delegate', async () => {
     r = rig(kv, path.join(dir, '.cache'));
     const caller = await r.service.startSession('temp-no-marker', dir);
@@ -383,6 +443,41 @@ suite('Delegate sessions (#29, mock agent)', function () {
     );
     assert.deepEqual(sent, ['/setup', 'Again.'], 'startup commands once, before the prompt');
     assert.equal(r.delegates.lastResult(result.delegateId)?.state, 'done');
+  });
+
+  test('archiving a never-prompted delegate while it is started fresh keeps the archive (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    r.store.updateRecord(delegateId, { neverPrompted: true });
+    // The user archives it while the new session in its place is being created.
+    const internals = r.service as unknown as {
+      createSession: (...args: unknown[]) => Promise<SessionLive>;
+    };
+    const create = internals.createSession.bind(r.service);
+    let archivedDuring = false;
+    internals.createSession = async (...args: unknown[]) => {
+      if (!archivedDuring) {
+        archivedDuring = true;
+        await r!.service.setArchived(delegateId, true);
+      }
+      return create(...args);
+    };
+    const result = await r.delegates.continue(delegateId, 'Again.');
+    assert.ok(archivedDuring, 'archived during the fresh start');
+    assert.equal(result.state, 'cancelled');
+    const freshId = r.delegates.currentId(delegateId);
+    assert.notEqual(freshId, delegateId, 'a new session took its place');
+    const fresh = r.store.getSession(freshId)!;
+    assert.equal(fresh.record.archived, true, 'the archive carried over');
+    assert.equal(delegateOf(fresh.record)?.callerId, caller.id);
+    await waitFor(() => !r!.store.getSession(freshId)?.connected, 5000, 'not left running');
+    const sent = fresh.transcript.flatMap((t) =>
+      t.kind === 'message' && t.role === 'user' ? [t.text] : [],
+    );
+    assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
   });
 
   test('an agent that ignores the cancel is shut down after the grace period', async () => {
@@ -510,17 +605,156 @@ suite('Delegate sessions: panel rows (#29)', () => {
     assert.equal(delegateTurnLabel(add('d4', 4, { delegate: { callerId: 'caller' } })), 'starting');
   });
 
-  test('the row menus: Cancel Turn while active, Close while connected, never the session-only ones', () => {
+  test('the row menus: Cancel Turn while active, Close while connected, Archive, Delete when supported', () => {
     const idle = delegate('m0', 4, 'caller', 'done');
-    assert.equal(delegateContextValue(idle), 'sunbeam.delegateSession disconnected');
+    assert.equal(delegateContextValue(idle), 'sunbeam.delegateSession unarchived disconnected');
     // Its turn runs while it still reconnects: no live state yet, Cancel Turn is offered all the same.
     const d = delegate('m1', 5, 'caller', 'running');
-    assert.equal(delegateContextValue(d), 'sunbeam.delegateSession active disconnected');
+    assert.equal(delegateContextValue(d), 'sunbeam.delegateSession active unarchived disconnected');
     store.setConnected('m1', true);
     store.setPromptInFlight('m1', true);
     const live = store.getSession('m1')!;
-    assert.equal(delegateContextValue(live), 'sunbeam.delegateSession active connected');
-    // The session menus match `^sunbeam\.session\b`: a delegate row never offers rename, archive or groups.
+    assert.equal(delegateContextValue(live), 'sunbeam.delegateSession active unarchived connected');
+    // #236: Delete like other sessions (connected, and the agent supports `session/delete`).
+    live.capabilities = { ...live.capabilities, delete: true } as typeof live.capabilities;
+    assert.match(delegateContextValue(live), /\bdeletable\b/);
+    store.updateRecord('m0', { archived: true });
+    assert.equal(
+      delegateContextValue(store.getSession('m0')!),
+      'sunbeam.delegateSession archived disconnected',
+    );
+    // The session menus match `^sunbeam\.session\b`: a delegate row never offers rename or groups.
     assert.doesNotMatch(delegateContextValue(live), /^sunbeam\.session\b/);
+  });
+});
+
+suite('Delegate sessions: archived with the caller (#236)', () => {
+  const at = (m: number) => `2026-12-15T10:0${m}:00.000Z`;
+  let store: SessionStore;
+  let delegates: DelegateSessions;
+  let forgotten: string[];
+
+  const add = (id: string, extra: Partial<SessionRecord> = {}) =>
+    store.addSession(
+      {
+        id,
+        harnessId: 'codex',
+        cwd: '/w/app',
+        additionalDirectories: [],
+        archived: false,
+        createdAt: at(0),
+        lastSeenAt: at(0),
+        ...extra,
+      },
+      { connected: false },
+    );
+  const delegate = (id: string, callerId: string, extra: Partial<SessionRecord> = {}) =>
+    add(id, { delegate: { callerId, turn: { state: 'done', startedAt: at(0) } }, ...extra });
+  const archived = (id: string) => store.getSession(id)?.record.archived === true;
+  const mark = (id: string) => delegateOf(store.getSession(id)!.record)?.archivedWithCaller;
+
+  setup(() => {
+    store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    forgotten = [];
+    const noEvent = () => ({ dispose: () => undefined });
+    // Only what archiving and the caller checks use; a turn is never started here.
+    const sessions = {
+      onDidRequestStop: noEvent,
+      onDidReplaceSession: noEvent,
+      forget: (id: string) => {
+        forgotten.push(id);
+        store.removeSession(id);
+        return Promise.resolve();
+      },
+      close: () => Promise.resolve(),
+    } as unknown as ConstructorParameters<typeof DelegateSessions>[0]['sessions'];
+    delegates = new DelegateSessions({ store, sessions, logger: new MemoryLogger() });
+  });
+
+  teardown(() => {
+    delegates.dispose();
+    store.dispose();
+  });
+
+  test('archiving a caller archives its delegates; unarchiving restores only those archived with it', () => {
+    add('caller');
+    delegate('d1', 'caller');
+    delegate('d2', 'caller', { archived: true });
+    delegates.restored();
+
+    store.updateRecord('caller', { archived: true });
+    assert.equal(archived('d1'), true);
+    assert.equal(mark('d1'), true);
+    assert.equal(mark('d2'), undefined, 'archived on its own before');
+
+    store.updateRecord('caller', { archived: false });
+    assert.equal(archived('d1'), false, 'restored with the caller');
+    assert.equal(mark('d1'), undefined);
+    assert.equal(archived('d2'), true, 'archived on its own: stays archived');
+  });
+
+  test('a delegate the user unarchives while its caller stays archived is not archived again on load', () => {
+    add('caller');
+    delegate('d1', 'caller');
+    delegates.restored();
+    store.updateRecord('caller', { archived: true });
+
+    store.updateRecord('d1', { archived: false });
+    assert.equal(mark('d1'), false, "the user's choice is kept");
+    delegates.restored();
+    assert.equal(archived('d1'), false, 'a window load leaves it shown');
+
+    // Archived again by the user: unarchiving the caller later leaves it archived.
+    store.updateRecord('d1', { archived: true });
+    assert.equal(mark('d1'), undefined);
+    store.updateRecord('caller', { archived: false });
+    assert.equal(archived('d1'), true);
+  });
+
+  test('on load, delegates of archived callers are archived and ones whose caller is gone are forgotten', async () => {
+    // The stuck case: a delegate left unarchived under a caller archived before this fix.
+    add('caller', { archived: true });
+    delegate('stuck', 'caller');
+    delegate('orphan', 'gone');
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.deepEqual(forgotten, [], 'while the window restores, a missing caller may still arrive');
+    assert.equal(archived('stuck'), false);
+
+    delegates.restored();
+    assert.equal(archived('stuck'), true);
+    assert.equal(mark('stuck'), true, 'unarchiving the caller brings it back');
+    await waitFor(() => forgotten.includes('orphan'), 2000, 'orphan forgotten');
+    assert.equal(store.getSession('orphan'), undefined);
+    assert.ok(store.getSession('stuck'), 'a delegate with a caller is kept');
+  });
+
+  test('an orphan that owns a worktree Sunbeam created is archived, not forgotten', async () => {
+    delegate('owner', 'gone', {
+      createdWorktree: '/w/app.worktrees/owner',
+      createdBranch: 'agent/owner',
+    });
+    delegate('plain', 'gone');
+    delegates.restored();
+    await waitFor(() => forgotten.includes('plain'), 2000, 'plain orphan forgotten');
+    await waitFor(() => archived('owner'), 2000, 'worktree owner archived');
+    assert.deepEqual(forgotten, ['plain'], 'the worktree owner is kept for Worktree Cleanup');
+    assert.equal(store.getSession('owner')?.record.createdWorktree, '/w/app.worktrees/owner');
+    // Later checks leave it alone; once its worktree is cleaned up, it goes like any orphan.
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.deepEqual(forgotten, ['plain']);
+    // The user unarchives it: it stays shown, through later checks and a window load.
+    store.updateRecord('owner', { archived: false });
+    assert.equal(mark('owner'), false, "the user's choice is kept");
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    delegates.restored();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.equal(archived('owner'), false, 'not archived again');
+    assert.deepEqual(forgotten, ['plain']);
+    store.updateRecord('owner', { createdWorktree: undefined, createdBranch: undefined });
+    store.flush();
+    await waitFor(() => forgotten.includes('owner'), 2000, 'forgotten after cleanup');
   });
 });

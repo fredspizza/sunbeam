@@ -74,6 +74,15 @@ above are deliberate policy, not suppressions.
 - Spec 07 §1: fields 1 and 2 start from the default preset and the harness default presets; Save as Start Option's
   confirmation offers Manage Presets. Chat spec §4a Run With…: review presets first; a single one runs without asking.
 
+### 2026-12-15 — Delegates archive with their caller (overview §5, §6.1; #236)
+
+- §6.1: delegate rows offer Archive / Unarchive and Delete (same rules as other sessions). Archiving a caller archives
+  its delegates; unarchiving it restores the ones archived with it. After a window restores, delegates of archived
+  callers are archived and ones whose caller is missing are forgotten.
+- §5: `delegate.archivedWithCaller` on the record.
+- Review: an orphaned delegate that owns a worktree Sunbeam created is archived, not forgotten; archiving a delegate
+  whose turn runs asks first and ends the turn.
+
 ### 2026-12-14 — File cards: outside-file confirmation per item and path (chat spec §3; #210)
 
 - Chat spec §3 file cards: the "Open it anyway?" yes is remembered per `<itemId>/<path>` instead of per card position,
@@ -635,6 +644,61 @@ raw `_meta` is editable; settings are read-only until the harness probe has a re
   (review presets first); integration `presetManager.test.ts` (menu entry, add with probed settings, edit keeping
   `_meta` and unknown keys, secret refusal, designations in the settings, New Session and Run With…, delete with
   confirmation clearing the designations).
+
+## #236 — Delegate sessions archive with their caller ✅
+
+Branch: `fix/236-delegate-archive`. Found as a stuck "Review #182 worktree changes" row: a delegate whose caller had
+been archived showed at the root (its caller's row was hidden), and delegate rows had no Archive or Delete, so it
+could not be removed. Decisions (user, recorded on #236):
+
+- **Cascade** (`DelegateSessions.onRecord`, on `SessionStore.onDidChangeRecord`): a caller going from unarchived to
+  archived archives its unarchived delegates with `delegate.archivedWithCaller: true` (record only; the caller is
+  closed, so `checkCallers` ends their processes as before). Unarchiving the caller restores only those. It watches
+  the record rather than `SessionService.setArchived`, so the panel, the `archive_session` tool, "new session from
+  this one" and Archive All Idle are all covered.
+- **The user's own choice wins:** a delegate unarchived while its caller stays archived gets
+  `archivedWithCaller: false` (a window load leaves it shown); one archived on its own stays archived when the caller
+  comes back.
+- **Load** (`DelegateSessions.restored()`, called after `SessionService.restore()`): delegates of archived callers
+  without a mark are archived (this also fixes rows already stuck), and from then on a delegate whose caller is
+  missing is forgotten. Before, only a caller seen in the same window lifetime took its delegates along
+  (`seenCallers`, kept for the restore itself, where a delegate can arrive before its caller).
+- **Panel:** `delegateContextValue` adds `archived`/`unarchived` and `deletable`; menus for Archive, Unarchive and
+  Delete on delegate rows. An archived delegate shows under its caller only with the archived toggle on. No Rename.
+- **MCP tools:** unchanged; `list_sessions` and `archive_session` still exclude delegates.
+- Tests: `delegateSessions.test.ts` (row tokens; cascade and restore; the user's unarchive kept across a load;
+  archive and forget on load).
+- Review fixes:
+  - **Worktree owners are kept:** a delegate whose caller is gone but which owns a worktree Sunbeam created
+    (`createdWorktree`) is closed and archived instead of forgotten, in the window and on load. `forget` would drop
+    the only proof of ownership, and Worktree Cleanup lists only recorded owners. Once its worktree is cleaned up
+    (`createdWorktree` cleared), it is forgotten like any orphan.
+  - **Archiving ends the turn:** a delegate that becomes archived while its turn runs (also while it still
+    reconnects, not connected yet) has the turn ended as cancelled (`DelegateSessions.onRecord` → `end`), so it
+    cannot run on out of sight. The panel's Archive also asks for confirmation when the delegate's turn is
+    `running`, not only when the session reports running.
+  - Tests: unit (orphan worktree owner archived, then forgotten after cleanup; archive while reconnecting cancels the
+    turn before its prompt) and integration (`delegateSessions.test.ts`: an archived delegate shows under its caller
+    only with the archived toggle on).
+- Second review:
+  - **`continue` refuses an archived delegate** (`DelegateSessions.continue` throws, so the tool answers with an
+    error): the user archived it, and a resumed turn would run hidden. The caller can start a new delegate instead.
+  - **A kept orphan can be unarchived:** unarchiving a delegate whose caller is gone (like one whose caller is
+    archived) sets `archivedWithCaller: false`, and the caller checks no longer archive it again.
+  - Tests: unit (`continue` on an archived delegate resumes nothing; an unarchived worktree owner stays shown through
+    caller checks and a load).
+- Third review:
+  - **Delete Session with Remove Worktree** (all sessions, now reachable from delegate rows): accepting the removal
+    closed the connection first, so `SessionService.delete` then failed and the session stayed while its worktree was
+    gone. `WorktreeCleanup.deleteSession` asks first, lets the agent delete the session, then removes the worktree
+    from the record kept from before (a failed delete leaves the worktree alone). Spec 07 §2 updated.
+  - **Late launch:** a delegate whose `session/new` finishes after its caller was archived (so the cascade could not
+    see it) is archived with `archivedWithCaller: true` and closed; `start` rejects with "was archived". A caller
+    archived without having been connected is now caught too.
+  - **Fresh start (#152):** `startFresh` copies group, archive state, titles and the delegate info from the record
+    as it is after the new session was created, not from before, so archiving during the reconnect is kept.
+  - Tests: unit (caller archived during launch; archive during a fresh start) and integration (`phase7.test.ts`:
+    Delete Session with Remove Worktree deletes the session and removes the worktree).
 
 ## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
 

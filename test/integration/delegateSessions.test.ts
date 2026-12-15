@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
-import { delegateOf } from '../../src/model/types';
+import { delegateOf, type SessionRecord } from '../../src/model/types';
+import { type SessionsElement } from '../../src/views/SessionsTreeProvider';
 import { waitFor } from '../support/fakes';
 import { infoRows, infoSection, settingsRows } from '../support/infoTree';
 import { mockLaunch } from '../support/mockAgent';
@@ -60,11 +61,16 @@ suite('Delegate sessions (integration, #29)', function () {
     // Callers first: forgetting one forgets its delegates in the background, so those are only waited for.
     for (const s of api.store.topLevel())
       if (ours(s.record.cwd) && !delegateOf(s.record)) await api.sessions.forget(s.id);
+    // #236: a delegate that owns a worktree Sunbeam created is archived instead (Worktree Cleanup needs its record).
+    const keptOwner = (s: { record: SessionRecord }) =>
+      s.record.createdWorktree !== undefined && s.record.archived;
     await waitFor(
-      () => !api.store.topLevel().some((s) => ours(s.record.cwd)),
+      () => api.store.topLevel().every((s) => !ours(s.record.cwd) || keptOwner(s)),
       10_000,
-      "the suite's delegates forgotten with their callers",
+      "the suite's delegates forgotten with their callers, or archived as worktree owners",
     );
+    for (const s of api.store.topLevel()) if (ours(s.record.cwd)) await api.sessions.forget(s.id);
+    assert.ok(!api.store.topLevel().some((s) => ours(s.record.cwd)), "the suite's sessions gone");
     await config().update('harnesses', undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -137,6 +143,48 @@ suite('Delegate sessions (integration, #29)', function () {
       'banner',
     );
     assert.equal(api.chat.rendered(delegateId)?.composerVisible, false);
+  });
+
+  test('an archived delegate shows under its caller only with the archived toggle on (#236)', () => {
+    const at = (m: number) => `2026-12-15T10:0${m}:00.000Z`;
+    const add = (id: string, minute: number, extra: Partial<SessionRecord> = {}) =>
+      api.store.addSession(
+        {
+          id,
+          harnessId: 'mock-delegate-codex',
+          cwd: dir,
+          additionalDirectories: [],
+          archived: false,
+          createdAt: at(minute),
+          lastSeenAt: at(minute),
+          ...extra,
+        },
+        { connected: false },
+      );
+    const caller = 'tree-caller-236';
+    const delegate = { callerId: caller, turn: { state: 'done' as const, startedAt: at(1) } };
+    add(caller, 0);
+    add('tree-archived-236', 1, { archived: true, delegate });
+    add('tree-shown-236', 2, { delegate });
+    api.store.flush();
+    const provider = api.sessionsPanel.provider;
+    const ids = (elements: SessionsElement[]) =>
+      elements.flatMap((e) => (e.type === 'session' ? [e.sessionId] : []));
+    const under = () => ids(provider.getChildren(provider.sessionElement(caller)));
+    const before = provider.archivedVisible;
+    try {
+      provider.setShowArchived(false);
+      assert.deepEqual(under(), ['tree-shown-236'], 'the archived delegate is hidden');
+      provider.setShowArchived(true);
+      assert.deepEqual(under(), ['tree-archived-236', 'tree-shown-236'], 'both, oldest first');
+      const roots = ids(provider.getChildren());
+      assert.ok(
+        !roots.includes('tree-archived-236') && !roots.includes('tree-shown-236'),
+        'never root rows while the caller is shown',
+      );
+    } finally {
+      provider.setShowArchived(before);
+    }
   });
 
   test('the host refuses messages from a delegate chat that would prompt or reconfigure it', async () => {

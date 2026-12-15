@@ -1269,6 +1269,21 @@
           "group": "2_session@2"
         },
         {
+          "command": "sunbeam.archiveSession",
+          "when": "view == sunbeam.sessions && viewItem =~ /^sunbeam\\.delegateSession\\b/ && viewItem =~ /\\bunarchived\\b/",
+          "group": "2_session@3"
+        },
+        {
+          "command": "sunbeam.unarchiveSession",
+          "when": "view == sunbeam.sessions && viewItem =~ /^sunbeam\\.delegateSession\\b/ && viewItem =~ /\\barchived\\b/",
+          "group": "2_session@3"
+        },
+        {
+          "command": "sunbeam.deleteSession",
+          "when": "view == sunbeam.sessions && viewItem =~ /^sunbeam\\.delegateSession\\b/ && viewItem =~ /\\bdeletable\\b/",
+          "group": "2_session@4"
+        },
+        {
           "command": "sunbeam.copySessionId",
           "when": "view == sunbeam.sessions && viewItem =~ /^sunbeam\\.delegateSession\\b/",
           "group": "4_info@1"

@@ -146,6 +146,11 @@ export interface DelegateInfo {
   /** The last turn the caller started (persisted, so that a window reload reports it interrupted). */
   turn?:
     { state: DelegateTurnState; startedAt: string; finishedAt?: string | undefined } | undefined;
+  /**
+   * #236: `true` when it was archived because its caller was (unarchiving the caller restores it); `false` when
+   * the user unarchived it while its caller stayed archived or was gone (it is not archived again for that).
+   */
+  archivedWithCaller?: boolean | undefined;
 }
 
 /** A record's delegate info when it is well-formed (records are untrusted stored data). */
@@ -166,6 +171,9 @@ export function delegateOf(record: SessionRecord): DelegateInfo | undefined {
             ...(typeof t['finishedAt'] === 'string' ? { finishedAt: t['finishedAt'] } : {}),
           },
         }
+      : {}),
+    ...(typeof r['archivedWithCaller'] === 'boolean'
+      ? { archivedWithCaller: r['archivedWithCaller'] }
       : {}),
   };
 }

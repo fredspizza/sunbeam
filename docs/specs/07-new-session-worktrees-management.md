@@ -100,7 +100,9 @@ the old session will be archived. On Create:
   unless the user ticks "Include worktrees with uncommitted changes" in a second explicit confirm),
   optional "Also delete branch" (only if merged into base, else skip with a note). Never touch
   worktrees not created by us.
-- Offer cleanup when archiving a session that owns a clean worktree ("Remove its worktree too?").
+- Offer cleanup when archiving a session that owns a clean worktree ("Remove its worktree too?"), and when deleting
+  one: asked first, but the agent deletes the session before the worktree is removed (its `session/delete` needs the
+  live connection; #236).
 
 ### 3. Session management in the Sessions Panel
 
