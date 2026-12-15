@@ -239,11 +239,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     budgeted like a text file, capped like Markdown. DOMPurify drops scripts and event handlers; forms, frames,
     embeds, media, `<base>`, `<link>` and `<meta>` go too; every URL attribute is removed, so links keep their text
     but go nowhere. The page's `<style>` elements and `style` attributes apply through the CSSOM inside a shadow root
-    (never the chat), without `@import`, `@font-face`, rules aimed at the shadow host or any URL but a single
+    (never the chat), without `@import`, `@font-face`, `@scope`, rules aimed at the shadow host or any URL but a single
     `data:` one; `html`, `:root` and `body` selectors match the preview, which is painted like a page (light by
     default). The chat's CSS clips the preview's host, so nothing the page draws (fixed positioning included) can
     cover the chat.
-    `<img>` with a relative `src` shows the image next to the HTML file when it is inside the session's roots, an
+    A shown `<img>` (not in a comment, `<template>`, `<script>` or `<noscript>`) with a relative `src` shows the
+    image next to the HTML file when it is inside the session's roots, an
     inline image type and within the limit, its data taken from the same preview budget (at most 16 per preview);
     other images (remote, outside, too large) show an empty frame. The chat's CSP is unchanged and stays the
     backstop.

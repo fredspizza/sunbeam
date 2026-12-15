@@ -845,6 +845,15 @@ suite('File cards (#187)', () => {
       ['chart.png', 'img/a&b.png', 'c.gif'],
       'relative sources only, decoded, without repeats',
     );
+    // Trimmed, as the webview reads `src`; images the preview never shows are not counted (#243 review).
+    assert.deepEqual(
+      htmlImageSources(
+        `<img src=" spaced.png "><!-- <img src="comment.png"> --><template><img src="t.png"></template>
+         <script>"<img src='s.png'>"</script><noscript><img src="n.png"></noscript><title><img src=x.png></title>
+         <img src="after.png"><!-- unclosed <img src="tail.png">`,
+      ),
+      ['spaced.png', 'after.png'],
+    );
 
     const HTML = abs('repo', 'out', 'page.html');
     const CHART = abs('repo', 'out', 'chart.png');
@@ -854,7 +863,7 @@ suite('File cards (#187)', () => {
     const BIG = abs('repo', 'out', 'big.png');
     const relAway = path.relative(path.dirname(HTML), AWAY).split(path.sep).join('/');
     const html = [
-      '<img src="chart.png?v=1">',
+      '<img src=" chart.png?v=1 ">',
       '<img src="img/a%20b.png">',
       '<img src="../logo.png">',
       `<img src="${relAway}">`,

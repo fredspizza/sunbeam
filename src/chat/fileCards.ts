@@ -563,17 +563,26 @@ function decodeAttribute(value: string): string {
 }
 
 /**
- * The `src` values of an HTML text's `<img>` elements that name a relative local file, decoded as the webview reads
- * them (`getAttribute`), in order and without repeats. URLs with a scheme (`http:`, `data:`, `file:`, …), protocol
- * relative (`//host`) and root-relative (`/x`) ones are left out: the preview never loads them (#243).
+ * Parts of an HTML text whose `<img>` tags the preview never shows (#243 review): comments, and the content of
+ * `<template>`, `<script>`, `<noscript>`, `<style>`, `<textarea>` and `<title>`. An unclosed one runs to the end,
+ * as the browser parses it.
+ */
+const HIDDEN_HTML =
+  /<!--[\s\S]*?(?:-->|$)|<(template|script|noscript|style|textarea|title)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
+
+/**
+ * The `src` values of an HTML text's shown `<img>` elements that name a relative local file, decoded and trimmed
+ * as the webview reads them (DOMPurify trims attribute values; the webview trims too), in order and without repeats. URLs with a scheme (`http:`, `data:`,
+ * `file:`, …), protocol relative (`//host`) and root-relative (`/x`) ones are left out: the preview never loads them
+ * (#243).
  */
 export function htmlImageSources(html: string): string[] {
   const found = new Set<string>();
   const tag = /<img\b[^>]*>/gi;
-  for (const [img] of html.matchAll(tag)) {
+  for (const [img] of html.replace(HIDDEN_HTML, '').matchAll(tag)) {
     const m = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(img);
     if (!m) continue;
-    const src = decodeAttribute((m[1] ?? m[2] ?? m[3] ?? '').trim());
+    const src = decodeAttribute(m[1] ?? m[2] ?? m[3] ?? '').trim();
     if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('\\'))
       continue;
     found.add(src);

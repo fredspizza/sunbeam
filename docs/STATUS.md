@@ -721,6 +721,15 @@ SVG keeps only the card and links are inert text.
   nested declarations and keyframes. SVG attributes with a non-local `url(…)` are removed. The image map is looked
   up with `Object.hasOwn`. The chat's CSP blocked every load the reviewer built, so the URL issues were defense in
   depth only.
+- **Branch review fixes:** `@scope` rules are dropped at any depth: `@scope (:host)` and a prelude-less `@scope` in
+  a shadow root match the host with `:scope`, so their `!important` declarations undid the clipping again (confirmed
+  in headless Chrome and by the integration test with the fix disabled). The host's image scan skips comments and
+  the content of `<template>`, `<script>`, `<noscript>`, `<style>`, `<textarea>` and `<title>`, so hidden `<img>`
+  tags no longer take budget or the 16-image cap. SVG and other attributes are kept only when every `url(` in them
+  is a local `#` reference; a value with a backslash and a parenthesis (a possible CSS escape) is dropped unless it
+  is `alt`, `title` or `aria-*`. A reported trim mismatch between host and webview `src` keys was not real:
+  DOMPurify trims attribute values, so the host's trimmed keys already matched; the webview now trims too, so
+  the match no longer depends on DOMPurify's behavior, and the test covers a padded `src`.
 - **Tests:** unit (`test/unit/fileCards.test.ts`: preview kinds, `<img>` source extraction, the image map inside and
   outside the roots, over the limit, the budget and the cap, embedded HTML); integration
   (`test/integration/chatFiles.test.ts`: a page with scripts, handlers, remote CSS/images/fonts, a form, an iframe,

@@ -34,14 +34,17 @@ export function renderHtmlPreview(
   // Disarmed while still inert, so no element of the chat's document ever has a URL or a `style` attribute.
   const inert = body ? [...body.querySelectorAll('*')] : [];
   const styles = inert.map((el) => el.getAttribute('style'));
-  const sources = inert.map((el) => (el.localName === 'img' ? el.getAttribute('src') : null));
+  // Trimmed like the host's keys (`htmlImageSources`); DOMPurify trims attribute values already.
+  const sources = inert.map((el) =>
+    el.localName === 'img' ? (el.getAttribute('src')?.trim() ?? null) : null,
+  );
   for (const el of inert) {
     for (const name of URL_ATTRIBUTES) el.removeAttribute(name);
     el.removeAttribute('style');
-    // SVG presentation attributes may hold `url(…)` (`fill`, `filter`, `mask`): only local references stay.
+    // SVG presentation attributes may hold `url(…)` (`fill`, `filter`, `mask`): kept only when every one is a local
+    // `#` reference (#243 review).
     for (const attr of [...el.attributes])
-      if (/url\s*\(/i.test(attr.value) && !/^\s*url\(\s*["']?#/i.test(attr.value))
-        el.removeAttribute(attr.name);
+      if (!localUrls(attr.name, attr.value)) el.removeAttribute(attr.name);
   }
   const root = h('div', { class: 'html-body' });
   // `<html>` and `<body>` become two wrappers with their classes and styles.
@@ -69,6 +72,18 @@ export function renderHtmlPreview(
   shadow.adoptedStyleSheets = [baseSheet(), pageSheet(css)];
   shadow.append(doc);
   return host;
+}
+
+/**
+ * Whether an attribute value is safe to keep for its URLs: every `url(` in it is a local reference (`url(#id)`,
+ * quoted or not). A value with a backslash and a parenthesis could spell `url(` in CSS escapes (`u\\72l(`) and is
+ * not kept, except in text attributes (`alt`, `title`, `aria-*`), which are never parsed as CSS.
+ */
+function localUrls(name: string, value: string): boolean {
+  const urls = value.match(/url\s*\(/gi)?.length ?? 0;
+  const local = value.match(/url\s*\(\s*["']?#[^"'()\\\s]*["']?\s*\)/gi)?.length ?? 0;
+  if (urls !== local) return false;
+  return !(value.includes('\\') && value.includes('(')) || /^(alt|title|aria-.*)$/i.test(name);
 }
 
 /** A `style` attribute's declarations, set through the CSSOM (which the CSP allows), without URLs. */
@@ -163,7 +178,7 @@ function pageSheet(css: string): CSSStyleSheet {
 const HOST_SELECTOR = /:host|::slotted|::part|:has-slotted/i;
 
 /**
- * Makes a rule list safe, innermost first: `@font-face` and `@import` rules and rules aimed at the host go, every
+ * Makes a rule list safe, innermost first: `@font-face`, `@import` and `@scope` rules and rules aimed at the host go, every
  * rule with declarations (style rules, nested declarations, keyframes, `@page`) loses its URL-valued ones, and
  * `html`/`:root`/`body` selectors are pointed at the wrappers.
  */
@@ -171,7 +186,12 @@ function safeRules(rules: CSSRuleList, remove: ((index: number) => void) | undef
   for (let i = rules.length - 1; i >= 0; i--) {
     const rule = rules[i];
     if (!rule) continue;
-    if (rule instanceof CSSFontFaceRule || rule instanceof CSSImportRule) {
+    // `@scope (:host)`, and `@scope` without a prelude in a shadow root, match the host with `:scope` (#243 review).
+    if (
+      rule instanceof CSSFontFaceRule ||
+      rule instanceof CSSImportRule ||
+      rule instanceof CSSScopeRule
+    ) {
       remove?.(i);
       continue;
     }

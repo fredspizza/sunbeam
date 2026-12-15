@@ -277,14 +277,17 @@ html { contain: none !important; overflow: visible !important; position: fixed !
 .trick { background-image: url("data:,\\") url('data:"), url("https://example.invalid/t.png"), url("data:,')"); }
 .nest { .x { color: red; } background-image: url("https://example.invalid/n.png"); }
 .var { --u: u\\72l(https://example.invalid/v.png); background-image: var(--u); }
+@scope (:host) { :scope { contain: none !important; overflow: visible !important; position: fixed !important; z-index: 2147483647 !important; } }
+@scope { :scope { contain: none !important; overflow: visible !important; position: fixed !important; } }
+@media all { @scope { :scope { overflow: visible !important; } } }
 </style></head>
 <body><h1>Quarterly report</h1>
 <p class="pin" style="color: rgb(4, 5, 6); background: url(https://example.invalid/s.png)">Pinned</p>
-<img src="img/chart.png" alt="chart"><img src="https://example.invalid/r.png" alt="remote">
+<img src=" img/chart.png " alt="chart"><!-- <img src="img/chart.png"> --><img src="https://example.invalid/r.png" alt="remote">
 <a href="https://example.invalid/" onclick="alert(1)">A link</a>
 <script>document.title = 'ran'</script><div class="bg" onmouseover="alert(2)">bg</div>
 <div class="cover"></div><div class="trick">t</div><div class="nest">n</div><div class="var">v</div>
-<svg width="10" height="10"><rect width="10" height="10" fill="url(https://example.invalid/f.svg#p)"/></svg>
+<svg width="10" height="10"><rect width="10" height="10" fill="url(https://example.invalid/f.svg#p)"/><rect width="1" height="1" filter="url(#a) url(https://example.invalid/f.svg#b)"/><rect width="1" height="1" fill="url(#ok)"/></svg>
 <form action="https://example.invalid/"><input name="q"></form>
 <iframe src="https://example.invalid/"></iframe>
 </body></html>`,
@@ -325,6 +328,7 @@ html { contain: none !important; overflow: visible !important; position: fixed !
     ])
       assert.ok(!html().includes(gone), `no ${gone}`);
     assert.equal((html().match(/<img /g) ?? []).length, 2);
+    assert.ok(html().includes('fill="url(#ok)"'), 'local SVG references stay');
     assert.equal((html().match(/data-missing/g) ?? []).length, 1, 'the remote image is not loaded');
     // Nothing besides the inert parse's inline styles (see chatMarkdown) was blocked: nothing tried to load.
     const violations = (rendered(id)?.markdown?.cspViolations ?? []).filter(
