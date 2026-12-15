@@ -70,10 +70,12 @@ above are deliberate policy, not suppressions.
 ### 2026-12-14 — File cards: outside-file confirmation per item and path (chat spec §3; #210)
 
 - Chat spec §3 file cards: the "Open it anyway?" yes is remembered per `<itemId>/<path>` instead of per card position,
-  so a `tool_call_update` or v2 message update that swaps a card's file asks again. Each card carries `ref` (path,
-  URI, or embedded name; `fileSourceRef`), and `fileAction` sends it back; `fileCardSource` returns `'changed'` when
-  the card now resolves to something else, and the panel refuses the action (logged, status bar "The file changed;
-  click it again"). Embedded cards are matched by name only (they never ask, so a swap there is harmless).
+  so a `tool_call_update` or v2 message update that swaps a card's file asks again. Each card carries `ref`
+  (`fileSourceRef`: the kind plus the path, the URI, or a content hash and the name of embedded content), and
+  `fileAction` sends it back; `fileCardSource` returns `'changed'` when the card now resolves to something else or
+  its item no longer has that card, and the panel refuses the action (logged, status bar "The file changed; click it
+  again"). Embedded content hashes are cached per ACP block (images, image blobs); text resources are hashed on each
+  render.
 
 ### 2026-12-14 — Shown tool calls fold into lines again (chat spec §2; #233)
 

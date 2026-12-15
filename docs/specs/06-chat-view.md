@@ -197,11 +197,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   - Cards point to the file and keep no copy. Files outside the session's roots (cwd + additional directories)
     are flagged "Outside session folders", get no thumbnail, and Preview, Open and Reveal ask first (a modal, once
     per item and path, #210: a card whose content is replaced asks again; Save As and Copy Path do not ask). An action
-    carries what the card showed (path, URI or name); if the card now resolves to something else, it is refused with
-    a status bar note. Nothing outside the roots is looked at automatically (#209): such a
-    card shows only the size the agent reported and no Missing flag until the user acts on it (confirms opening it,
-    or Save As); from then on (per path, for the window) it is checked like a file inside. Opening asks before the
-    file system is touched; a path inside the roots is re-checked with symlinks resolved before opening.
+    carries what the card showed (kind plus path, URI, or content hash and name); if the card now resolves to
+    something else or is gone, it is refused with a status bar note. Nothing outside the roots is looked at
+    automatically (#209): such a card shows only the size the agent reported and no Missing flag until the user acts
+    on it (confirms opening it, or Save As); from then on (per path, for the window) it is checked like a file
+    inside. Opening asks before the file system is touched; a path inside the roots is re-checked with symlinks
+    resolved before opening.
   - Inline limit: `sunbeam.chat.inlineContentLimit` (MB, default 5, the #59 image limit, measured as base64). Larger
     images get no thumbnail and larger embedded text is not shown inline; the card is flagged "Too large to show" and
     keeps its actions. Only such cards are flagged: an image inside the session's folders, embedded image data or

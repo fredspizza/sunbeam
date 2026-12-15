@@ -1,8 +1,8 @@
 /**
  * File card actions (#187): Preview, Open, Open to the Side, Save As, Reveal in Explorer / the file manager, and
- * Copy Path. Local files outside the session's folders ask once per item and path (#210) before they are opened or revealed, and
- * before the file system is touched (#209);
- * http(s) links open in the browser only on click; embedded content is written to a temporary file to open it.
+ * Copy Path. Local files outside the session's folders ask once per item and path (#210) before they are opened or
+ * revealed, and before the file system is touched (#209); http(s) links open in the browser only on click; embedded
+ * content is written to a temporary file to open it.
  */
 import { promises as fs } from 'node:fs';
 import os from 'node:os';

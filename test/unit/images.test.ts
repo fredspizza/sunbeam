@@ -256,11 +256,18 @@ suite('Image attachments in the chat (#59)', () => {
     const tool = items.find((i) => i.kind === 'tool');
     assert.ok(tool?.kind === 'tool');
     // Tool call images are file cards (#187); one without data is a card with nothing to open.
-    assert.deepEqual(tool.blocks[1], {
+    const block = tool.blocks[1];
+    assert.ok(block?.type === 'file');
+    assert.match(
+      block.card.ref,
+      /^embedded:[0-9a-f]{16}:image\.webp$/,
+      'kind, content hash, name (#210)',
+    );
+    assert.deepEqual(block, {
       type: 'file',
       card: {
         index: 1,
-        ref: 'image.webp',
+        ref: block.card.ref,
         name: 'image.webp',
         source: 'embedded',
         icon: 'file-media',
