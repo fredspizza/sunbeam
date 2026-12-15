@@ -9,6 +9,7 @@ import {
   type DelegateSummary,
   type DelegationPort,
 } from '../../src/mcp/delegation/delegationControl';
+import { CapAllowances } from '../../src/mcp/delegation/capAllowances';
 import { LaunchTracker } from '../../src/mcp/delegation/launches';
 import { type DelegateTurnResult } from '../../src/model/DelegateSessions';
 import { MemoryLogger } from '../support/fakes';
@@ -97,6 +98,11 @@ class FakePort implements DelegationPort {
   }
   maxRunning() {
     return this.max;
+  }
+  /** #248: harness/preset keys a cap allowance covers. */
+  exempt = new Set<string>();
+  capExempt(_callerId: string, harnessId: string, presetId: string | undefined) {
+    return this.exempt.has(`${harnessId}/${presetId ?? ''}`);
   }
   /** Old id → new id (a delegate started fresh on reconnect). */
   replacedIds = new Map<string, string>();
@@ -363,6 +369,74 @@ suite('built-in MCP (#29): delegation tools', function () {
     assert.ok(took < 290, `one budget, not two (${took} ms)`);
   });
 
+  test('#248 delegate with wait: false answers at once with the launch id', async () => {
+    port.next = new Promise(() => undefined);
+    const began = Date.now();
+    const r = parse(
+      await client.call('delegate', { agent: 'gemini', prompt: 'Review', wait: false }),
+    );
+    assert.ok(Date.now() - began < 150, 'did not wait');
+    assert.deepEqual(
+      { id: r['delegateId'], state: r['state'], starting: r['starting'] },
+      { id: 'launch-1', state: 'running', starting: true },
+    );
+    assert.equal(
+      parse(await client.call('get_delegate_result', { delegateId: 'launch-1' }))['delegateId'],
+      'new',
+    );
+  });
+
+  test('#248 get_delegate_result with delegateIds waits for all and reports each', async () => {
+    let finish!: (r: DelegateTurnResult) => void;
+    port.runningTurns.set('d1', new Promise((resolve) => (finish = resolve)));
+    port.results.set('d2', done('d2', { reply: 'Two.' }));
+    const pending = client.call('get_delegate_result', {
+      delegateIds: ['d1', 'd2', 'other', 'd1'],
+    });
+    setTimeout(() => {
+      finish(done('d1', { reply: 'One.' }));
+    }, 50);
+    const r = parse(await pending);
+    assert.equal(r['allFinished'], true);
+    const results = r['results'] as Record<string, unknown>[];
+    assert.deepEqual(
+      results.map((x) => [x['delegateId'], x['state'], x['reply'] ?? x['error']]),
+      [
+        ['d1', 'done', 'One.'],
+        ['d2', 'done', 'Two.'],
+        [
+          'other',
+          'error',
+          "No delegate other of this session. list_agents shows this session's delegates.",
+        ],
+      ],
+    );
+    port.runningTurns.set('d1', new Promise(() => undefined));
+    const partial = parse(await client.call('get_delegate_result', { delegateIds: ['d1', 'd2'] }));
+    assert.equal(partial['allFinished'], false, 'the budget ran out while d1 runs');
+    const both = await client.call('get_delegate_result', {
+      delegateId: 'd1',
+      delegateIds: ['d2'],
+    });
+    assert.equal(both.isError, true);
+    assert.equal((await client.call('get_delegate_result', {})).isError, true);
+  });
+
+  test('#248 a delegate covered by a cap allowance is not held to maxRunning', async () => {
+    port.max = 1;
+    port.runningCount = 1;
+    port.exempt.add('codex-acp/fast');
+    const covered = await client.call('delegate', {
+      agent: 'codex-acp',
+      preset: 'fast',
+      prompt: 'Review',
+    });
+    assert.equal(covered.isError, undefined, covered.content[0]?.text);
+    const other = await client.call('delegate', { agent: 'codex-acp', prompt: 'Review' });
+    assert.equal(other.isError, true, 'the harness defaults are another pair');
+    assert.match(other.content[0]?.text ?? '', /maxRunning/);
+  });
+
   test('continue: only own delegates, never while a turn runs', async () => {
     const other = await client.call('continue', { delegateId: 'other', prompt: 'x' });
     assert.equal(other.isError, true);
@@ -463,5 +537,32 @@ suite('built-in MCP (#29): the delegation group on the host', function () {
     assert.equal((await delegateClient.tools()).includes('delegate'), false);
     await delegateClient.close();
     await loopback.dispose();
+  });
+});
+
+suite('cap allowances (#248)', () => {
+  test('cover the pairs once each, only during the turn and only for its session', () => {
+    const a = new CapAllowances();
+    const turn = a.scope([
+      { harness: 'codex', preset: 'fast' },
+      { harness: 'claude' },
+      { harness: 'codex', preset: 'fast' },
+    ]);
+    assert.equal(a.covers('s1', 'codex', 'fast'), false, 'not before the turn starts');
+    turn.start('s1');
+    assert.equal(a.covers('s2', 'codex', 'fast'), false, 'another session');
+    assert.equal(a.covers('s1', 'claude', 'opus'), false, 'another preset');
+    assert.ok(a.take('s1', 'claude', undefined));
+    assert.equal(a.take('s1', 'claude', undefined), undefined, 'used up');
+    const giveBack = a.take('s1', 'codex', 'fast');
+    assert.ok(giveBack);
+    assert.ok(a.take('s1', 'codex', 'fast'), 'listed twice: twice');
+    assert.equal(a.covers('s1', 'codex', 'fast'), false);
+    giveBack();
+    assert.ok(a.covers('s1', 'codex', 'fast'), 'a failed launch gives it back');
+    turn.end();
+    assert.equal(a.covers('s1', 'codex', 'fast'), false, 'ends with the turn');
+    turn.start('s1');
+    assert.equal(a.covers('s1', 'codex', 'fast'), false, 'a scope opens once');
   });
 });

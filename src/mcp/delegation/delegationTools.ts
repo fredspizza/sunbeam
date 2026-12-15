@@ -40,8 +40,8 @@ async function waitFor<T>(promise: Promise<T>, ms: number): Promise<T | undefine
   }
 }
 
-function turnResult(r: DelegateTurnResult) {
-  return json({
+function turnValue(r: DelegateTurnResult): Record<string, unknown> {
+  return {
     delegateId: r.delegateId,
     state: r.state,
     ...(r.reply !== undefined ? { reply: r.reply } : {}),
@@ -50,28 +50,37 @@ function turnResult(r: DelegateTurnResult) {
     changedFiles: r.changedFiles,
     ...(r.cost ? { cost: r.cost } : {}),
     durationMs: r.durationMs,
-  });
+  };
 }
 
-function stillRunning(delegateId: string) {
-  return json({
+const turnResult = (r: DelegateTurnResult) => json(turnValue(r));
+
+function runningValue(delegateId: string): Record<string, unknown> {
+  return {
     delegateId,
     state: 'running',
     message:
       'The delegate is still working. Call get_delegate_result with this delegateId to wait for its answer.',
-  });
+  };
 }
 
-function stillStarting(launchId: string) {
-  return json({
+const stillRunning = (delegateId: string) => json(runningValue(delegateId));
+
+function startingValue(launchId: string): Record<string, unknown> {
+  return {
     delegateId: launchId,
     state: 'running',
     starting: true,
     message:
       'The delegate is still starting (its worktree or agent is being set up). Call get_delegate_result with ' +
       'this delegateId to wait; the result then gives the delegate its own id.',
-  });
+  };
 }
+
+const stillStarting = (launchId: string) => json(startingValue(launchId));
+
+/** A tool error's message. */
+const textOf = (r: ReturnType<typeof toolError>) => r.content[0]?.text ?? '';
 
 const launchFailed = (error: string) => toolError(`The delegate could not start: ${error}`);
 
@@ -149,7 +158,12 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
         };
   };
 
-  const overCap = (callerId: string) => {
+  /** A tool error when the caller is at `maxRunning`; a delegate a cap allowance covers (#248) is not held to it. */
+  const overCap = (
+    callerId: string,
+    start?: { harnessId: string; presetId: string | undefined },
+  ) => {
+    if (start && port.capExempt(callerId, start.harnessId, start.presetId)) return undefined;
     const max = port.maxRunning();
     return max > 0 && port.runningFor(callerId) >= max
       ? toolError(
@@ -196,7 +210,9 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
         "with it to wait again. The result has the agent's " +
         'answer, stop reason, the files it changed (relative to its folder), cost and duration. It works in this ' +
         "session's folder unless `worktree` is true (a new git worktree and branch off this session's branch). The " +
-        "user answers the delegate's permission requests. Send follow-ups with `continue`.",
+        "user answers the delegate's permission requests. Send follow-ups with `continue`. With `wait: false` it " +
+        'answers at once with the (launch) id, so several delegates can be started before waiting for any: then ' +
+        'wait for all of them with one get_delegate_result call (`delegateIds`).',
       inputSchema: z.object({
         agent: z.string().describe('Agent (harness) id from list_agents.'),
         prompt: z
@@ -214,17 +230,23 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
           .describe(
             "Work in a new git worktree and branch off this session's branch. Default false.",
           ),
+        wait: z
+          .boolean()
+          .optional()
+          .describe(
+            'false: answer at once with the delegateId (`state: running`) instead of waiting. Default true.',
+          ),
       }),
       annotations: AGENT,
     },
-    async ({ agent, prompt, preset, title, worktree }) => {
+    async ({ agent, prompt, preset, title, worktree, wait }) => {
       const caller = callerOrError();
       if ('error' in caller) return caller.error;
       const choice = port.agents().find((a) => a.id === agent);
       if (!choice) return toolError(`Unknown agent "${agent}". list_agents shows the agents.`);
       if (preset !== undefined && !choice.presets.some((p) => p.id === preset))
         return toolError(`Agent "${agent}" has no start preset "${preset}".`);
-      const capped = overCap(caller.id);
+      const capped = overCap(caller.id, { harnessId: agent, presetId: preset });
       if (capped) return capped;
       // One budget for the whole call: a slow launch must not use up the caller's MCP timeout.
       const left = budget();
@@ -236,6 +258,8 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
         worktree: worktree ?? false,
       });
       const launchId = b.launches.track(launch);
+      // A launch that fails is reported by get_delegate_result (the tracker keeps its error).
+      if (wait === false) return stillStarting(launchId);
       let started: Awaited<typeof launch> | undefined;
       try {
         started = await waitFor(launch, left());
@@ -291,51 +315,91 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
     },
   );
 
-  server.registerTool(
-    'get_delegate_result',
-    {
-      title: 'Get a delegate result',
-      description:
-        "The outcome of a delegate's last turn. Waits a while if the turn is still running; `state: running` " +
-        'means call again.',
-      inputSchema: z.object({ delegateId: z.string() }),
-      annotations: READ_ONLY,
-    },
-    async ({ delegateId: given }) => {
-      const caller = callerOrError();
-      if ('error' in caller) return caller.error;
-      const left = budget();
-      const resolved = resolveId(given);
-      if ('error' in resolved) return resolved.error;
-      let delegateId: string;
-      if ('starting' in resolved) {
-        let started: { delegateId: string } | undefined;
-        try {
-          started = await waitFor(resolved.starting, left());
-        } catch (err) {
-          return launchFailed(errorMessage(err));
-        }
-        if (!started) return stillStarting(resolved.launchId);
-        delegateId = port.currentId(started.delegateId);
-      } else delegateId = resolved.id;
-      const own = ownDelegate(caller.id, delegateId);
-      if ('error' in own) return own.error;
-      const running = port.running(delegateId);
-      if (running) {
-        const result = await waitFor(running, left());
-        return result ? turnResult(result) : stillRunning(port.currentId(delegateId));
+  /**
+   * The outcome of `given`'s last turn, waiting up to `left()` while it runs: the tool result's payload, or an error
+   * message.
+   */
+  const resultOf = async (
+    callerId: string,
+    given: string,
+    left: () => number,
+  ): Promise<{ value: Record<string, unknown> } | { error: string }> => {
+    const resolved = resolveId(given);
+    if ('error' in resolved) return { error: textOf(resolved.error) };
+    let delegateId: string;
+    if ('starting' in resolved) {
+      let started: { delegateId: string } | undefined;
+      try {
+        started = await waitFor(resolved.starting, left());
+      } catch (err) {
+        return { error: textOf(launchFailed(errorMessage(err))) };
       }
-      const last = port.lastResult(delegateId);
-      if (last) return turnResult(last);
-      const state = own.d.turnState;
-      if (!state) return toolError('This delegate has not run a turn yet.');
-      return json({
+      if (!started) return { value: startingValue(resolved.launchId) };
+      delegateId = port.currentId(started.delegateId);
+    } else delegateId = resolved.id;
+    const own = ownDelegate(callerId, delegateId);
+    if ('error' in own) return { error: textOf(own.error) };
+    const running = port.running(delegateId);
+    if (running) {
+      const result = await waitFor(running, left());
+      return {
+        value: result ? turnValue(result) : runningValue(port.currentId(delegateId)),
+      };
+    }
+    const last = port.lastResult(delegateId);
+    if (last) return { value: turnValue(last) };
+    const state = own.d.turnState;
+    if (!state) return { error: 'This delegate has not run a turn yet.' };
+    return {
+      value: {
         delegateId,
         state,
         message:
           state === 'interrupted'
             ? 'A window reload interrupted the turn. Send it again with continue.'
             : 'The answer is no longer available (the window was reloaded). Ask again with continue.',
+      },
+    };
+  };
+
+  server.registerTool(
+    'get_delegate_result',
+    {
+      title: 'Get a delegate result',
+      description:
+        "The outcome of a delegate's last turn. Waits a while if the turn is still running; `state: running` " +
+        'means call again. With `delegateIds` it waits for all of them (until they all finished or the wait ' +
+        'ends) and answers `results`, one per id, plus `allFinished`; call again with the ids still running.',
+      inputSchema: z.object({
+        delegateId: z.string().optional().describe('One delegate (from delegate or list_agents).'),
+        delegateIds: z
+          .array(z.string())
+          .min(1)
+          .optional()
+          .describe('Several delegates: waits for all of them.'),
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ delegateId, delegateIds }) => {
+      const caller = callerOrError();
+      if ('error' in caller) return caller.error;
+      if ((delegateId === undefined) === (delegateIds === undefined))
+        return toolError('Give either delegateId or delegateIds.');
+      const left = budget();
+      if (delegateId !== undefined) {
+        const r = await resultOf(caller.id, delegateId, left);
+        return 'error' in r ? toolError(r.error) : json(r.value);
+      }
+      const ids = [...new Set(delegateIds)];
+      const results = await Promise.all(
+        ids.map(async (given) => {
+          const r = await resultOf(caller.id, given, left);
+          return 'error' in r ? { delegateId: given, state: 'error', error: r.error } : r.value;
+        }),
+      );
+      return json({
+        allFinished: results.every((r) => r['state'] !== 'running'),
+        results,
       });
     },
   );

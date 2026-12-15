@@ -58,8 +58,14 @@ export interface DelegationPort {
   /** `sunbeam.delegation.maxRunning` (0: no limit). */
   maxRunning(): number;
   /**
+   * #248: whether the caller's running turn has a cap allowance (the Review Branch Committee) that covers a delegate
+   * of `harnessId`/`presetId`: such a delegate is not held to `maxRunning`.
+   */
+  capExempt(callerId: string, harnessId: string, presetId: string | undefined): boolean;
+  /**
    * Starts a delegate and its first turn; rejects when it cannot start or the caller is at `maxRunning` (checked
-   * and reserved before anything is awaited, so parallel calls cannot exceed it).
+   * and reserved before anything is awaited, so parallel calls cannot exceed it). A delegate covered by a cap
+   * allowance uses it up instead.
    */
   start(
     callerId: string,
