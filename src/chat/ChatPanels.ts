@@ -84,6 +84,8 @@ const SHOW_TOOL_CALLS = 'chat.showToolCalls';
 const INLINE_CONTENT_LIMIT = 'chat.inlineContentLimit';
 const SHOW_WALKTHROUGHS = 'chat.showWalkthroughs';
 const SHOW_PLANS = 'chat.showPlans';
+/** #88: show agents' follow-up prompt suggestions (also decides the capability new connections advertise). */
+const PROMPT_SUGGESTIONS = 'chat.promptSuggestions';
 /** The chat settings the header toggles (#81, #120); every open chat follows them at once. */
 const CHAT_TOGGLES = [SHOW_TOOL_CALLS, SHOW_WALKTHROUGHS, SHOW_PLANS];
 
@@ -255,6 +257,8 @@ export interface RenderedChat {
   composerEnabled: boolean;
   /** Text of the queued prompts, oldest first. */
   queued: string[];
+  /** #88: the prompt suggestion chips on screen. */
+  promptSuggestions: string[];
   banner: string;
   scroll: RenderedScroll;
   /** Header settings as `Label: value` (#37). */
@@ -510,8 +514,12 @@ class ChatPanel implements vscode.Disposable {
   }
 
   private view(node: SessionNode) {
+    const view = chatView(this.ctx, node);
     return {
-      ...chatView(this.ctx, node),
+      ...view,
+      composer: chatFlag(PROMPT_SUGGESTIONS)
+        ? view.composer
+        : { ...view.composer, promptSuggestions: [] },
       showToolCalls: chatFlag(SHOW_TOOL_CALLS),
       showWalkthroughs: chatFlag(SHOW_WALKTHROUGHS),
       showPlans: chatFlag(SHOW_PLANS),
@@ -1298,8 +1306,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       // Every open chat follows the settings at once, including its history (#81, #120).
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
-          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT, ...COMMITTEE_SETTINGS].some((key) =>
-            e.affectsConfiguration(`sunbeam.${key}`),
+          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT, PROMPT_SUGGESTIONS, ...COMMITTEE_SETTINGS].some(
+            (key) => e.affectsConfiguration(`sunbeam.${key}`),
           )
         )
           for (const panel of this.panels.values()) panel.scheduleUpdate();

@@ -218,6 +218,9 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
             composerVisible: m['composerVisible'] === true,
             composerEnabled: m['composerEnabled'] === true,
             queued: Array.isArray(m['queued']) ? m['queued'].map(String) : [],
+            promptSuggestions: Array.isArray(m['promptSuggestions'])
+              ? m['promptSuggestions'].map(String)
+              : [],
             banner: String(m['banner']),
             scroll: parseScroll(m['scroll']),
             settings: Array.isArray(m['settings']) ? m['settings'].map(String) : [],

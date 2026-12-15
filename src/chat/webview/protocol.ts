@@ -111,6 +111,11 @@ interface ChatComposer {
   acceptsImages: boolean;
   /** #248: the Review Branch Committee button. */
   committee: CommitteeButton;
+  /**
+   * #88: follow-up prompts the agent suggests, most likely first, as chips above the input: only while idle and
+   * connected, and when `sunbeam.chat.promptSuggestions` is on. Clicking one fills the input.
+   */
+  promptSuggestions: string[];
 }
 
 export interface QueuedPromptView {
@@ -841,6 +846,8 @@ export type WebviewMessage =
       composerEnabled: boolean;
       /** Text of the queued prompts, oldest first. */
       queued: string[];
+      /** #88: the prompt suggestion chips on screen. */
+      promptSuggestions: string[];
       banner: string;
       scroll: RenderedScroll;
       /** Header settings as `Label: value` (#37). */

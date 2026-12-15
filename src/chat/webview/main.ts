@@ -813,6 +813,13 @@ function setReviewContext(sessionId: string): void {
 }
 const chips = h('div', { class: 'attachments' });
 const queue = h('ul', { class: 'queue', 'aria-label': 'Queued prompts', hidden: true });
+/** #88: the agent's follow-up prompt suggestions; a click fills the input. */
+const promptChips = h('div', {
+  class: 'prompt-suggestions',
+  role: 'group',
+  'aria-label': 'Suggested prompts',
+  hidden: true,
+});
 const reason = h('div', { class: 'reason muted' });
 /** Short notices (#59), e.g. why a pasted image was not attached; hidden again after a while. */
 const notice = h('div', { class: 'composer-notice', role: 'status', hidden: true });
@@ -829,6 +836,7 @@ const history = new PromptHistory();
 composer.append(
   queue,
   suggestions,
+  promptChips,
   chips,
   inputWrap,
   h(
@@ -927,6 +935,28 @@ function setInput(text: string, onlyIfEmpty: boolean): void {
   reportRendered();
 }
 
+/** #88: suggestion chips, shown while the input is empty; picking one fills it, the user edits or sends it. */
+function renderPromptSuggestions(): void {
+  const list = view?.composer.promptSuggestions ?? [];
+  promptChips.hidden = list.length === 0 || input.disabled || input.value.trim() !== '';
+  renderKeyed(promptChips, JSON.stringify(list), () =>
+    list.map((text) => {
+      const b = h(
+        'button',
+        { class: 'prompt-suggestion', title: text, 'aria-label': `Use suggested prompt: ${text}` },
+        icon('sparkle'),
+        h('span', { class: 'prompt-suggestion-text' }, text),
+      );
+      b.addEventListener('click', () => {
+        setInput(text, false);
+        input.focus();
+        input.setSelectionRange(text.length, text.length);
+      });
+      return b;
+    }),
+  );
+}
+
 function renderChips(): void {
   renderSendButton();
   chips.replaceChildren(
@@ -1000,6 +1030,8 @@ function send(steer = false): void {
     ...(steer ? { steer: true } : {}),
   });
   clearInput();
+  // #88: the sent prompt answers them; the next update brings the agent's new list (or none).
+  promptChips.hidden = true;
 }
 
 function clearInput(): void {
@@ -1545,7 +1577,9 @@ function stopMode(): boolean {
   );
 }
 
+/** Follows the input's text (empty or not) and the turn: also renders the prompt suggestions (#88). */
 function renderSendButton(): void {
+  renderPromptSuggestions();
   const c = view?.composer;
   const stop = stopMode();
   const title = stop
@@ -1923,6 +1957,9 @@ function reportRendered(): void {
     composerVisible: !composer.hidden,
     composerEnabled: !input.disabled,
     queued: view.composer.queued.map((q) => q.text),
+    promptSuggestions: promptChips.hidden
+      ? []
+      : [...promptChips.querySelectorAll('.prompt-suggestion-text')].map((el) => el.textContent),
     banner: banner.hidden ? '' : banner.textContent,
     // Full label and value, as the Sessions panel shows them (the row shows the short label).
     settings: [...header.querySelectorAll<HTMLElement>('.setting')].map(

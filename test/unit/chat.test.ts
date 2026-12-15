@@ -370,6 +370,25 @@ suite('chat view model', () => {
     );
   });
 
+  test('prompt suggestions (#88): idle and connected top-level sessions only', () => {
+    const { store, ctx } = setup();
+    const chips = (id = 's') => chatView(ctx, store.get(id)!).composer.promptSuggestions;
+    assert.deepEqual(chips(), [], 'none reported');
+    store.apply('s', [
+      { type: 'PromptSuggestionsReplaced', suggestions: ['Run the tests', 'Commit'] },
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+    ]);
+    store.apply('c', [{ type: 'PromptSuggestionsReplaced', suggestions: ['child'] }]);
+    assert.deepEqual(chips(), ['Run the tests', 'Commit']);
+    assert.deepEqual(chips('c'), [], 'a subagent has no composer');
+    store.setConnected('s', false);
+    assert.deepEqual(chips(), [], 'not while disconnected');
+    store.setConnected('s', true);
+    store.apply('s', [{ type: 'PromptSuggestionsReplaced', suggestions: ['again'] }]);
+    store.setPromptInFlight('s', true);
+    assert.deepEqual(chips(), [], 'a running turn clears them');
+  });
+
   test('elicitation fields: enum, oneOf, number, boolean, multi-select, string', () => {
     const fields = elicitationFields({
       properties: {

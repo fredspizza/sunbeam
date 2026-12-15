@@ -1385,6 +1385,11 @@ export function chatView(
         isSession && root && ctx.committee
           ? ctx.committee(root.id)
           : { enabled: false, title: 'Review branch with committee' },
+      // #88: they answer the last turn; the host drops them when the setting is off.
+      promptSuggestions:
+        node.kind === 'session' && !temporary && !delegate && connected && !(inFlight || running)
+          ? (node.promptSuggestions ?? [])
+          : [],
     },
     pendingKeys: node.pendingRequests.map((r) => r.key),
   };
