@@ -510,17 +510,127 @@ suite('Delegate sessions: panel rows (#29)', () => {
     assert.equal(delegateTurnLabel(add('d4', 4, { delegate: { callerId: 'caller' } })), 'starting');
   });
 
-  test('the row menus: Cancel Turn while active, Close while connected, never the session-only ones', () => {
+  test('the row menus: Cancel Turn while active, Close while connected, Archive, Delete when supported', () => {
     const idle = delegate('m0', 4, 'caller', 'done');
-    assert.equal(delegateContextValue(idle), 'sunbeam.delegateSession disconnected');
+    assert.equal(delegateContextValue(idle), 'sunbeam.delegateSession unarchived disconnected');
     // Its turn runs while it still reconnects: no live state yet, Cancel Turn is offered all the same.
     const d = delegate('m1', 5, 'caller', 'running');
-    assert.equal(delegateContextValue(d), 'sunbeam.delegateSession active disconnected');
+    assert.equal(delegateContextValue(d), 'sunbeam.delegateSession active unarchived disconnected');
     store.setConnected('m1', true);
     store.setPromptInFlight('m1', true);
     const live = store.getSession('m1')!;
-    assert.equal(delegateContextValue(live), 'sunbeam.delegateSession active connected');
-    // The session menus match `^sunbeam\.session\b`: a delegate row never offers rename, archive or groups.
+    assert.equal(delegateContextValue(live), 'sunbeam.delegateSession active unarchived connected');
+    // #236: Delete like other sessions (connected, and the agent supports `session/delete`).
+    live.capabilities = { ...live.capabilities, delete: true } as typeof live.capabilities;
+    assert.match(delegateContextValue(live), /\bdeletable\b/);
+    store.updateRecord('m0', { archived: true });
+    assert.equal(
+      delegateContextValue(store.getSession('m0')!),
+      'sunbeam.delegateSession archived disconnected',
+    );
+    // The session menus match `^sunbeam\.session\b`: a delegate row never offers rename or groups.
     assert.doesNotMatch(delegateContextValue(live), /^sunbeam\.session\b/);
+  });
+});
+
+suite('Delegate sessions: archived with the caller (#236)', () => {
+  const at = (m: number) => `2026-12-15T10:0${m}:00.000Z`;
+  let store: SessionStore;
+  let delegates: DelegateSessions;
+  let forgotten: string[];
+
+  const add = (id: string, extra: Partial<SessionRecord> = {}) =>
+    store.addSession(
+      {
+        id,
+        harnessId: 'codex',
+        cwd: '/w/app',
+        additionalDirectories: [],
+        archived: false,
+        createdAt: at(0),
+        lastSeenAt: at(0),
+        ...extra,
+      },
+      { connected: false },
+    );
+  const delegate = (id: string, callerId: string, extra: Partial<SessionRecord> = {}) =>
+    add(id, { delegate: { callerId, turn: { state: 'done', startedAt: at(0) } }, ...extra });
+  const archived = (id: string) => store.getSession(id)?.record.archived === true;
+  const mark = (id: string) => delegateOf(store.getSession(id)!.record)?.archivedWithCaller;
+
+  setup(() => {
+    store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    forgotten = [];
+    const noEvent = () => ({ dispose: () => undefined });
+    // Only what archiving and the caller checks use; a turn is never started here.
+    const sessions = {
+      onDidRequestStop: noEvent,
+      onDidReplaceSession: noEvent,
+      forget: (id: string) => {
+        forgotten.push(id);
+        store.removeSession(id);
+        return Promise.resolve();
+      },
+      close: () => Promise.resolve(),
+    } as unknown as ConstructorParameters<typeof DelegateSessions>[0]['sessions'];
+    delegates = new DelegateSessions({ store, sessions, logger: new MemoryLogger() });
+  });
+
+  teardown(() => {
+    delegates.dispose();
+    store.dispose();
+  });
+
+  test('archiving a caller archives its delegates; unarchiving restores only those archived with it', () => {
+    add('caller');
+    delegate('d1', 'caller');
+    delegate('d2', 'caller', { archived: true });
+    delegates.restored();
+
+    store.updateRecord('caller', { archived: true });
+    assert.equal(archived('d1'), true);
+    assert.equal(mark('d1'), true);
+    assert.equal(mark('d2'), undefined, 'archived on its own before');
+
+    store.updateRecord('caller', { archived: false });
+    assert.equal(archived('d1'), false, 'restored with the caller');
+    assert.equal(mark('d1'), undefined);
+    assert.equal(archived('d2'), true, 'archived on its own: stays archived');
+  });
+
+  test('a delegate the user unarchives while its caller stays archived is not archived again on load', () => {
+    add('caller');
+    delegate('d1', 'caller');
+    delegates.restored();
+    store.updateRecord('caller', { archived: true });
+
+    store.updateRecord('d1', { archived: false });
+    assert.equal(mark('d1'), false, "the user's choice is kept");
+    delegates.restored();
+    assert.equal(archived('d1'), false, 'a window load leaves it shown');
+
+    // Archived again by the user: unarchiving the caller later leaves it archived.
+    store.updateRecord('d1', { archived: true });
+    assert.equal(mark('d1'), undefined);
+    store.updateRecord('caller', { archived: false });
+    assert.equal(archived('d1'), true);
+  });
+
+  test('on load, delegates of archived callers are archived and ones whose caller is gone are forgotten', async () => {
+    // The stuck case: a delegate left unarchived under a caller archived before this fix.
+    add('caller', { archived: true });
+    delegate('stuck', 'caller');
+    delegate('orphan', 'gone');
+    store.flush();
+    await new Promise((res) => setTimeout(res, 5));
+    assert.deepEqual(forgotten, [], 'while the window restores, a missing caller may still arrive');
+    assert.equal(archived('stuck'), false);
+
+    delegates.restored();
+    assert.equal(archived('stuck'), true);
+    assert.equal(mark('stuck'), true, 'unarchiving the caller brings it back');
+    await waitFor(() => forgotten.includes('orphan'), 2000, 'orphan forgotten');
+    assert.equal(store.getSession('orphan'), undefined);
+    assert.ok(store.getSession('stuck'), 'a delegate with a caller is kept');
   });
 });
