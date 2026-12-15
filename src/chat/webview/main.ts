@@ -1820,6 +1820,22 @@ function renderedSuggestions(): RenderedSuggestions | undefined {
   };
 }
 
+/** A file card's `send_file` preview (#241), for tests. */
+function renderedPreview(card: HTMLElement): {
+  preview?: string;
+  previewText?: string;
+  previewMore?: boolean;
+} {
+  if (card.querySelector('img.file-preview-image')) return { preview: 'image' };
+  const el = card.querySelector<HTMLElement>('.file-preview');
+  if (!el) return {};
+  return {
+    preview: el.dataset['preview'] ?? '',
+    previewText: el.textContent,
+    previewMore: card.querySelector('[data-action="file-preview-more"]') !== null,
+  };
+}
+
 /** Test mode: tell the host what is on screen. */
 function reportRendered(): void {
   if (!view?.testMode) return;
@@ -1901,6 +1917,7 @@ function reportRendered(): void {
         (b) => b.dataset['action'] ?? '',
       ),
       thumbnail: card.querySelector('img.inline-image') !== null,
+      ...renderedPreview(card),
     })),
     untitledButtons: untitledButtons(document),
     findingState: [

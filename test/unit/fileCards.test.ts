@@ -16,6 +16,11 @@ import {
   type FileFacts,
   FileFactsCache,
   fileSource,
+  PREVIEW_CHAT_MAX_CHARS,
+  PREVIEW_ITEM_MAX_CHARS,
+  PREVIEW_TEXT_MAX_BYTES,
+  PreviewBudget,
+  previewKind,
   safeFileName,
   writeEmbedded,
 } from '../../src/chat/fileCards';
@@ -39,13 +44,13 @@ import { MemoryLogger } from '../support/fakes';
 const PNG = 'iVBORw0KGgo=';
 const LINK = { type: 'resource_link', uri: 'file:///repo/out/report.md', name: 'report.md' };
 
-function newStore(): SessionStore {
+function newStore(cwd = '/repo'): SessionStore {
   const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
   store.addSession(
     {
       id: 's',
       harnessId: 'mock',
-      cwd: '/repo',
+      cwd,
       additionalDirectories: [],
       archived: false,
       createdAt: '2026-01-01T00:00:00.000Z',
@@ -65,8 +70,14 @@ function facts(
   thumbs: Record<string, string> = {},
   checked?: Set<string>,
   stats: string[] = [],
+  texts: Record<string, { text: string; truncated: boolean }> = {},
+  textReads: string[] = [],
 ): FileFacts {
   return {
+    text: (p) => {
+      textReads.push(p);
+      return texts[p];
+    },
     stat: (p) => {
       stats.push(p);
       const size = sizes[p];
@@ -705,6 +716,346 @@ suite('File cards (#187)', () => {
       assert.ok(cache.thumbnail(files[0]!, [dir], 1e6), 'still shown where it is inside');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+  test('send_file previews (#241): which types, and only inside the folders within the limit', () => {
+    assert.equal(previewKind('shot.PNG', undefined), 'image');
+    assert.equal(previewKind('README.md', undefined), 'markdown');
+    assert.equal(previewKind('notes', 'text/markdown'), 'markdown');
+    assert.equal(previewKind('main.ts', undefined), 'text');
+    assert.equal(previewKind('run.log', undefined), 'text');
+    assert.equal(previewKind('data', 'application/json'), 'text');
+    assert.equal(previewKind('page.html', undefined), undefined, 'HTML is #243');
+    assert.equal(previewKind('logo.svg', undefined), undefined);
+    assert.equal(previewKind('report.pdf', undefined), undefined, 'PDF is #242');
+    assert.equal(previewKind('bundle.zip', undefined), undefined);
+    // Secret-bearing files keep only the card (#241 review), whatever their MIME type.
+    for (const name of [
+      '.env',
+      '.env.local',
+      'prod.env',
+      '.envrc',
+      '.npmrc',
+      '.netrc',
+      'credentials.json',
+      'id_ed25519',
+      'server.key',
+      'cert.pem',
+    ])
+      assert.equal(previewKind(name, 'text/plain'), undefined, name);
+    assert.equal(previewKind('environment.ts', undefined), 'text', 'not a secret by name');
+
+    const link = (file: string) =>
+      fileSource({ type: 'resource_link', uri: fileUri(file), name: path.basename(file) })!;
+    const A = abs('repo', 'out', 'a.md');
+    const X = abs('repo', 'src', 'x.ts');
+    const OUT = abs('tmp', 'a.md');
+    const SHOT = abs('repo', 'shot.png');
+    const PDF = abs('repo', 'r.pdf');
+    const md = link(A);
+    const ts = link(X);
+    const out = link(OUT);
+    const texts = {
+      [A]: { text: '# Hi', truncated: false },
+      [X]: { text: 'let x = 1;', truncated: true },
+      [OUT]: { text: 'secret', truncated: false },
+    };
+    const reads: string[] = [];
+    const sizes = { [A]: 4, [X]: 10, [OUT]: 6 };
+    const ctx = (
+      preview: boolean,
+      f = facts(sizes, {}, new Set(), [], texts, reads),
+    ): Parameters<typeof fileCard>[0] => ({
+      roots: [abs('repo')],
+      limitBytes: 1000,
+      facts: f,
+      preview,
+    });
+
+    const card = fileCard(ctx(true), md, 0);
+    assert.equal(card.preview, 'markdown');
+    assert.equal(card.text, '# Hi');
+    assert.equal(card.truncated, undefined);
+    const code = fileCard(ctx(true), ts, 0);
+    assert.equal(code.preview, 'text');
+    assert.equal(code.truncated, true);
+
+    // Not a send_file card: no preview, no read (#187 behavior).
+    reads.length = 0;
+    const plain = fileCard(ctx(false), md, 0);
+    assert.equal(plain.preview, undefined);
+    assert.equal(plain.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // Outside the folders: card only, nothing read, not even a stat (#209).
+    const stats: string[] = [];
+    const outCard = fileCard(ctx(true, facts(sizes, {}, new Set(), stats, texts, reads)), out, 0);
+    assert.equal(outCard.outside, true);
+    assert.equal(outCard.text, undefined);
+    assert.deepEqual(reads, [], 'no text read outside');
+    assert.deepEqual(stats, [], 'no stat outside');
+
+    // Over the limit: flagged, nothing read.
+    const big = fileCard(ctx(true, facts({ [A]: 5000 }, {}, undefined, [], texts, reads)), md, 0);
+    assert.equal(big.tooLarge, true);
+    assert.equal(big.text, undefined);
+    assert.deepEqual(reads, [], 'no text read over the limit');
+    // A large text file on a card that is not a send_file card is not flagged (#211).
+    assert.equal(fileCard(ctx(false, facts({ [A]: 5000 })), md, 0).tooLarge, undefined);
+
+    // Missing: card only.
+    const gone = fileCard(ctx(true, facts({ [A]: null }, {}, undefined, [], texts, reads)), md, 0);
+    assert.equal(gone.missing, true);
+    assert.equal(gone.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // Not yet stat-ed: nothing read until the size is known.
+    const unknown = fileCard(ctx(true, facts({}, {}, undefined, [], texts, reads)), md, 0);
+    assert.equal(unknown.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // An image keeps its thumbnail, marked as a preview; other types keep only the card.
+    const png = link(SHOT);
+    const shot = fileCard(ctx(true, facts({ [SHOT]: 10 }, { [SHOT]: 'k' })), png, 0);
+    assert.equal(shot.preview, 'image');
+    assert.equal(shot.image?.key, 'k');
+    const pdf = fileCard(ctx(true, facts({ [PDF]: 10 })), link(PDF), 0);
+    assert.equal(pdf.preview, undefined);
+    assert.equal(pdf.text, undefined);
+  });
+
+  test('send_file items preview their files; tool call cards do not (#241)', () => {
+    const repo = abs('repo');
+    const store = newStore(repo);
+    const report = path.join(repo, 'out', 'report.md');
+    const link = { type: 'resource_link', uri: fileUri(report), name: 'report.md' };
+    const texts = { [report]: { text: '# Report', truncated: false } };
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts({ [report]: 8 }, {}, undefined, [], texts),
+    };
+    store.apply('s', [
+      {
+        type: 'ToolCallUpsert',
+        toolCallId: 'c1',
+        replace: true,
+        patch: {
+          title: 'Read',
+          status: 'completed',
+          content: [{ type: 'content', content: link }],
+          locations: [],
+        },
+      },
+    ]);
+    assert.ok(store.addSentFiles('s', [link]));
+    const items = chatItems(ctx, store.get('s')!);
+    const tool = items.find((i) => i.kind === 'tool');
+    assert.ok(tool?.kind === 'tool');
+    const toolCard = tool.blocks.flatMap((b) => (b.type === 'file' ? [b.card] : []))[0];
+    assert.equal(toolCard?.preview, undefined);
+    assert.equal(toolCard?.text, undefined);
+    const files = items.find((i) => i.kind === 'files');
+    assert.ok(files?.kind === 'files');
+    assert.equal(files.files[0]?.preview, 'markdown');
+    assert.equal(files.files[0].text, '# Report');
+  });
+
+  test('preview budget: sticky, per item within the chat (#241 review)', () => {
+    const chat = new PreviewBudget(100);
+    const item = new PreviewBudget(70, chat);
+    assert.equal(item.take(60), true);
+    assert.equal(item.take(20), false, 'over the item budget');
+    assert.equal(item.take(5), false, 'sticky: nothing after it either');
+    const next = new PreviewBudget(70, chat);
+    assert.equal(next.take(30), true, 'the chat still has 40');
+    assert.equal(next.take(20), false, 'over the chat budget');
+    assert.equal(new PreviewBudget(70, chat).take(1), false, 'sticky for the chat too');
+    assert.ok(PREVIEW_ITEM_MAX_CHARS >= 2 * PREVIEW_TEXT_MAX_BYTES, 'two full previews fit');
+    assert.ok(PREVIEW_CHAT_MAX_CHARS >= PREVIEW_ITEM_MAX_CHARS);
+  });
+
+  test('send_file previews: the newest get the chat budget; nothing past it is read (#241 review)', () => {
+    const repo = abs('repo');
+    const store = newStore(repo);
+    const size = 250 * 1024;
+    const sizes: Record<string, number> = {};
+    const texts: Record<string, { text: string; truncated: boolean }> = {};
+    const reads: string[] = [];
+    const sent = (name: string) => {
+      const file = path.join(repo, name);
+      sizes[file] = size;
+      texts[file] = { text: name, truncated: false };
+      return { type: 'resource_link', uri: fileUri(file), name };
+    };
+    // Oldest first; each item 500 KB (within its 512 KB), two of them fill most of the chat's 1 MB.
+    assert.ok(store.addSentFiles('s', [sent('old1.txt'), sent('old2.txt')]));
+    assert.ok(store.addSentFiles('s', [sent('mid1.txt'), sent('mid2.txt')]));
+    assert.ok(store.addSentFiles('s', [sent('new1.txt'), sent('new2.txt')]));
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts(sizes, {}, undefined, [], texts, reads),
+    };
+    const items = chatItems(ctx, store.get('s')!).flatMap((i) => (i.kind === 'files' ? [i] : []));
+    assert.deepEqual(
+      items.map((i) => i.files.map((c) => c.text ?? (c.previewOmitted ? 'omitted' : '-'))),
+      [
+        ['omitted', 'omitted'],
+        ['mid1.txt', 'mid2.txt'],
+        ['new1.txt', 'new2.txt'],
+      ],
+    );
+    assert.deepEqual(
+      reads.map((r) => path.basename(r)).sort(),
+      ['mid1.txt', 'mid2.txt', 'new1.txt', 'new2.txt'],
+      'the omitted ones are not read',
+    );
+  });
+
+  test('preview text cache: a file replaced with its time kept is read again (#241 review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-size-'));
+    try {
+      const file = path.join(dir, 'a.txt');
+      await fs.writeFile(file, 'abc');
+      const time = new Date('2026-01-01T00:00:00Z');
+      await fs.utimes(file, time, time);
+      let now = 0;
+      const cache = new FileFactsCache(
+        () => undefined,
+        new ImageRegistry(),
+        () => now,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      cache.stat(file);
+      await settle();
+      cache.text(file, [dir], 1e7);
+      await settle();
+      assert.equal(cache.text(file, [dir], 1e7)?.text, 'abc');
+      await fs.writeFile(file, 'abcdef');
+      await fs.utimes(file, time, time);
+      now += 60_000; // the stat is stale
+      cache.stat(file);
+      await settle();
+      cache.text(file, [dir], 1e7);
+      await settle();
+      assert.equal(cache.text(file, [dir], 1e7)?.text, 'abcdef');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('preview text cache: bounded in size, and no re-render loop when more is in use (#241 review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-bound-'));
+    try {
+      const files: string[] = [];
+      for (let i = 0; i < 40; i++) {
+        const f = path.join(dir, `f${String(i)}.txt`);
+        await fs.writeFile(f, String(i % 10).repeat(PREVIEW_TEXT_MAX_BYTES));
+        files.push(f);
+      }
+      let changes = 0;
+      // The clock stands still: every text is in use, as when one render shows them all.
+      const cache = new FileFactsCache(
+        () => changes++,
+        new ImageRegistry(),
+        () => 0,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 100));
+      const render = () =>
+        files.map((f) => (cache.stat(f) ? cache.text(f, [dir], 1e7) : undefined));
+      render();
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        render();
+        await settle();
+      }
+      const held = render().filter(Boolean).length;
+      assert.ok(
+        held <= (8 * 1024 * 1024) / PREVIEW_TEXT_MAX_BYTES,
+        `at most 8 MB held (${String(held)})`,
+      );
+      assert.ok(held > 0);
+      const before = changes;
+      for (let i = 0; i < 3; i++) {
+        render();
+        await settle();
+      }
+      assert.equal(changes, before, 'texts evicted while in use do not re-render');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('preview text cache: reads inside the roots, cuts long files, refuses binary and outside (#241)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-'));
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-out-'));
+    try {
+      const small = path.join(dir, 'a.md');
+      const long = path.join(dir, 'long.txt');
+      const binary = path.join(dir, 'b.txt');
+      const outside = path.join(other, 'c.md');
+      const link = path.join(dir, 'link.md');
+      await fs.writeFile(small, '\uFEFF# Title\nbody');
+      // A multi-byte character straddles the cut: it is held back, not decoded as U+FFFD.
+      await fs.writeFile(long, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1) + 'é' + 'tail');
+      await fs.writeFile(binary, Buffer.from([0x41, 0x00, 0x42]));
+      await fs.writeFile(outside, 'secret');
+      const env = path.join(dir, '.env');
+      const disguised = path.join(dir, 'notes.txt');
+      await fs.writeFile(env, 'TOKEN=secret');
+      let symlinked = true;
+      try {
+        await fs.symlink(outside, link);
+        await fs.symlink(env, disguised);
+      } catch {
+        symlinked = false; // Windows without the privilege.
+      }
+      let changes = 0;
+      const cache = new FileFactsCache(() => changes++, new ImageRegistry());
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      const files = [small, long, binary, ...(symlinked ? [link, disguised] : [])];
+      const read = () => files.map((f) => (cache.stat(f) ? cache.text(f, [dir], 1e7) : undefined));
+      read();
+      await settle();
+      read();
+      await settle();
+      const [a, l, b, s, d] = read();
+      assert.deepEqual(a, { text: '# Title\nbody', truncated: false }, 'BOM dropped');
+      assert.equal(l?.truncated, true);
+      assert.equal(l.text, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1));
+      assert.equal(b, undefined, 'binary is not shown');
+      if (symlinked) {
+        assert.equal(s, undefined, 'a symlink out of the roots is refused');
+        assert.equal(d, undefined, 'a symlink to a secret file inside the roots is refused');
+      }
+      // The outside file itself, with its own folder not among the roots.
+      cache.stat(outside);
+      await settle();
+      assert.equal(cache.text(outside, [dir], 1e7), undefined);
+      await settle();
+      assert.equal(cache.text(outside, [dir], 1e7), undefined, 'refused outside');
+      // Over the limit: never read.
+      assert.equal(cache.text(small, [dir], 4), undefined);
+      // A file that grew after its stat (#241 review): only what the stat said, marked truncated.
+      const grown = path.join(dir, 'grown.txt');
+      await fs.writeFile(grown, 'abc');
+      cache.stat(grown);
+      await settle();
+      await fs.appendFile(grown, 'é and more');
+      assert.equal(cache.text(grown, [dir], 1e7), undefined, 'read started');
+      await settle();
+      assert.deepEqual(cache.text(grown, [dir], 1e7), { text: 'abc', truncated: true });
+      // Rendering again settles: no more changes.
+      const before = changes;
+      read();
+      await settle();
+      assert.equal(changes, before, 'no re-render loop');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(other, { recursive: true, force: true });
     }
   });
 });

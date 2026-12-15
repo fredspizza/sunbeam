@@ -75,6 +75,11 @@ above are deliberate policy, not suppressions.
   as what New Session is filled in with (and, in future, what Sunbeam starts sessions with), not what sessions start
   with.
 
+### 2026-12-15 — `send_file` previews inline (chat spec §2; #241)
+
+- Chat spec §2 file cards: `send_file` cards show images large, Markdown rendered and text/code highlighted inline,
+  capped at 400 px / 20 lines with "Show more"; other file cards are unchanged. HTML and PDF are follow-ups #243, #242.
+
 ### 2026-12-15 — Manage Presets (overview §6.6, §8 Settings; chat spec §4a; spec 07 §1; AGENTS.md; #237)
 
 - Overview: new §6.6 Manage Presets (an allowed webview, user decision #237, recorded in AGENTS.md); §8 Settings:
@@ -649,6 +654,44 @@ starting sessions with it is future work.
   immediate drafts, delete, conflicts and review fixes, a preset deleted elsewhere).
 - **Not done:** the manual F5 check in the Extension Development Host (also outstanding for #237); the narrow layout is
   checked only in a headless browser screenshot.
+
+## #241 — `send_file`: image previews and content inline in the chat ✅
+
+Branch: `feat/241-send-file-previews`. Decisions (user, recorded in #241 on 2026-12-15): `send_file` cards only (not
+`resource_link` / `resource` blocks in messages and tool calls); a fixed maximum height, no setting; several files
+stacked; expanded and capped by default, "Show more" not kept across a reload; text previews show ~20 lines; PDF and
+HTML are follow-ups #242 and #243.
+
+- **Host (`src/chat/fileCards.ts`):** `FileCardContext.preview` (set by `chatPresentation` for `files` items only).
+  `previewKind` picks `image`, `markdown` or `text` (code extensions, `.txt`/`.log`/`.csv`/…, `text/*`, JSON). For
+  text, `FileFacts.text` reads the file like a thumbnail: only after a stat, inside the roots with symlinks resolved
+  (`isAllowedPath`), within the inline limit; cached by path, mtime, limit and roots (16 entries, the ones rendered in
+  the last 10 s are kept). On a `send_file` card a text file over the limit is flagged "Too large to show" (#211
+  extended to what such a card shows inline).
+- **Webview (`render.ts`, `chat.css`):** `filePreview` renders Markdown or highlighted code with a Show more toggle
+  kept in `ctx.open`; images get `file-preview-image` (max 400 px high). The rendered-state test hook reports
+  `preview`, `previewText` and `previewMore` per card.
+- **Implementation choices:** the host reads at most 256 KB of a text file (`PREVIEW_TEXT_MAX_BYTES`), not the whole
+  inline limit (5 MB), because chat items are stringified on every render; a longer file says "Only the start of the
+  file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG are not previewed even as
+  source (#243). Images are not scaled up past their size. Markdown is capped by a line or length heuristic (20 lines
+  or 2,000 characters), not by measuring the rendered height.
+- **Review fixes:** preview text is budgeted before it is read (`PreviewBudget`): one `send_file` item carries at
+  most 512 KB (`PREVIEW_ITEM_MAX_CHARS`) and one chat at most 1 MB (`PREVIEW_CHAT_MAX_CHARS`), newest items first,
+  by file size; cards past that get `previewOmitted` and a "Not previewed" note and are never read, since chat items
+  are serialized on every update. Collapsed text previews are also cut at 4,000 characters, so a one-line minified
+  file gets Show more. Secret-bearing files (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,
+  `credentials*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) are never
+  previewed, by the card's name and by the name a symlink resolves to; the resolved path is the one opened. The text
+  cache key includes the size (a file replaced with its modification time kept is read again) and the cache is
+  bounded: above 16 entries those not rendered in 10 s go, above 8 MB of text any go, and one evicted while in use
+  is not re-rendered when read again (no re-render loop). Reads loop until the buffer is full or the file ends. A
+  file that grew after its stat is read only up to the stat size and marked truncated. A truncated preview's copy
+  button is titled "Copy shown text (the start of the file)". The new unit tests use platform paths.
+- **Tests:** unit (`test/unit/fileCards.test.ts`: types, outside/over the limit/missing/unknown read nothing, scope to
+  `send_file`, the cache on real files with truncation, binary and a symlink out of the roots); integration
+  (`test/integration/chatFiles.test.ts`: a mock agent's `send_file` with a PNG, a Markdown and a TypeScript file shows
+  all three previews without a click, and Show more shows the rest).
 
 ## #237 — Manage Presets: edit start presets, choose default and review presets ✅
 
