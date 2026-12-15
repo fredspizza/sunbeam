@@ -253,8 +253,10 @@ restores the ones archived with it (`delegate.archivedWithCaller`); a delegate a
 one the user unarchives while its caller stays archived is left shown. An archived delegate shows under its caller
 only with the archived toggle on. A delegate whose caller was removed, or whose caller's row is hidden (archived
 toggle, filter), shows at the root like any session. Once a window has restored its sessions, a delegate whose caller
-is archived is archived too, and one whose caller is missing is forgotten (#236). Delegates raise the usual attention
-signals (§8); their cost is never added to the caller's.
+is archived is archived too, and one whose caller is missing is forgotten, or archived while it owns a worktree
+Sunbeam created (its record is what Worktree Cleanup needs; #236). Archiving a delegate whose turn runs (also while
+it still reconnects) asks first and ends the turn as cancelled. Delegates raise the usual attention signals (§8);
+their cost is never added to the caller's.
 
 **Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
 session row (no Subagents or Delegates category nodes). The settings and working directory are in the Session Info
@@ -428,7 +430,8 @@ action.
   the host refuses such webview messages). Cancel Turn or Close Session from anywhere ends the turn as cancelled,
   also while the preset's startup commands run. Between turns the agent process ends (the
   next turn resumes the session) unless the harness cannot resume. Closing or archiving the caller cancels a running
-  turn and ends its delegates; deleting the caller forgets them. A window reload marks a running turn interrupted;
+  turn and ends its delegates; deleting the caller forgets them (a delegate that owns a worktree Sunbeam created is
+  archived instead, #236). A window reload marks a running turn interrupted;
   delegates are never reconnected by a window load, and a caller replaced on reconnect (#152) keeps its delegates.
   Tools (group `mcp.delegation`): `list_agents` (harnesses with presets and whether their delegates stay alive
   between turns, plus the caller's delegates), `delegate` (agent, prompt, optional preset, title and `worktree`:

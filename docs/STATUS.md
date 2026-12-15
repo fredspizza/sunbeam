@@ -73,6 +73,8 @@ above are deliberate policy, not suppressions.
   its delegates; unarchiving it restores the ones archived with it. After a window restores, delegates of archived
   callers are archived and ones whose caller is missing are forgotten.
 - §5: `delegate.archivedWithCaller` on the record.
+- Review: an orphaned delegate that owns a worktree Sunbeam created is archived, not forgotten; archiving a delegate
+  whose turn runs asks first and ends the turn.
 
 ### 2026-12-14 — File cards: outside-file confirmation per item and path (chat spec §3; #210)
 
@@ -608,6 +610,18 @@ could not be removed. Decisions (user, recorded on #236):
 - **MCP tools:** unchanged; `list_sessions` and `archive_session` still exclude delegates.
 - Tests: `delegateSessions.test.ts` (row tokens; cascade and restore; the user's unarchive kept across a load;
   archive and forget on load).
+- Review fixes:
+  - **Worktree owners are kept:** a delegate whose caller is gone but which owns a worktree Sunbeam created
+    (`createdWorktree`) is closed and archived instead of forgotten, in the window and on load. `forget` would drop
+    the only proof of ownership, and Worktree Cleanup lists only recorded owners. Once its worktree is cleaned up
+    (`createdWorktree` cleared), it is forgotten like any orphan.
+  - **Archiving ends the turn:** a delegate that becomes archived while its turn runs (also while it still
+    reconnects, not connected yet) has the turn ended as cancelled (`DelegateSessions.onRecord` → `end`), so it
+    cannot run on out of sight. The panel's Archive also asks for confirmation when the delegate's turn is
+    `running`, not only when the session reports running.
+  - Tests: unit (orphan worktree owner archived, then forgotten after cleanup; archive while reconnecting cancels the
+    turn before its prompt) and integration (`delegateSessions.test.ts`: an archived delegate shows under its caller
+    only with the archived toggle on).
 
 ## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
 
