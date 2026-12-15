@@ -181,6 +181,51 @@ suite('session presentation', () => {
     assert.equal(sessionDescription(s, 'Codex CLI'), 'archived · Codex CLI · Opus (Anthropic)');
   });
 
+  test('speed tag (#88): the faster value on the row, nothing when off or slowest', () => {
+    const store = storeWith('s');
+    const s = store.getSession('s')!;
+    const speed = (option: Record<string, unknown>) => {
+      store.apply('s', [
+        {
+          type: 'ConfigOptionsReplaced',
+          options: options([MODEL, { name: 'Speed', category: 'speed', ...option }]),
+        },
+      ]);
+    };
+    store.apply('s', [{ type: 'ConfigOptionsReplaced', options: options([MODEL]) }]);
+    assert.equal(sessionDescription(s, 'Codex'), 'Codex · Opus (Anthropic)', 'no speed option');
+    const codex = (currentValue: string) => {
+      speed({
+        id: 'fast-mode',
+        type: 'select',
+        currentValue,
+        options: [
+          { value: 'off', name: 'Off' },
+          { value: 'fast', name: 'Fast' },
+          { value: 'ultrafast', name: 'Ultrafast' },
+        ],
+      });
+    };
+    codex('off');
+    assert.equal(sessionDescription(s, 'Codex'), 'Codex · Opus (Anthropic)', 'off');
+    codex('ultrafast');
+    assert.equal(sessionDescription(s, 'Codex'), 'Codex · Opus (Anthropic) · Ultrafast');
+    speed({
+      id: 'tier',
+      type: 'select',
+      currentValue: 'standard',
+      options: [
+        { value: 'standard', name: 'Standard' },
+        { value: 'priority', name: 'Priority' },
+      ],
+    });
+    assert.equal(sessionDescription(s, 'Codex'), 'Codex · Opus (Anthropic)', 'the slowest choice');
+    speed({ id: 'fast', type: 'boolean', currentValue: false });
+    assert.equal(sessionDescription(s, 'Claude'), 'Claude · Opus (Anthropic)', 'boolean off');
+    speed({ id: 'fast', type: 'boolean', currentValue: true });
+    assert.equal(sessionDescription(s, 'Claude'), 'Claude · Opus (Anthropic) · Fast', 'boolean on');
+  });
+
   test('stored records from before #102 with `pinned: true` load and show no pin', () => {
     const store = new SessionStore({ logger, debounceMs: 1 });
     // Older versions persisted `pinned`; records are read as untrusted data and the field is ignored.
@@ -270,7 +315,11 @@ suite('session presentation', () => {
     );
     assert.equal(row('model')?.contextValue, 'sunbeam.field.model effort');
     assert.match(row('model')?.tooltip ?? '', /^Model: Opus[\s\S]*\nEffort: Default$/);
-    assert.equal(sessionDescription(s, 'Mock'), 'Mock · Opus (Default)', 'effort in the row too');
+    assert.equal(
+      sessionDescription(s, 'Mock'),
+      'Mock · Opus (Default) · Fast',
+      'effort and speed (#88) in the row too',
+    );
     assert.deepEqual(
       otherSettings(s).map((o) => o.option.name),
       ['Fast', 'X'],

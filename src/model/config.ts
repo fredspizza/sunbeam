@@ -91,6 +91,22 @@ export function modelLabel(node: SessionNode): string | undefined {
 }
 
 /**
+ * The Sessions row's speed tag (#88): the label of the `speed` option's value when it is faster than the
+ * default. Booleans: `true` means faster (ACP), shown as "Fast". Selects list values slowest first (ACP), so the
+ * first choice, `off` and `default` show nothing.
+ */
+export function speedTag(node: SessionNode): string | undefined {
+  const view = getConfig(node, 'speed');
+  if (!view) return undefined;
+  const { option } = view;
+  if (option.type === 'boolean') return option.currentValue === true ? 'Fast' : undefined;
+  const value = toText(option.currentValue);
+  if (!value || value === 'off' || value === 'default') return undefined;
+  if (option.choices[0]?.value === value) return undefined;
+  return view.currentLabel;
+}
+
+/**
  * The mode after the current one (#62, Shift+Tab in the composer): the `mode`-category select option, or legacy
  * modes, wrapping around. Undefined when there is no mode with at least two choices.
  */

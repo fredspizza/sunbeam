@@ -1245,11 +1245,12 @@ function connectionBanner(node: SessionLive): ConnectionBanner | undefined {
   }
 }
 
-/** Header settings (#37), in the Sessions panel's order: Model, Thought Level, Mode. */
+/** Header settings (#37), in the Sessions panel's order: Model, Thought Level, Mode, then Speed (#88). */
 const HEADER_SETTINGS = [
   ['model', 'Model', 'Model'],
   ['thought_level', 'Thought Level', 'Thought'],
   ['mode', 'Mode', 'Mode'],
+  ['speed', 'Speed', 'Speed'],
 ] as const;
 
 function headerSettings(node: SessionNode, editable: boolean): HeaderSetting[] {

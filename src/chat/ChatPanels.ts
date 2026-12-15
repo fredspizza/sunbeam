@@ -958,11 +958,19 @@ class ChatPanel implements vscode.Disposable {
       case 'openInfo':
         deps.focusInfo(this.sessionId);
         return;
-      case 'changeSetting':
+      case 'changeSetting': {
         // Top-level sessions only; the host's command checks the option and the connection again.
-        if (deps.store.getSession(this.sessionId))
-          await deps.changeSetting(this.sessionId, msg.optionId);
+        const session = deps.store.getSession(this.sessionId);
+        if (!session) return;
+        // #88: a boolean (Claude Agent's Fast mode) flips with one click instead of an On/Off QuickPick.
+        const option = session.configOptions.find((o) => o.id === msg.optionId);
+        if (option?.type === 'boolean' && session.connected) {
+          await deps.sessions.setConfig(this.sessionId, option.id, option.currentValue !== true);
+          return;
+        }
+        await deps.changeSetting(this.sessionId, msg.optionId);
         return;
+      }
       case 'reconnect':
         if (deps.store.getSession(this.sessionId)) await deps.sessions.reconnect(this.sessionId);
         return;

@@ -307,7 +307,7 @@ suite('chat view model', () => {
     assert.equal(store.takeRestoredDraft('s')?.text, 'later');
   });
 
-  test('header settings (#37): model, thought level, mode; editable only when connected', () => {
+  test('header settings (#37, #88): model, thought level, mode, speed; editable only when connected', () => {
     const { store, ctx } = setup();
     assert.deepEqual(chatView(ctx, store.get('s')!).header.settings, [], 'none exposed');
     store.apply('s', [
@@ -357,6 +357,7 @@ suite('chat view model', () => {
         editable: true,
       },
       { optionId: 'mode', label: 'Mode', short: 'Mode', value: 'Plan', editable: true },
+      { optionId: 'fast', label: 'Speed', short: 'Speed', value: 'Off', editable: true },
     ]);
     assert.equal(top.subtitle, 'Mock Harness', 'the model is in the settings, not the subtitle');
     const child = chatView(ctx, store.get('c')!).header;
