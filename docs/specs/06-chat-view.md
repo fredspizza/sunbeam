@@ -321,12 +321,28 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     else the only such session; else a QuickPick of them. With none, a notice `No connected session works in
     <folder>.` offers **New Session…**, which opens the New Session form on that workspace folder.
   - Embedded text is cut at 100,000 characters.
-- Code review (#82, #131): a **Review** button (badged icon `sunbeam-prompt-code-review`, "Review changes…") after
-  Reset session opens a QuickPick: **Review Uncommitted Changes**, **Review Branch Changes vs Base** (description `vs <base>`),
-  **Review Commit…** and **Review File…**. The same four are commands (`sunbeam.review.uncommitted`, `.branch`,
-  `.commit`, `.file`; palette and Session Info; Review File also in the Explorer and editor tab context menus, with the
-  clicked file) that act on the chat in use, else the selected session. The button is disabled with the composer; the
-  commands refuse a disconnected session with a notice.
+- Code review (#82, #131, #248): a **Review** button (badged icon `sunbeam-prompt-code-review`, "Review branch") after
+  Reset session sends the Review branch prompt at once (#248; it used to open the QuickPick below). The palette's
+  **Review Changes…** (`sunbeam.review`) opens a QuickPick: **Review Uncommitted Changes**, **Review Branch Changes vs
+  Base** (description `vs <base>`), **Review Commit…** and **Review File…**. The same four are commands
+  (`sunbeam.review.uncommitted`, `.branch`, `.commit`, `.file`; palette and Session Info; Review File also in the
+  Explorer and editor tab context menus, with the clicked file) that act on the chat in use, else the selected session.
+  The button is disabled with the composer; the commands refuse a disconnected session with a notice.
+  - **Review Branch Committee** (#248): a button after Review (badged `sunbeam-prompt-organization`, tooltip "Review
+    branch with committee (N reviewers)"), the command `sunbeam.review.branchCommittee` (palette; Session Info's
+    branch row, inline and in its context menu) and the `//` list send the required **Review branch committee**
+    prompt. The session orchestrates: it starts one delegate (#29) per available review preset (`sunbeam.reviewPresets`,
+    `{{reviewPresets}}`) with `delegate` and `wait: false`, waits for all with one `get_delegate_result` call
+    (`delegateIds`), merges their findings without duplicates (re-reading the code for doubtful or disputed ones; the
+    highest severity wins), marks each `Found by: <reviewers>`, lists failed reviewers before the verdict and ends
+    the delegates (`end_delegate`; their chats stay). The review prompt every delegate gets is part of the committee
+    prompt's body, so it is edited there. The answer uses `{{findings}}`, so it renders as finding cards.
+    The button is disabled, with the reason as tooltip, for delegate and temporary sessions, in untrusted workspaces,
+    with `sunbeam.mcp.delegation` off, without an available review preset, while disconnected, and when the agent did
+    not get the built-in Sunbeam MCP server at its last setup; the command and `//` say the same (with **Manage
+    Presets** when no review preset is available), and the button's right-click menu opens Manage Presets. Its turn,
+    sent from any of these (not a `//` prompt inserted with Tab and sent by hand), may start one delegate per review
+    preset (each harness/preset pair once) beyond `sunbeam.delegation.maxRunning`; the allowance ends with the turn.
   - What is sent (#131): the action's required Prompt Library prompt (Review uncommitted changes, Review branch,
     Review commit, Review file), with the session's harness override and its variables filled (§4a). The agent's
     own review commands are no longer picked automatically; a harness override such as Codex's
@@ -388,11 +404,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
 - **Prompt:** a name (required, unique per library ignoring case), a description (optional), a default body
   (Markdown) and optional overrides per harness id; a session uses its harness's override when it has text.
 - **Sources:**
-  - Built-ins: Review uncommitted changes, Review branch, Review commit and Review file (required: the Review
-    actions send them; editable, not deletable), Review project and Improve prompt (#134; optional), and optional
-    prompts for slash commands not every harness runs (#223): Code review, Ultra review, Security review,
-    Simplify, Verify, Debug, Init, Recap, Deep research, Grill me and Learn. Built-in ids are the slash command
-    names (`review`, `review-branch`, `review-commit`, `review-file`, `review-project`, `code-review`,
+  - Built-ins: Review uncommitted changes, Review branch, Review commit, Review file and Review branch committee
+    (#248) (required: the Review actions send them; editable, not deletable), Review project and Improve prompt
+    (#134; optional), and optional prompts for slash commands not every harness runs (#223): Code review, Ultra
+    review, Security review, Simplify, Verify, Debug, Init, Recap, Deep research, Grill me and Learn. Built-in ids
+    are the slash command names (`review`, `review-branch`, `review-commit`, `review-file`,
+    `review-branch-committee`, `review-project`, `code-review`,
     `ultrareview`, `security-review`, `simplify`, `verify`, `debug`, `init`, `recap`, `deep-research`, `grill-me`,
     `learn`, `improve-prompt`); edits stored under a renamed id (`review-uncommitted`) carry over.
   - The user library, in extension state (`sunbeam.promptLibrary`), synced with Settings Sync (`setKeysForSync`).
@@ -409,9 +426,11 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   `{{commit}}`, `{{file}}` (relative to the session's folder), `{{selection}}` (the editor's selected text),
   `{{findings}}` (the findings-format block; a prompt using it is a review turn), `{{input}}` (#134: the prompt
   editor's text; a prompt using it in its default body or an override is a **transform**, listed in the editor's
-  Improve menu and left out of the composer's `//` list), `{{parameters}}` (#223: the text after a slash command
-  the prompt answers for; empty otherwise; marks nothing) and `{{transcript}}` (#134: the session's user and agent
-  messages since the last `/clear`, no tool output or thoughts, the newest 100,000 characters, secrets redacted).
+  Improve menu and left out of the composer's `//` list), `{{reviewPresets}}` (#248: the available review presets,
+  one Markdown list item each with the `delegate` arguments, e.g. ``- Codex · Fast — agent: `codex`, preset:
+  `fast` ``; a prompt using it runs only where the session can delegate), `{{parameters}}` (#223: the text after a
+  slash command the prompt answers for; empty otherwise; marks nothing) and `{{transcript}}` (#134: the session's
+  user and agent messages since the last `/clear`, no tool output or thoughts, the newest 100,000 characters, secrets redacted).
   Missing values are asked for (a commit QuickPick, a file dialog); git variables outside a repository and an empty
   selection stop with a notice. Unknown `{{…}}` are sent as typed.
 - **Slash-command fallback (#223, `sunbeam.prompts.slashCommandFallback`, default on):** a `/command` sent from
@@ -457,7 +476,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   4-point sparkle at the top right, cut free of the glyph by a gap; monochrome, so it follows the theme like any
   codicon. They come from Sunbeam's own icon font (`sunbeam-icons.woff`), contributed as `sunbeam-prompt-*` icons
   (`contributes.icons`) and used by the same file in the webviews: the composer's Review button
-  (`code-review`), the prompt editor's Improve button (`wand`), the Review commands (Review Changes, Review
+  (`code-review`), the Review Branch Committee button and command (`organization`, #248), the prompt editor's
+  Improve button (`wand`), the Review commands (Review Changes, Review
   Uncommitted Changes, Review Branch Changes vs Base, Review File, Run Review With…: `code-review`; Review Commit:
   `git-commit`), Improve With… (`wand`) and the Review QuickPick choices (`diff`, `git-compare`, `git-commit`,
   `file-code`). Prompt Library management (Add, Edit, Delete, Open Prompt File, the `//` picker, the library

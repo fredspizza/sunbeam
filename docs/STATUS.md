@@ -67,6 +67,21 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Review button runs Review branch; Review Branch Committee (overview §6.3, §6.6; chat spec §4, §4a; #248)
+
+- Chat spec §4: the composer's Review button sends Review branch at once; the kind QuickPick stays on the palette's
+  Review Changes…. New Review Branch Committee button, command, Session Info entry and `//` prompt; §4a: the required
+  built-in `review-branch-committee`, the `{{reviewPresets}}` variable and the `organization` badged icon.
+- Overview §6.3: `delegate` `wait: false`, `get_delegate_result` `delegateIds`, and the turn-scoped cap allowance
+  (a committee turn may start one delegate per review preset beyond `delegation.maxRunning`).
+- Implementation choices: the allowance (`CapAllowances`) is opened by `SessionService.prompt` for the prompt that
+  carries it (also when it waits in the queue) and closed when the turn ends; each harness/preset pair is usable once
+  per turn and given back when its launch fails; a scope opens once, so a resent prompt gets none. A prompt inserted
+  from `//` with Tab and sent by hand carries no allowance. Sessions record (in memory) whether the built-in MCP
+  server was attached (`capabilities.sunbeamMcp`) so the button can say when the agent cannot delegate. Delegates work
+  in the caller's folder (`worktree: false`). Per-harness overrides of the committee prompt are possible like any
+  prompt; the delegates' review text is the one in the committee body, not the Review branch prompt.
+
 ### 2026-12-15 — Manage Presets master-detail layout (overview §6.6; #240)
 
 - §6.6 rewritten for the list + editor layout: designations strip at the top, list grouped by harness in New Session
