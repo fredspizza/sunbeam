@@ -124,7 +124,7 @@ export class WorktreeCleanup {
     entries: readonly CleanupEntry[],
     options: { force: boolean; deleteBranches: boolean },
   ): Promise<CleanupResult> {
-    const { store, sessions, worktrees, log } = this.deps;
+    const { store, sessions, log } = this.deps;
     const result: CleanupResult = { removed: [], skipped: [], failed: [], branches: {} };
     for (const entry of entries) {
       const session = store.getSession(entry.status.sessionId);
@@ -132,10 +132,10 @@ export class WorktreeCleanup {
       const record: SessionRecord = { ...session.record };
       try {
         if (session.connected) await sessions.close(session.id);
-        await worktrees.remove(record, { force: options.force && isDirty(entry.status) });
-        result.removed.push(entry.status.path);
-        if (options.deleteBranches)
-          result.branches[entry.status.path] = await worktrees.deleteBranchIfMerged(record);
+        await this.removeOne(record, entry.status.path, result, {
+          force: options.force && isDirty(entry.status),
+          deleteBranch: options.deleteBranches,
+        });
         sessions.forgetWorktree(session.id);
       } catch (err) {
         log.error(`Removing worktree ${entry.status.path} failed: ${errorMessage(err)}`);
@@ -143,6 +143,20 @@ export class WorktreeCleanup {
       }
     }
     return result;
+  }
+
+  /** Removes one recorded worktree (and its branch when merged, on request), noting the outcome in `result`. */
+  private async removeOne(
+    record: SessionRecord,
+    worktreePath: string,
+    result: CleanupResult,
+    options: { force: boolean; deleteBranch: boolean },
+  ): Promise<void> {
+    const { worktrees } = this.deps;
+    await worktrees.remove(record, { force: options.force });
+    result.removed.push(worktreePath);
+    if (options.deleteBranch)
+      result.branches[worktreePath] = await worktrees.deleteBranchIfMerged(record);
   }
 
   private report(result: CleanupResult): void {
@@ -168,6 +182,52 @@ export class WorktreeCleanup {
    * Dirty or missing worktrees are left for the cleanup command.
    */
   async offerForSession(sessionId: string): Promise<CleanupResult | undefined> {
+    const offer = await this.ask(sessionId);
+    if (!offer) return undefined;
+    const { session, status, deleteBranch } = offer;
+    const result = await this.remove(
+      [
+        {
+          status,
+          owner: ownerState(session.record, session.connected),
+          title: sessionTitle(session),
+        },
+      ],
+      { force: false, deleteBranches: deleteBranch },
+    );
+    this.report(result);
+    return result;
+  }
+
+  /**
+   * Delete Session with the same offer (#236 review): asked first, but the session is deleted before the worktree
+   * goes. The agent's `session/delete` needs the live connection, which removing the worktree would close; the
+   * record is kept from before, since deleting forgets it. A failed delete leaves the worktree alone (it throws).
+   */
+  async deleteSession(
+    sessionId: string,
+    deleteSession: () => Promise<void>,
+  ): Promise<CleanupResult | undefined> {
+    const offer = await this.ask(sessionId);
+    const record: SessionRecord | undefined = offer && { ...offer.session.record };
+    await deleteSession();
+    if (!offer || !record) return undefined;
+    const result: CleanupResult = { removed: [], skipped: [], failed: [], branches: {} };
+    try {
+      await this.removeOne(record, offer.status.path, result, {
+        force: false,
+        deleteBranch: offer.deleteBranch,
+      });
+    } catch (err) {
+      this.deps.log.error(`Removing worktree ${offer.status.path} failed: ${errorMessage(err)}`);
+      result.failed.push({ path: offer.status.path, error: errorMessage(err) });
+    }
+    this.report(result);
+    return result;
+  }
+
+  /** "Remove the worktree too?" for a session that owns a clean worktree; undefined when not offered or declined. */
+  private async ask(sessionId: string) {
     const session = this.deps.store.getSession(sessionId);
     if (!session?.record.createdWorktree) return undefined;
     const status = await this.deps.worktrees.status(session.record);
@@ -180,17 +240,6 @@ export class WorktreeCleanup {
         [REMOVE_ONE, REMOVE_ONE_AND_BRANCH],
       );
     if (!choice) return undefined;
-    const result = await this.remove(
-      [
-        {
-          status,
-          owner: ownerState(session.record, session.connected),
-          title: sessionTitle(session),
-        },
-      ],
-      { force: false, deleteBranches: choice === REMOVE_ONE_AND_BRANCH },
-    );
-    this.report(result);
-    return result;
+    return { session, status, deleteBranch: choice === REMOVE_ONE_AND_BRANCH };
   }
 }

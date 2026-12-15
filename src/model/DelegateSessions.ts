@@ -286,10 +286,17 @@ export class DelegateSessions {
     );
     // The caller may have ended while the agent set up: nothing is sent to a delegate nobody waits for.
     const now = store.getSession(request.callerId);
-    if (!now || (callerConnected && !now.connected)) {
+    const callerArchived = now?.record.archived === true;
+    if (!now || callerArchived || (callerConnected && !now.connected)) {
+      // #236: a caller archived meanwhile takes the new delegate along, as if it had been there already.
+      const node = store.getSession(session.id);
+      const info = node && delegateOf(node.record);
+      if (callerArchived && node && info && !node.record.archived)
+        this.archiveWithCaller(node, info);
       await this.retire(session.id, !now);
+      const ended = !now ? 'is gone' : callerArchived ? 'was archived' : 'was closed';
       throw new Error(
-        `The caller session ${now ? 'was closed' : 'is gone'}; the delegate was ${now ? 'closed' : 'removed'}.`,
+        `The caller session ${ended}; the delegate was ${now ? 'closed' : 'removed'}.`,
       );
     }
     const done = this.begin(session.id, request.callerId, request.prompt, true);

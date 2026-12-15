@@ -591,9 +591,11 @@ export class SessionsPanel implements vscode.Disposable {
           'Delete Session',
         );
       if (!confirmed) return;
-      // Deleting forgets the record, and with it which worktree we created: offer removal first.
-      await this.run('Worktree cleanup', () => this.cleanup.offerForSession(session.id));
-      await this.run('Delete session', () => sessions.delete(session.id));
+      // Deleting forgets the record, and with it which worktree we created: the removal is offered first, and done
+      // after the agent deleted the session (that needs the connection, which removing the worktree would close).
+      await this.run('Delete session', () =>
+        this.cleanup.deleteSession(session.id, () => sessions.delete(session.id)),
+      );
     });
     // Temporary sessions (#134).
     register('sunbeam.temporary.revealOrigin', async (arg: SessionArg) => {
