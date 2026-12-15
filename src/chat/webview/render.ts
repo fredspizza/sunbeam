@@ -154,11 +154,13 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
   const src = image && imageDataUri(image.mimeType, image.data);
   let thumbnail: HTMLElement | null = null;
   if (src) {
-    const img = h('img', { class: 'inline-image', src, alt: card.name });
+    // A `send_file` image is a large preview (#241): as wide as the chat column allows, up to a fixed height.
+    const large = card.preview === 'image' ? ' file-preview-image' : '';
+    const img = h('img', { class: `inline-image${large}`, src, alt: card.name });
     if (first) {
       thumbnail = h(
         'button',
-        { class: 'image-button', title: `${first.label}: ${card.name}` },
+        { class: `image-button${large}`, title: `${first.label}: ${card.name}` },
         img,
       );
       thumbnail.addEventListener('click', () => {
@@ -192,21 +194,103 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       toolbar,
     ),
     thumbnail,
-    card.text !== undefined
-      ? collapsible(
-          ctx,
-          `${itemId}/file${String(card.index)}`,
-          false,
-          [icon('file-text'), ' Content'],
-          [
-            renderCode([{ lang: '', text: card.text }], (code) => {
-              ctx.post({ type: 'copy', text: code });
-            }),
-          ],
-          'file-card-text',
-        )
-      : null,
+    card.text !== undefined && (card.preview === 'markdown' || card.preview === 'text')
+      ? filePreview(ctx, itemId, card, card.preview, card.text)
+      : card.previewOmitted
+        ? h(
+            'div',
+            { class: 'muted file-preview-note', 'data-preview-omitted': '' },
+            'Not previewed: this chat already shows a lot of file text. Open the file to see it.',
+          )
+        : card.text !== undefined
+          ? collapsible(
+              ctx,
+              `${itemId}/file${String(card.index)}`,
+              false,
+              [icon('file-text'), ' Content'],
+              [
+                renderCode([{ lang: '', text: card.text }], (code) => {
+                  ctx.post({ type: 'copy', text: code });
+                }),
+              ],
+              'file-card-text',
+            )
+          : null,
   );
+}
+
+/** Lines a collapsed text preview shows (#241); Markdown is cut off by height (CSS) once it is this long. */
+const PREVIEW_LINES = 20;
+/** Markdown at least this long is capped too, even in few (long) lines. */
+const PREVIEW_MARKDOWN_CHARS = 2000;
+/** A collapsed text preview shows at most this many characters, also in few (long) lines (#241 review). */
+const PREVIEW_TEXT_CHARS = 4000;
+
+/**
+ * A `send_file` card's content (#241): rendered Markdown cut off at a fixed height, or the first lines of a text file,
+ * highlighted by its extension; "Show more" shows all of it (up to what the host read). Expanded or not survives
+ * re-renders, not a reload.
+ */
+function filePreview(
+  ctx: RenderContext,
+  itemId: string,
+  card: FileCardView,
+  kind: 'markdown' | 'text',
+  text: string,
+): HTMLElement {
+  const key = `${itemId}/preview${String(card.index)}`;
+  const lines = text.split('\n');
+  const long =
+    lines.length > PREVIEW_LINES ||
+    text.length > (kind === 'markdown' ? PREVIEW_MARKDOWN_CHARS : PREVIEW_TEXT_CHARS);
+  const expanded = long && (ctx.open.get(key) ?? false);
+  const capped = long && !expanded;
+  const onCopy = (code: string) => {
+    ctx.post({ type: 'copy', text: code });
+  };
+  let body: HTMLElement;
+  if (kind === 'markdown') body = md(ctx, text);
+  else {
+    const dot = card.name.lastIndexOf('.');
+    const lang = dot < 0 ? '' : card.name.slice(dot + 1).toLowerCase();
+    const shown = capped
+      ? lines.slice(0, PREVIEW_LINES).join('\n').slice(0, PREVIEW_TEXT_CHARS)
+      : text;
+    // Copies all the host read, which for a truncated file is only its start: the title says so.
+    body = renderCode([{ lang, text: shown }], onCopy, {
+      title: card.truncated ? 'Copy shown text (the start of the file)' : 'Copy text',
+      text,
+    });
+  }
+  const el = h(
+    'div',
+    {
+      class: `file-preview file-preview-${kind}${capped ? ' file-preview-capped' : ''}`,
+      'data-preview': kind,
+    },
+    body,
+  );
+  const more = long
+    ? button(
+        expanded ? 'Show less' : 'Show more',
+        () => {
+          ctx.open.set(key, !expanded);
+          wrapper.replaceWith(filePreview(ctx, itemId, card, kind, text));
+        },
+        { class: 'link-button file-preview-more' },
+      )
+    : null;
+  if (more) more.setAttribute('data-action', 'file-preview-more');
+  const note =
+    card.truncated && !capped
+      ? h(
+          'div',
+          { class: 'muted file-preview-note' },
+          'Only the start of the file is shown. Open it for the rest.',
+        )
+      : null;
+  const wrapper = h('div', { class: 'file-preview-wrap' }, el, note, more);
+  return wrapper;
 }
 
 /** Markdown with file cards at their offsets (#187); without files, just the Markdown. */

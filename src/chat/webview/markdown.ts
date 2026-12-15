@@ -48,6 +48,7 @@ export function renderMarkdown(text: string, onCopy: (code: string) => void): HT
 export function renderCode(
   segments: readonly { lang: string; text: string }[],
   onCopy: (code: string) => void,
+  copy: { title: string; text?: string | undefined } = { title: 'Copy command' },
 ): HTMLElement {
   const fragment = DOMPurify.sanitize(highlightedCodeHtml(segments), {
     RETURN_DOM_FRAGMENT: true,
@@ -58,7 +59,7 @@ export function renderCode(
   const pre = root.querySelector('pre');
   if (pre) {
     pre.classList.add('code-block');
-    pre.prepend(copyButton('Copy command', segments.map((s) => s.text).join(''), onCopy));
+    pre.prepend(copyButton(copy.title, copy.text ?? segments.map((s) => s.text).join(''), onCopy));
   }
   return root;
 }

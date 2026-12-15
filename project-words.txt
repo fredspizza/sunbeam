@@ -19,6 +19,7 @@ duckdb
 eamodio
 elicitations
 elkjs
+envrc
 frontmost
 gitdir
 GitLens
@@ -44,6 +45,7 @@ markdownlint
 mathml
 mfrac
 modelcontextprotocol
+netrc
 nohup
 nounsanitized
 novalidate
@@ -54,8 +56,10 @@ outbase
 pandoc
 pathdata
 pbtxt
+pgpass
 pipenv
 prec
+pypirc
 qwen
 reparent
 reparenting

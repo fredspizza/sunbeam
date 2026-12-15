@@ -48,6 +48,9 @@ import {
   isFileBlock,
   type FileFacts,
   type FileSource,
+  PREVIEW_CHAT_MAX_CHARS,
+  PREVIEW_ITEM_MAX_CHARS,
+  PreviewBudget,
 } from './fileCards';
 import { type ImageRegistry } from './imageRegistry';
 import { unifiedDiff } from './lineDiff';
@@ -195,14 +198,24 @@ function inlineLimitBytes(ctx: ChatContext): number {
   return Math.round((mb !== undefined && mb > 0 ? mb : DEFAULT_INLINE_LIMIT_MB) * 1024 * 1024);
 }
 
-/** The card of a file block (#187). */
-function cardOf(ctx: ChatContext, roots: Roots, source: FileSource, index: number): FileCardView {
+/**
+ * The card of a file block (#187); `send_file` cards show their content inline (#241), their texts taken from
+ * `budget`.
+ */
+function cardOf(
+  ctx: ChatContext,
+  roots: Roots,
+  source: FileSource,
+  index: number,
+  budget?: PreviewBudget,
+): FileCardView {
   return fileCard(
     {
       roots: rootList(roots),
       limitBytes: inlineLimitBytes(ctx),
       images: ctx.images,
       facts: ctx.fileFacts,
+      ...(budget ? { preview: true, budget } : {}),
     },
     source,
     index,
@@ -881,6 +894,18 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
   const toolItemIds = new Map<string, string>();
   /** The answer to a review prompt is parsed for findings (#82). */
   let inReview = false;
+  // `send_file` cards newest first (#241 review): the newest previews get the chat's budget, before anything is read.
+  const sentCards = new Map<TranscriptItem, FileCardView[]>();
+  const chatBudget = new PreviewBudget(PREVIEW_CHAT_MAX_CHARS);
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    const t = transcript[i];
+    if (t?.kind !== 'files') continue;
+    const budget = new PreviewBudget(PREVIEW_ITEM_MAX_CHARS, chatBudget);
+    sentCards.set(
+      t,
+      sentFileBlocks(t.files).map((f, index) => cardOf(ctx, roots, f, index, budget)),
+    );
+  }
   for (const t of transcript) {
     const id = idOf(t);
     switch (t.kind) {
@@ -1035,7 +1060,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           id,
           kind: 'files',
           ...(t.caption ? { caption: t.caption } : {}),
-          files: sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i)),
+          files: sentCards.get(t) ?? [],
         });
         break;
       case 'divider':

@@ -202,4 +202,54 @@ suite('Chat file cards (integration, #187)', function () {
       'checked after the user acted',
     );
   });
+
+  test('send_file shows images, Markdown and text inline without a click (#241)', async () => {
+    prompter.reset();
+    const lines = (prefix: string) =>
+      Array.from({ length: 30 }, (_, i) => `${prefix} ${String(i + 1)}`).join('\n');
+    const shot = path.join(fixture, 'mockup.png');
+    const plan = path.join(fixture, 'plan.md');
+    const code = path.join(fixture, 'main.ts');
+    await fs.writeFile(shot, Buffer.from(solidPng(40, 20), 'base64'));
+    await fs.writeFile(plan, `# The plan\n\n${lines('- step')}\n`);
+    await fs.writeFile(code, `${lines('// line')}\n`);
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({ name: 'send_file', arguments: { paths: [shot, plan, code] } }),
+    );
+    await waitFor(
+      () =>
+        card(id, 'mockup.png')?.preview === 'image' &&
+        card(id, 'plan.md')?.preview === 'markdown' &&
+        card(id, 'main.ts')?.preview === 'text',
+      10_000,
+      'previews shown',
+    );
+    // Stacked in the order sent, each with its own preview and the usual actions.
+    assert.deepEqual(
+      cards(id)
+        .slice(0, 3)
+        .map((c) => c.name),
+      ['mockup.png', 'plan.md', 'main.ts'],
+    );
+    assert.equal(card(id, 'mockup.png')?.thumbnail, true);
+    assert.ok(card(id, 'plan.md')?.previewText?.includes('The plan'), 'Markdown rendered');
+    assert.equal(card(id, 'plan.md')?.previewMore, true, 'long Markdown is capped');
+    assert.ok(card(id, 'plan.md')?.actions.includes('file-preview'));
+    const text = () => card(id, 'main.ts')?.previewText ?? '';
+    assert.ok(text().includes('// line 20'));
+    assert.ok(!text().includes('// line 21'), 'the first 20 lines only');
+    // A message's file card (not send_file) keeps the #187 card.
+    assert.equal(card(id, 'report.md')?.preview, undefined);
+
+    // Show more shows the rest.
+    api.chat.testClick(
+      id,
+      '.file-card[data-file-name="main.ts"] [data-action="file-preview-more"]',
+    );
+    await waitFor(() => text().includes('// line 30'), 10_000, 'all lines after Show more');
+  });
 });
