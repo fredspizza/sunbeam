@@ -6,6 +6,12 @@ import path from 'node:path';
 import { type RepoInfo } from '../../git/WorktreeService';
 import { branchNameProblem, defaultBranchName } from '../../git/worktrees';
 import {
+  type DesignationHarness,
+  harnessDefaultPreset,
+  initialChoice,
+  type PresetDesignations,
+} from '../../harness/presetDesignations';
+import {
   hasRemoteControl,
   type InitialConfigOption,
   resolveStartOptions,
@@ -88,6 +94,8 @@ export interface FormContext {
   workspaceFolders: readonly { name: string; path: string }[];
   /** Recent session working directories that still exist, most recent first. */
   recentFolders: readonly string[];
+  /** #237: the default preset and each harness's default preset (Manage Presets). */
+  designations?: PresetDesignations | undefined;
 }
 
 /** Starting values: "New session from this one" (#33). */
@@ -173,12 +181,18 @@ export class NewSessionFormModel {
       this.prefill && this.context.harnesses.some((h) => h.id === this.prefill?.harnessId)
         ? this.prefill.harnessId
         : undefined;
-    this.harness = fromPrefill ?? (harnesses[0]?.value as string | undefined) ?? '';
+    // #237: without a prefill, the default preset's harness wins over the most recently used one.
+    const initial = fromPrefill ? undefined : this.initialChoice();
+    this.harness =
+      fromPrefill ?? initial?.harness ?? (harnesses[0]?.value as string | undefined) ?? '';
     const preset = this.prefill?.presetId;
-    this.preset =
-      fromPrefill && preset && this.harnessDef()?.startPresets?.some((p) => p.id === preset)
+    this.preset = fromPrefill
+      ? preset && this.harnessDef()?.startPresets?.some((p) => p.id === preset)
         ? preset
-        : DEFAULTS_PRESET;
+        : DEFAULTS_PRESET
+      : initial
+        ? (initial.preset ?? DEFAULTS_PRESET)
+        : this.harnessDefault();
     this.folder =
       this.prefill?.folder ??
       choices(folderItems(this.context.workspaceFolders, this.context.recentFolders))[0]?.value ??
@@ -208,6 +222,28 @@ export class NewSessionFormModel {
     if (this.harnessDef()) return;
     const first = harnessItems(harnesses, this.context.recentHarnesses)[0]?.value;
     await this.change('harness', typeof first === 'string' ? first : '');
+  }
+
+  /** #237: the harnesses as the preset designations see them. */
+  private designationHarnesses(): DesignationHarness[] {
+    return this.context.harnesses.map((h) => ({ id: h.id, presets: h.startPresets ?? [] }));
+  }
+
+  /** #237: the default preset's harness and preset, when its harness is offered. */
+  private initialChoice() {
+    const d = this.context.designations;
+    return d ? initialChoice(d, this.designationHarnesses()) : undefined;
+  }
+
+  /** #237: the preset selected with the chosen harness: its default preset, else the harness defaults only. */
+  private harnessDefault(): string {
+    const d = this.context.designations;
+    const harness = this.harnessDef();
+    const preset =
+      d && harness
+        ? harnessDefaultPreset(d, { id: harness.id, presets: harness.startPresets ?? [] })
+        : undefined;
+    return preset ?? DEFAULTS_PRESET;
   }
 
   /** The chosen harness. */
@@ -260,8 +296,8 @@ export class NewSessionFormModel {
     switch (field) {
       case 'harness':
         this.harness = value;
-        // Presets and settings belong to a harness.
-        this.preset = DEFAULTS_PRESET;
+        // Presets and settings belong to a harness (#237: its default preset is selected).
+        this.preset = this.harnessDefault();
         this.settings.clear();
         this.remoteControl = undefined;
         if (!this.branchEdited) {

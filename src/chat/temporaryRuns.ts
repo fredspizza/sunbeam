@@ -3,6 +3,7 @@
  * review whose findings come back to the original chat, and a transform of the prompt editor's text.
  */
 import * as vscode from 'vscode';
+import { type PresetDesignations, reviewTargets } from '../harness/presetDesignations';
 import { type SessionStore } from '../model/SessionStore';
 import { type TemporaryRunResult, type TemporarySessions } from '../model/TemporarySessions';
 import { type LibraryPrompt } from '../prompts/types';
@@ -23,17 +24,36 @@ export interface TemporaryRunsDeps {
   prompter(): Prompter;
   /** The configured harnesses with their start presets. */
   harnesses(): RunTargetHarness[];
+  /** #237: the preset designations (the review presets). */
+  designations?(): PresetDesignations;
   openChat(sessionId: string): void;
 }
+
+const EMPTY_DESIGNATIONS: PresetDesignations = { harnessDefaults: {}, review: [] };
 
 export class TemporaryRuns {
   constructor(private readonly deps: TemporaryRunsDeps) {}
 
-  /** Run With…: a QuickPick of harness + start preset pairs. */
-  async pickTarget(sessionId: string, what: string): Promise<RunTarget | undefined> {
+  /**
+   * Run With…: a QuickPick of harness + start preset pairs. `review` (#237): the review presets come first, and a
+   * single one is used without asking.
+   */
+  async pickTarget(
+    sessionId: string,
+    what: string,
+    options: { review?: boolean } = {},
+  ): Promise<RunTarget | undefined> {
     const harnesses = this.deps.harnesses();
     const current = this.deps.store.getSession(sessionId)?.record.harnessId;
-    const picked = await this.deps.prompter().pick(runTargetItems(harnesses, current), {
+    const preferred = options.review
+      ? reviewTargets(
+          this.deps.designations?.() ?? EMPTY_DESIGNATIONS,
+          harnesses.map((h) => ({ id: h.id, presets: h.presets })),
+        )
+      : [];
+    const only = preferred.length === 1 ? preferred[0] : undefined;
+    if (only) return runTargetOf(harnesses, runTargetItems(harnesses, current, [only])[0]?.value);
+    const picked = await this.deps.prompter().pick(runTargetItems(harnesses, current, preferred), {
       title: `Run With… — ${what}`,
       placeholder: 'Run it on a temporary session of which harness and start preset?',
     });

@@ -11,6 +11,7 @@ import {
   iconSource,
   type IconSource,
 } from './harness/harnessIcons';
+import { readDesignations } from './harness/designationStore';
 import { HarnessRegistry } from './harness/HarnessRegistry';
 import { launchFingerprint } from './harness/resolve';
 import { removeProbeLeftovers } from './harness/probeLeftovers';
@@ -537,6 +538,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         })),
         launchError: h.launchError,
       })),
+    designations: () => readDesignations(),
     openChat: (id) => {
       chat.open(id);
     },
