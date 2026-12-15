@@ -12,7 +12,7 @@ import { base64Bytes } from '../model/images';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import { type ImageRegistry } from './imageRegistry';
 import { base64Length, imageMimeForName, isImageMime } from './webview/images';
-import { type FileCardView, type ImageView } from './webview/protocol';
+import { type FileCardView, type FilePreviewKind, type ImageView } from './webview/protocol';
 
 /** The default inline limit (`sunbeam.chat.inlineContentLimit`, MB): the #59 image limit, 5 MB of base64. */
 export const DEFAULT_INLINE_LIMIT_MB = 5;
@@ -258,6 +258,33 @@ function isMarkdown(name: string, mimeType: string | undefined): boolean {
   return mimeType === 'text/markdown' || MARKDOWN.test(name);
 }
 
+/** Plain text files besides code and Markdown that `send_file` previews show (#241). */
+const PLAIN_TEXT = /\.(txt|text|log|csv|tsv|diff|patch|ini|cfg|conf|properties|env)$/i;
+/** HTML and SVG are not previewed as text: a safe rendered preview is #243. */
+const NOT_PREVIEWED = /\.(html?|svg)$/i;
+
+/** The largest part of a text file a `send_file` preview reads and shows (#241); the rest stays in the file. */
+export const PREVIEW_TEXT_MAX_BYTES = 256 * 1024;
+
+/** How a `send_file` card shows its content inline (#241); undefined for types that keep only the card. */
+export function previewKind(
+  name: string,
+  mimeType: string | undefined,
+): FilePreviewKind | undefined {
+  if (imageType(name, mimeType)) return 'image';
+  if (NOT_PREVIEWED.test(name) || mimeType === 'text/html' || mimeType === 'image/svg+xml')
+    return undefined;
+  if (isMarkdown(name, mimeType)) return 'markdown';
+  if (
+    CODE.test(name) ||
+    PLAIN_TEXT.test(name) ||
+    mimeType?.startsWith('text/') ||
+    mimeType === 'application/json'
+  )
+    return 'text';
+  return undefined;
+}
+
 /** The image type of a source, by MIME type or name; undefined when it is not an inline image type. */
 function imageType(name: string, mimeType: string | undefined): string | undefined {
   if (mimeType && isImageMime(mimeType)) return mimeType.toLowerCase();
@@ -289,6 +316,16 @@ export interface FileFacts {
   markChecked(absPath: string): void;
   /** The image key of a thumbnail of a local image file inside `roots` within `limitBytes`. */
   thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined;
+  /**
+   * The text of a local text file inside `roots` within `limitBytes`, at most `PREVIEW_TEXT_MAX_BYTES` of it
+   * (`truncated` when there is more), for `send_file` previews (#241); undefined while unknown or when it is not
+   * shown (refused, unreadable or binary).
+   */
+  text(
+    absPath: string,
+    roots: readonly string[],
+    limitBytes: number,
+  ): { text: string; truncated: boolean } | undefined;
 }
 
 /** Inputs to `fileCard` besides the block. */
@@ -299,6 +336,8 @@ export interface FileCardContext {
   limitBytes: number;
   images?: ImageRegistry | undefined;
   facts?: FileFacts | undefined;
+  /** A `send_file` card (#241): shows images, Markdown and text inline, large. */
+  preview?: boolean | undefined;
 }
 
 /** The detail line of a local path: relative to the first root it is in, else absolute. */
@@ -377,15 +416,17 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         outside && !ctx.facts?.checked(source.path) ? undefined : ctx.facts?.stat(source.path);
       const bytes = stat?.bytes ?? source.bytes;
       const type = imageType(source.name, source.mimeType);
-      // Flagged only when a thumbnail is what the limit withholds (#211): an image inside the folders that is not
-      // known to be gone. Other files are never shown inline, whatever their size.
+      const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
+      const textual = preview === 'markdown' || preview === 'text';
+      // Flagged only when inline content is what the limit withholds (#211): an image (or, on a `send_file` card, a
+      // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline.
       const tooLarge =
-        type !== undefined &&
+        (type !== undefined || textual) &&
         !outside &&
         stat !== null &&
         bytes !== undefined &&
         base64Length(bytes) > ctx.limitBytes;
-      // Thumbnails only for files inside the session's folders, within the limit (#187).
+      // Thumbnails and previews only for files inside the session's folders, within the limit (#187, #241).
       const key =
         type && stat && !outside && !tooLarge
           ? ctx.facts?.thumbnail(source.path, ctx.roots, ctx.limitBytes)
@@ -393,6 +434,10 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const image: ImageView | undefined = type
         ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
         : undefined;
+      const content =
+        textual && stat && !outside && !tooLarge
+          ? ctx.facts?.text(source.path, ctx.roots, ctx.limitBytes)
+          : undefined;
       return {
         ...base,
         detail: pathDetail(source.path, ctx.roots),
@@ -402,10 +447,14 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(stat === null ? { missing: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image && stat && !outside && !tooLarge ? { image } : {}),
+        ...(preview ? { preview } : {}),
+        ...(content ? { text: content.text } : {}),
+        ...(content?.truncated ? { truncated: true } : {}),
       };
     }
     case 'embedded': {
       const { bytes, data, text } = source;
+      const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
       const unavailable = data === undefined && text === undefined;
       const type = imageType(source.name, source.mimeType);
       // Flagged only for what would be shown inline (#211): image data, or text that is not an image.
@@ -433,6 +482,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(unavailable ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image ? { image } : {}),
+        ...(preview ? { preview } : {}),
         ...(text !== undefined && !tooLarge && !type ? { text } : {}),
       };
     }
@@ -449,6 +499,8 @@ const MAX_STATS = 2_000;
  */
 const MAX_THUMBNAILS = 64;
 const THUMBNAIL_IN_USE_MS = 10_000;
+/** Preview texts held (#241), at most `PREVIEW_TEXT_MAX_BYTES` each; evicted like thumbnails. */
+const MAX_TEXTS = 16;
 
 /**
  * The host's `FileFacts`: `fs.stat` and thumbnail reads behind synchronous lookups. A lookup answers from the cache
@@ -470,6 +522,12 @@ export class FileFactsCache implements FileFacts {
     { block?: Record<string, unknown>; key: string; used: number }
   >();
   private readonly thumbPending = new Set<string>();
+  /** Preview texts (#241), keyed like thumbnails: the text, or none when it is not shown. */
+  private readonly texts = new Map<
+    string,
+    { value?: { text: string; truncated: boolean }; used: number }
+  >();
+  private readonly textPending = new Set<string>();
   /** Files outside the session's folders the user acted on (#209); only these are stat-ed there. */
   private readonly checkedPaths = new Set<string>();
   /** The keys of thumbnails that left the cache, so reading one again does not re-render for nothing. */
@@ -547,6 +605,34 @@ export class FileFactsCache implements FileFacts {
     return undefined;
   }
 
+  text(
+    absPath: string,
+    roots: readonly string[],
+    limitBytes: number,
+  ): { text: string; truncated: boolean } | undefined {
+    const stat = this.stats.get(absPath)?.value;
+    if (!stat || base64Length(stat.bytes) > limitBytes) return undefined;
+    const id = [absPath, stat.mtime, limitBytes, ...roots].join('\0');
+    const cached = this.texts.get(id);
+    if (cached) {
+      this.texts.delete(id);
+      this.texts.set(id, { ...cached, used: this.now() });
+      return cached.value;
+    }
+    if (!this.textPending.has(id)) {
+      this.textPending.add(id);
+      void readPreviewText(absPath, roots, stat.bytes, limitBytes).then((value) => {
+        this.textPending.delete(id);
+        this.texts.set(id, { ...(value ? { value } : {}), used: this.now() });
+        // Only those not rendered lately go, so a text read again after it left the cache is one a render
+        // asks for now: re-render once to show it.
+        evictUnused(this.texts, MAX_TEXTS, this.now());
+        if (value) this.onChange();
+      });
+    }
+    return undefined;
+  }
+
   /** Drops least recently used thumbnails above `MAX_THUMBNAILS`, keeping those in use. */
   private evictThumbnails(): void {
     const now = this.now();
@@ -557,6 +643,46 @@ export class FileFactsCache implements FileFacts {
       if (this.evictedKeys.size >= MAX_STATS) this.evictedKeys.clear();
       this.evictedKeys.set(id, entry.key);
     }
+  }
+}
+
+/** Drops least recently used entries above `max`, keeping those a render used in the last `THUMBNAIL_IN_USE_MS`. */
+function evictUnused(entries: Map<string, { used: number }>, max: number, now: number): void {
+  for (const [id, entry] of entries) {
+    if (entries.size <= max) return;
+    if (now - entry.used >= THUMBNAIL_IN_USE_MS) entries.delete(id);
+  }
+}
+
+/**
+ * The start of a local text file (#241), when it is inside the roots (symlinks resolved) and within the limit: at
+ * most `PREVIEW_TEXT_MAX_BYTES`, decoded as UTF-8 without a split character at the cut. Undefined for binary
+ * content (a NUL byte) or when it cannot be read.
+ */
+async function readPreviewText(
+  absPath: string,
+  roots: readonly string[],
+  bytes: number,
+  limitBytes: number,
+): Promise<{ text: string; truncated: boolean } | undefined> {
+  try {
+    if (base64Length(bytes) > limitBytes || !(await isAllowedPath(absPath, roots)))
+      return undefined;
+    const handle = await fs.open(absPath, 'r');
+    try {
+      const buffer = Buffer.alloc(Math.min(bytes, PREVIEW_TEXT_MAX_BYTES) + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const truncated = bytesRead > PREVIEW_TEXT_MAX_BYTES;
+      const data = buffer.subarray(0, Math.min(bytesRead, PREVIEW_TEXT_MAX_BYTES));
+      if (data.includes(0)) return undefined;
+      // `stream` holds back an incomplete character at the end instead of decoding it as U+FFFD.
+      const text = new TextDecoder('utf-8').decode(data, { stream: truncated });
+      return { text: text.replace(/^\uFEFF/, ''), truncated };
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
   }
 }
 

@@ -1514,3 +1514,63 @@ button.file-card-name:hover {
 .file-card > .inline-image {
   align-self: flex-start;
 }
+
+/* send_file previews (#241): images, Markdown and text shown inline, large, up to a fixed height. */
+.file-card > .image-button.file-preview-image {
+  align-self: stretch;
+  display: flex;
+  justify-content: center;
+}
+
+.inline-image.file-preview-image {
+  max-height: 400px;
+  object-fit: contain;
+}
+
+.file-card > .inline-image.file-preview-image {
+  align-self: center;
+}
+
+.file-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.file-preview {
+  align-self: stretch;
+  min-width: 0;
+}
+
+.file-preview-markdown {
+  padding: 0 4px;
+}
+
+.file-preview-capped.file-preview-markdown {
+  max-height: 400px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+
+.file-preview .code-block {
+  margin: 0;
+}
+
+.file-preview-note {
+  font-size: 0.9em;
+}
+
+.file-preview-more {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.file-preview-more:hover {
+  text-decoration: underline;
+}

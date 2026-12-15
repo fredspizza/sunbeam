@@ -260,9 +260,16 @@ export interface FileCardView {
   tooLarge?: boolean | undefined;
   /** An image's thumbnail. */
   image?: ImageView | undefined;
-  /** Embedded text shown inline (within the limit). */
+  /** Embedded text shown inline (within the limit); on a `send_file` card also a local text file's start (#241). */
   text?: string | undefined;
+  /** A `send_file` card (#241): how it shows its content inline, large, instead of a thumbnail or "Content". */
+  preview?: FilePreviewKind | undefined;
+  /** `text` is the start of a larger file (`PREVIEW_TEXT_MAX_BYTES`, #241). */
+  truncated?: boolean | undefined;
 }
+
+/** How a `send_file` card shows its content (#241). */
+export type FilePreviewKind = 'image' | 'markdown' | 'text';
 
 /** A file in an agent message (#187), shown at character `at` of its text. */
 export interface MessageFile {
@@ -542,6 +549,12 @@ export interface RenderedFileCard {
   /** The `data-action` of each action button, e.g. `file-preview`. */
   actions: string[];
   thumbnail: boolean;
+  /** A `send_file` preview (#241): `image`, `markdown` or `text`; absent without one. */
+  preview?: string | undefined;
+  /** The preview's text as shown (Markdown rendered, text cut to its first lines while collapsed). */
+  previewText?: string | undefined;
+  /** Whether the preview offers Show more / Show less. */
+  previewMore?: boolean | undefined;
 }
 
 export interface RenderedImages {

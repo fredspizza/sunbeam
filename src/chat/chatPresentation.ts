@@ -195,14 +195,21 @@ function inlineLimitBytes(ctx: ChatContext): number {
   return Math.round((mb !== undefined && mb > 0 ? mb : DEFAULT_INLINE_LIMIT_MB) * 1024 * 1024);
 }
 
-/** The card of a file block (#187). */
-function cardOf(ctx: ChatContext, roots: Roots, source: FileSource, index: number): FileCardView {
+/** The card of a file block (#187); `preview` for `send_file` cards, which show their content inline (#241). */
+function cardOf(
+  ctx: ChatContext,
+  roots: Roots,
+  source: FileSource,
+  index: number,
+  preview = false,
+): FileCardView {
   return fileCard(
     {
       roots: rootList(roots),
       limitBytes: inlineLimitBytes(ctx),
       images: ctx.images,
       facts: ctx.fileFacts,
+      ...(preview ? { preview } : {}),
     },
     source,
     index,
@@ -1035,7 +1042,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           id,
           kind: 'files',
           ...(t.caption ? { caption: t.caption } : {}),
-          files: sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i)),
+          files: sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i, true)),
         });
         break;
       case 'divider':
