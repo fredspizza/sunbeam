@@ -549,16 +549,21 @@ extension's `HEAD.upstream`. That state is refreshed only while the window has f
 nor index, so nothing dropped the cached pre-push merge-base. Both parts of the fix (user decision):
 
 - The upstream name and commit come from git (`git rev-parse @{upstream} --abbrev-ref @{upstream}`, parsed by
-  `parseUpstream` in `src/git/mergeBase.ts`) and key the merge-base cache. No upstream, a gone upstream or a detached
-  HEAD → no upstream (as before: the merge-base falls back to HEAD). The Git extension's state remains the fallback
-  when git cannot run.
-- Every opened repository also watches `packed-refs`, `refs/heads/**` and `refs/remotes/**` in its common git dir
-  (`commondir` of a linked worktree, via `commonDirOf`). A change drops the repository's cached merge-bases and sends
-  branch/change events to its sessions directly, so open views refresh after a push or fetch in a background window.
-  `refs/heads` is included so a local upstream (user decision) is covered; a commit in any worktree of the repository
-  therefore causes one debounced refresh.
+  `parseUpstream` in `src/git/mergeBase.ts`) and key the merge-base cache. Read only while the session works directly
+  on its base branch, the one case where the upstream is used (`resolveMergeBase` step 1); other sessions start no
+  extra git process and leave the upstream out of the key. Exit code 128 (no upstream, a gone upstream, a detached
+  HEAD) → no upstream, as before (the merge-base falls back to HEAD). Any other failure (timeout, git not starting)
+  falls back to the Git extension's state, which is also used when git cannot run.
+- Every opened repository also watches `refs/{heads,remotes}/**` (recursive below `refs/` only, so object writes
+  are not reported) and `packed-refs` (non-recursive) in its common git dir (`commondir` of a linked worktree, via
+  `commonDirOf`). A change fires `GitService.onDidChangeRefs` with the repository root, drops the repository's
+  cached merge-bases and sends branch/change events to its sessions directly, so open views refresh after a push or
+  fetch in a background window. `refs/heads` is included so a local upstream (user decision) is covered; a commit in
+  any worktree of the repository therefore causes one debounced refresh.
 
-The integration test now checks the empty list right after the push, without polling, and waits for the change event.
+The integration test now checks the empty list right after the push, without polling. It then checks the ref
+watcher through `onDidChangeRefs`, which only that watcher fires: once for the push, and once for a ref-only change
+(`git update-ref` of the remote-tracking ref, after the push's events have settled).
 The extra `git rev-parse` makes the `/review-commit` question open a little later, which exposed a race in the #223
 review test (#229): it waited for "any commit question so far" (already true from its first half), so `cancel()`
 could run before the second question existed. It now waits for a new question, as the later step already did.
@@ -566,6 +571,9 @@ could run before the second question existed. It now waits for a new question, a
 - **Gate (2026-12-14):** the Git suite passed 10 consecutive runs alone (`MOCHA_GREP="Git integration"`, window in
   the background); the Code review suite passed 3 runs after the #229 fix; `npm run check:full` passed (736 unit, 220
   integration, packaging gate and VSIX smoke).
+- **Review fixes (2026-12-14):** upstream read only on the base branch, narrower ref watchers, exit-128 handling,
+  ref-only test via `onDidChangeRefs`. Afterwards the Git suite again passed 10 consecutive runs, the Code review
+  suite 3 runs, and `npm run check:full` passed (736 unit, 220 integration, packaging gate and VSIX smoke).
 
 ## #211 — File cards: "Too large to show" only for inline content ✅
 
