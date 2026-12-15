@@ -16,6 +16,8 @@ import {
   type FileFacts,
   FileFactsCache,
   fileSource,
+  PREVIEW_TEXT_MAX_BYTES,
+  previewKind,
   safeFileName,
   writeEmbedded,
 } from '../../src/chat/fileCards';
@@ -65,8 +67,14 @@ function facts(
   thumbs: Record<string, string> = {},
   checked?: Set<string>,
   stats: string[] = [],
+  texts: Record<string, { text: string; truncated: boolean }> = {},
+  textReads: string[] = [],
 ): FileFacts {
   return {
+    text: (p) => {
+      textReads.push(p);
+      return texts[p];
+    },
     stat: (p) => {
       stats.push(p);
       const size = sizes[p];
@@ -705,6 +713,198 @@ suite('File cards (#187)', () => {
       assert.ok(cache.thumbnail(files[0]!, [dir], 1e6), 'still shown where it is inside');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+  test('send_file previews (#241): which types, and only inside the folders within the limit', () => {
+    assert.equal(previewKind('shot.PNG', undefined), 'image');
+    assert.equal(previewKind('README.md', undefined), 'markdown');
+    assert.equal(previewKind('notes', 'text/markdown'), 'markdown');
+    assert.equal(previewKind('main.ts', undefined), 'text');
+    assert.equal(previewKind('run.log', undefined), 'text');
+    assert.equal(previewKind('data', 'application/json'), 'text');
+    assert.equal(previewKind('page.html', undefined), undefined, 'HTML is #243');
+    assert.equal(previewKind('logo.svg', undefined), undefined);
+    assert.equal(previewKind('report.pdf', undefined), undefined, 'PDF is #242');
+    assert.equal(previewKind('bundle.zip', undefined), undefined);
+
+    const link = (uri: string, name: string) => fileSource({ type: 'resource_link', uri, name })!;
+    const md = link('file:///repo/out/a.md', 'a.md');
+    const ts = link('file:///repo/src/x.ts', 'x.ts');
+    const out = link('file:///tmp/a.md', 'a.md');
+    const texts = {
+      '/repo/out/a.md': { text: '# Hi', truncated: false },
+      '/repo/src/x.ts': { text: 'let x = 1;', truncated: true },
+      '/tmp/a.md': { text: 'secret', truncated: false },
+    };
+    const reads: string[] = [];
+    const sizes = { '/repo/out/a.md': 4, '/repo/src/x.ts': 10, '/tmp/a.md': 6 };
+    const ctx = (
+      preview: boolean,
+      f = facts(sizes, {}, new Set(), [], texts, reads),
+    ): Parameters<typeof fileCard>[0] => ({
+      roots: ['/repo'],
+      limitBytes: 1000,
+      facts: f,
+      preview,
+    });
+
+    const card = fileCard(ctx(true), md, 0);
+    assert.equal(card.preview, 'markdown');
+    assert.equal(card.text, '# Hi');
+    assert.equal(card.truncated, undefined);
+    const code = fileCard(ctx(true), ts, 0);
+    assert.equal(code.preview, 'text');
+    assert.equal(code.truncated, true);
+
+    // Not a send_file card: no preview, no read (#187 behavior).
+    reads.length = 0;
+    const plain = fileCard(ctx(false), md, 0);
+    assert.equal(plain.preview, undefined);
+    assert.equal(plain.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // Outside the folders: card only, nothing read, not even a stat (#209).
+    const stats: string[] = [];
+    const outCard = fileCard(ctx(true, facts(sizes, {}, new Set(), stats, texts, reads)), out, 0);
+    assert.equal(outCard.outside, true);
+    assert.equal(outCard.text, undefined);
+    assert.deepEqual(reads, [], 'no text read outside');
+    assert.deepEqual(stats, [], 'no stat outside');
+
+    // Over the limit: flagged, nothing read.
+    const big = fileCard(
+      ctx(true, facts({ '/repo/out/a.md': 5000 }, {}, undefined, [], texts, reads)),
+      md,
+      0,
+    );
+    assert.equal(big.tooLarge, true);
+    assert.equal(big.text, undefined);
+    assert.deepEqual(reads, [], 'no text read over the limit');
+    // A large text file on a card that is not a send_file card is not flagged (#211).
+    assert.equal(
+      fileCard(ctx(false, facts({ '/repo/out/a.md': 5000 })), md, 0).tooLarge,
+      undefined,
+    );
+
+    // Missing: card only.
+    const gone = fileCard(
+      ctx(true, facts({ '/repo/out/a.md': null }, {}, undefined, [], texts, reads)),
+      md,
+      0,
+    );
+    assert.equal(gone.missing, true);
+    assert.equal(gone.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // Not yet stat-ed: nothing read until the size is known.
+    const unknown = fileCard(ctx(true, facts({}, {}, undefined, [], texts, reads)), md, 0);
+    assert.equal(unknown.text, undefined);
+    assert.deepEqual(reads, []);
+
+    // An image keeps its thumbnail, marked as a preview; other types keep only the card.
+    const png = link('file:///repo/shot.png', 'shot.png');
+    const shot = fileCard(
+      ctx(true, facts({ '/repo/shot.png': 10 }, { '/repo/shot.png': 'k' })),
+      png,
+      0,
+    );
+    assert.equal(shot.preview, 'image');
+    assert.equal(shot.image?.key, 'k');
+    const pdf = fileCard(
+      ctx(true, facts({ '/repo/r.pdf': 10 })),
+      link('file:///repo/r.pdf', 'r.pdf'),
+      0,
+    );
+    assert.equal(pdf.preview, undefined);
+    assert.equal(pdf.text, undefined);
+  });
+
+  test('send_file items preview their files; tool call cards do not (#241)', () => {
+    const store = newStore();
+    const texts = { '/repo/out/report.md': { text: '# Report', truncated: false } };
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts({ '/repo/out/report.md': 8 }, {}, undefined, [], texts),
+    };
+    store.apply('s', [
+      {
+        type: 'ToolCallUpsert',
+        toolCallId: 'c1',
+        replace: true,
+        patch: {
+          title: 'Read',
+          status: 'completed',
+          content: [{ type: 'content', content: LINK }],
+          locations: [],
+        },
+      },
+    ]);
+    assert.ok(store.addSentFiles('s', [LINK]));
+    const items = chatItems(ctx, store.get('s')!);
+    const tool = items.find((i) => i.kind === 'tool');
+    assert.ok(tool?.kind === 'tool');
+    const toolCard = tool.blocks.flatMap((b) => (b.type === 'file' ? [b.card] : []))[0];
+    assert.equal(toolCard?.preview, undefined);
+    assert.equal(toolCard?.text, undefined);
+    const files = items.find((i) => i.kind === 'files');
+    assert.ok(files?.kind === 'files');
+    assert.equal(files.files[0]?.preview, 'markdown');
+    assert.equal(files.files[0].text, '# Report');
+  });
+
+  test('preview text cache: reads inside the roots, cuts long files, refuses binary and outside (#241)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-'));
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-previews-out-'));
+    try {
+      const small = path.join(dir, 'a.md');
+      const long = path.join(dir, 'long.txt');
+      const binary = path.join(dir, 'b.txt');
+      const outside = path.join(other, 'c.md');
+      const link = path.join(dir, 'link.md');
+      await fs.writeFile(small, '\uFEFF# Title\nbody');
+      // A multi-byte character straddles the cut: it is held back, not decoded as U+FFFD.
+      await fs.writeFile(long, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1) + 'é' + 'tail');
+      await fs.writeFile(binary, Buffer.from([0x41, 0x00, 0x42]));
+      await fs.writeFile(outside, 'secret');
+      let symlinked = true;
+      try {
+        await fs.symlink(outside, link);
+      } catch {
+        symlinked = false; // Windows without the privilege.
+      }
+      let changes = 0;
+      const cache = new FileFactsCache(() => changes++, new ImageRegistry());
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      const files = [small, long, binary, ...(symlinked ? [link] : [])];
+      const read = () => files.map((f) => (cache.stat(f) ? cache.text(f, [dir], 1e7) : undefined));
+      read();
+      await settle();
+      read();
+      await settle();
+      const [a, l, b, s] = read();
+      assert.deepEqual(a, { text: '# Title\nbody', truncated: false }, 'BOM dropped');
+      assert.equal(l?.truncated, true);
+      assert.equal(l.text, 'x'.repeat(PREVIEW_TEXT_MAX_BYTES - 1));
+      assert.equal(b, undefined, 'binary is not shown');
+      if (symlinked) assert.equal(s, undefined, 'a symlink out of the roots is refused');
+      // The outside file itself, with its own folder not among the roots.
+      cache.stat(outside);
+      await settle();
+      assert.equal(cache.text(outside, [dir], 1e7), undefined);
+      await settle();
+      assert.equal(cache.text(outside, [dir], 1e7), undefined, 'refused outside');
+      // Over the limit: never read.
+      assert.equal(cache.text(small, [dir], 4), undefined);
+      // Rendering again settles: no more changes.
+      const before = changes;
+      read();
+      await settle();
+      assert.equal(changes, before, 'no re-render loop');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(other, { recursive: true, force: true });
     }
   });
 });
