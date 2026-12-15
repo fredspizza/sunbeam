@@ -71,7 +71,8 @@ export const BUILTIN_PROMPTS: readonly BuiltinPrompt[] = [
       '1. Start every reviewer at once: call `delegate` for each with `wait: false`, `worktree: false`, the title ' +
         '`Review · <reviewer>` and the review prompt below, unchanged.',
       '2. Wait for all of them with one `get_delegate_result` call that lists every `delegateIds`; while ' +
-        '`allFinished` is false, call it again with the ones still running.',
+        '`allFinished` is false, call it again with the ones still running. When a result says ' +
+        "`replyTruncated`, get that reviewer's whole reply with `get_delegate_result` and its `delegateId` alone.",
       '3. Merge the findings of the reviewers that answered. Findings about the same problem are one finding, ' +
         'even when their titles, lines or wording differ: keep the clearest title and explanation, and the ' +
         'highest severity any reviewer gave it. Re-read the code for every finding you are not sure about and ' +

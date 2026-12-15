@@ -865,9 +865,15 @@ code {
 }
 
 .button:disabled,
-.icon-button:disabled {
+.icon-button:disabled,
+.icon-button[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* #248 review: a prompt that cannot run in this session (the reason is in the details pane). */
+.suggest-list li.unavailable {
+  opacity: 0.6;
 }
 
 .icon-button {

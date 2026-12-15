@@ -446,15 +446,40 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     designations: () => readDesignations(),
     allowances,
   });
-  /** Whether a library prompt needs delegation (#248: it uses `{{reviewPresets}}`) in session `id`. */
+  // The reviewers are cached: the chat reads them on every render (#248 review).
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (
+        e.affectsConfiguration('sunbeam.reviewPresets') ||
+        e.affectsConfiguration('sunbeam.harnesses')
+      )
+        committee.invalidate();
+    }),
+    registry.onDidChange(() => {
+      committee.invalidate();
+    }),
+  );
+  /**
+   * The prompts that need delegation (#248: they use `{{reviewPresets}}`) for a harness, per library version: the
+   * `//` list asks on every chat render (#248 review).
+   */
+  const reviewPresetPrompts = new WeakMap<object, Map<string, Set<string>>>();
   const usesReviewPresets = (id: string, promptId: string): boolean => {
-    const prompt = promptLibrary.get(promptId);
     const harnessId = store.getSession(id)?.record.harnessId;
-    return (
-      prompt !== undefined &&
-      harnessId !== undefined &&
-      usedVariables(bodyFor(prompt, harnessId)).includes('reviewPresets')
-    );
+    if (harnessId === undefined) return false;
+    const lib = promptLibrary.current();
+    let byHarness = reviewPresetPrompts.get(lib);
+    if (!byHarness) reviewPresetPrompts.set(lib, (byHarness = new Map<string, Set<string>>()));
+    let ids = byHarness.get(harnessId);
+    if (!ids) {
+      ids = new Set(
+        lib.prompts
+          .filter((p) => usedVariables(bodyFor(p, harnessId)).includes('reviewPresets'))
+          .map((p) => p.id),
+      );
+      byHarness.set(harnessId, ids);
+    }
+    return ids.has(promptId);
   };
   const chat = new ChatPanelManager({
     store,
@@ -506,13 +531,15 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       if (draft.text) chat.setInput(newId, draft.text);
       for (const attachment of draft.attachments()) chat.attach(newId, attachment);
     },
-    prompts: (id) =>
-      composerPrompts(promptLibrary.current()).map((p) => {
+    prompts: (id) => {
+      let block: ReturnType<Committee['blocked']> | null = null;
+      return composerPrompts(promptLibrary.current()).map((p) => {
         if (!usesReviewPresets(id, p.id)) return p;
-        const block = committee.blocked(id);
+        if (block === null) block = committee.blocked(id);
         return block ? { ...p, unavailable: block.reason } : p;
-      }),
-    promptTurn: (id, promptId) => (usesReviewPresets(id, promptId) ? committee.turn() : undefined),
+      });
+    },
+    turnFor: (id, text) => committee.turnFor(id, text),
     onDidChangePrompts: promptLibrary.onDidChange,
     usePrompt: async (id, promptId) => {
       const prompt = promptLibrary.get(promptId);

@@ -443,9 +443,10 @@ action.
   `get_delegate_result` wait up to `delegation.waitSeconds` in all, the delegate's launch included, and then answer
   `running` (call `get_delegate_result` again); a delegate still starting is named by a `launch-N` id the tools
   accept until it has its own. `delegate` with `wait: false` answers at once with that id, and `get_delegate_result`
-  with `delegateIds` waits for all of them and answers per id (#248). A caller sees only its own delegates; delegates
-  get no delegation tools (depth 1); over `delegation.maxRunning` running turns the call is a tool error, except for a
-  turn Sunbeam sent with a cap allowance (the Review Branch Committee, #248: one delegate per review preset).
+  with `delegateIds` waits for all of them and answers per id, long replies cut to share 60,000 characters and marked
+  `replyTruncated` (#248). A caller sees only its own delegates; delegates get no delegation tools (depth 1); over
+  `delegation.maxRunning` running turns the call is a tool error, except for a turn Sunbeam sent with a cap allowance
+  (the Review Branch Committee, #248: one delegate per review preset).
 - Review Branch Committee (#248; chat spec §4): the composer's committee button, a command and the `//` list send a
   prompt with which the session delegates a branch review to every review preset (§6.6), waits for all and answers
   with their merged findings.

@@ -255,6 +255,21 @@ suite('Code review (integration, #82)', function () {
     assert.equal(button()?.icon, 'sunbeam-prompt-organization');
     assert.equal(button()?.disabled, true, 'no review presets');
     assert.match(button()?.title ?? '', /No review presets/);
+    // #248 review: the `//` list keeps it, dimmed; Enter only says why.
+    api.chat.testInput(id, '//review branch committee');
+    await waitFor(
+      () => api.chat.rendered(id)?.suggestions?.items[0] === 'Review branch committee',
+      5000,
+      'listed',
+    );
+    api.chat.testKey(id, 'Enter');
+    await waitFor(
+      () => (api.chat.rendered(id)?.composerNotice ?? '').includes('No review presets'),
+      5000,
+      'the reason',
+    );
+    assert.equal(userPrompts(id).length, 0, 'nothing sent');
+    api.chat.testInput(id, '');
 
     // One delegate turn at a time, but the committee's turn may start one per review preset.
     await config().update('delegation.maxRunning', 1, vscode.ConfigurationTarget.Global);
@@ -303,8 +318,35 @@ suite('Code review (integration, #82)', function () {
       10_000,
       'finding cards',
     );
-
     await api.sessions.close(id);
+
+    // #248 review: inserted from `//` with Tab and sent by hand, the prompt still carries the allowance.
+    const second = await start('mock-committee-lead');
+    api.chat.open(second);
+    await waitFor(() => api.chat.rendered(second)?.composerEnabled === true, 10_000, 'chat ready');
+    api.chat.testInput(second, '//review branch committee');
+    await waitFor(
+      () => api.chat.rendered(second)?.suggestions?.items[0] === 'Review branch committee',
+      5000,
+      'listed',
+    );
+    api.chat.testKey(second, 'Tab');
+    await waitFor(
+      () => (api.chat.rendered(second)?.input ?? '').startsWith('Run a review committee'),
+      10_000,
+      'inserted',
+    );
+    api.chat.testKey(second, 'Enter');
+    await waitFor(
+      () =>
+        agentText(second).includes('Verdict: fix the loop.') &&
+        api.store.getSession(second)!.state === 'idle',
+      30_000,
+      'the second committee answered',
+    );
+    assert.ok(!agentText(second).includes('maxRunning'), agentText(second));
+    assert.match(agentText(second), /"allFinished":\s*true/);
+    await api.sessions.close(second);
   });
 
   test('findings render as cards; the link opens the file and the fix buttons send them (#164)', async () => {

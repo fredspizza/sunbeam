@@ -12,6 +12,7 @@ import {
   committeeBlocked,
   type CommitteeHarness,
   committeeReviewers,
+  formatReviewPresets,
   type Reviewer,
 } from '../prompts/committee';
 
@@ -28,11 +29,20 @@ export interface CommitteeDeps {
 }
 
 export class Committee {
+  /** The reviewers until the review presets or the harnesses change (#248 review: read on every chat render). */
+  private cached: Reviewer[] | undefined;
+
   constructor(private readonly deps: CommitteeDeps) {}
 
   /** The available review presets, in the order set. */
   reviewers(): Reviewer[] {
-    return committeeReviewers(this.deps.designations(), this.deps.harnesses());
+    this.cached ??= committeeReviewers(this.deps.designations(), this.deps.harnesses());
+    return this.cached;
+  }
+
+  /** Forgets the cached reviewers: `sunbeam.reviewPresets` or the harnesses changed. */
+  invalidate(): void {
+    this.cached = undefined;
   }
 
   /** Why `sessionId` cannot run the committee now; undefined when it can. */
@@ -69,5 +79,16 @@ export class Committee {
   /** The cap allowance (#248) the committee prompt's turn carries: one delegate per available review preset. */
   turn(): TurnScope {
     return this.deps.allowances.scope(this.reviewers());
+  }
+
+  /**
+   * The cap allowance for a prompt the user sends in `sessionId` (#248 review): when its text lists the review presets
+   * as `{{reviewPresets}}` does now — however it got there (`//` with Enter or Tab, the slash-command fallback) — and
+   * the session can run the committee. The allowance only ever covers the review presets.
+   */
+  turnFor(sessionId: string, text: string): TurnScope | undefined {
+    const reviewers = this.reviewers();
+    if (!reviewers.length || !text.includes(formatReviewPresets(reviewers))) return undefined;
+    return this.blocked(sessionId) ? undefined : this.turn();
   }
 }

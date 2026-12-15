@@ -785,6 +785,9 @@ const committeeButton = iconButton(
   'sunbeam-prompt-organization',
   'Review branch with committee',
   () => {
+    // Off by `aria-disabled` (#248 review): a disabled button may get no right-click, and its menu (Manage
+    // Presets) is what helps then.
+    if (committeeButton.getAttribute('aria-disabled') === 'true') return;
     hideSuggestions();
     post({ type: 'reviewCommittee' });
   },
@@ -1019,6 +1022,8 @@ interface Suggestion {
   details: () => (Node | string | null)[];
   /** Tab inserts; Enter and a click also send settings values, which the host applies at once. */
   accept: (send: boolean) => void;
+  /** #248 review: shown dimmed; accepting it only says why. */
+  unavailable?: boolean | undefined;
 }
 
 let suggestionKind: RenderedSuggestions['kind'] = 'command';
@@ -1126,10 +1131,16 @@ function promptSuggestion({ item: p, ranges }: Ranked<ComposerPrompt>): Suggesti
         ? h('div', { class: 'muted' }, `Not available here: ${p.unavailable}`)
         : h('div', { class: 'muted' }, 'Enter sends it; Tab puts it into the input.'),
     ],
+    unavailable: p.unavailable !== undefined,
     // The host fills the prompt's variables (it may ask for a commit or a file), then sends it and empties the
     // input, or puts the text into it. Until then the typed text stays, and a cancel leaves it.
     accept: (andSend) => {
       if (!view?.composer.enabled) return;
+      // #248 review: not available here; the list stays open with the typed text.
+      if (p.unavailable) {
+        showNotice(`${p.name}: ${p.unavailable}`);
+        return;
+      }
       post({
         type: 'usePrompt',
         id: p.id,
@@ -1263,6 +1274,7 @@ function showSuggestions(kind: RenderedSuggestions['kind'], items: Suggestion[])
           role: 'option',
           id: `suggest-${i}`,
           'aria-selected': 'false',
+          ...(item.unavailable ? { class: 'unavailable', 'aria-disabled': 'true' } : {}),
           // The full prompt, beyond the three lines shown (#62).
           ...(kind === 'history' ? { title: item.label } : {}),
         },
@@ -1567,7 +1579,8 @@ function renderComposer(v: ChatView): void {
   dictateButton.disabled = !c.enabled;
   resetButton.disabled = !c.enabled;
   reviewButton.disabled = !c.enabled;
-  committeeButton.disabled = !c.enabled || !c.committee.enabled;
+  committeeButton.disabled = !c.enabled;
+  committeeButton.setAttribute('aria-disabled', String(!c.committee.enabled));
   if (committeeButton.title !== c.committee.title) {
     committeeButton.title = c.committee.title;
     committeeButton.setAttribute('aria-label', c.committee.title);
@@ -1736,7 +1749,7 @@ function renderedComposer(): RenderedComposer {
       action: b.dataset['mode'] ?? b.dataset['action'] ?? '',
       icon: codicon ? codicon.slice('codicon-'.length) : (svgIcon ?? b.textContent.trim()),
       title: tooltipOf(b),
-      disabled: b.disabled,
+      disabled: b.disabled || b.getAttribute('aria-disabled') === 'true',
     };
   };
   const row = composer.querySelector<HTMLElement>('.button-row');

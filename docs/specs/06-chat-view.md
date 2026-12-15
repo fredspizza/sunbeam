@@ -340,9 +340,15 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     The button is disabled, with the reason as tooltip, for delegate and temporary sessions, in untrusted workspaces,
     with `sunbeam.mcp.delegation` off, without an available review preset, while disconnected, and when the agent did
     not get the built-in Sunbeam MCP server at its last setup; the command and `//` say the same (with **Manage
-    Presets** when no review preset is available), and the button's right-click menu opens Manage Presets. Its turn,
-    sent from any of these (not a `//` prompt inserted with Tab and sent by hand), may start one delegate per review
-    preset (each harness/preset pair once) beyond `sunbeam.delegation.maxRunning`; the allowance ends with the turn.
+    Presets** when no review preset is available; the `//` row is dimmed and Enter or Tab only shows the reason), and
+    the button's right-click menu opens Manage Presets (the button is off by `aria-disabled`, so the menu still
+    opens). Its turn may start one delegate per review preset (each harness/preset pair once) beyond
+    `sunbeam.delegation.maxRunning`; the allowance ends with the turn. Every prompt sent (not steered) whose text
+    still contains the current `{{reviewPresets}}` list gets it: the button and command, `//` with Enter, a `//`
+    prompt inserted with Tab and sent by hand, and the slash-command fallback. Run With… refuses a prompt that uses
+    `{{reviewPresets}}` (a temporary session cannot orchestrate). In the multi-id `get_delegate_result`, replies share
+    60,000 characters; a longer one is cut and marked `replyTruncated`, and the prompt tells the orchestrator to fetch
+    it alone.
   - What is sent (#131): the action's required Prompt Library prompt (Review uncommitted changes, Review branch,
     Review commit, Review file), with the session's harness override and its variables filled (§4a). The agent's
     own review commands are no longer picked automatically; a harness override such as Codex's

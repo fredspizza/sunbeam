@@ -76,8 +76,12 @@ above are deliberate policy, not suppressions.
   (a committee turn may start one delegate per review preset beyond `delegation.maxRunning`).
 - Implementation choices: the allowance (`CapAllowances`) is opened by `SessionService.prompt` for the prompt that
   carries it (also when it waits in the queue) and closed when the turn ends; each harness/preset pair is usable once
-  per turn and given back when its launch fails; a scope opens once, so a resent prompt gets none. A prompt inserted
-  from `//` with Tab and sent by hand carries no allowance. Sessions record (in memory) whether the built-in MCP
+  per turn and given back when its launch fails; a scope opens once, so a resent prompt gets none. Review fixes: the
+  allowance goes with any sent (not steered) prompt whose text contains the current `{{reviewPresets}}` list (so `//`
+  Tab-then-send and the slash-command fallback get it too); Run With… refuses `{{reviewPresets}}` prompts; multi-id
+  results cut replies to a shared 60,000-character budget (`replyTruncated`); the reviewers are cached until the
+  review presets or harnesses change; the button is off by `aria-disabled` so its right-click menu works; unavailable
+  `//` rows are dimmed and only show the reason. Sessions record (in memory) whether the built-in MCP
   server was attached (`capabilities.sunbeamMcp`) so the button can say when the agent cannot delegate. Delegates work
   in the caller's folder (`worktree: false`). Per-harness overrides of the committee prompt are possible like any
   prompt; the delegates' review text is the one in the committee body, not the Review branch prompt.

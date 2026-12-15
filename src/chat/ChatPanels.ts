@@ -198,8 +198,11 @@ export interface ChatPanelDeps {
   onDidChangePrompts?: vscode.Event<void> | undefined;
   /** A prompt's text for the session, its variables filled; undefined when cancelled or impossible (#131). */
   usePrompt?(sessionId: string, promptId: string): Promise<string | undefined>;
-  /** #248: what the turn of a prompt sent from the `//` list carries (the committee's cap allowance). */
-  promptTurn?(sessionId: string, promptId: string): TurnScope | undefined;
+  /**
+   * #248: what the turn of a prompt sent with `text` carries (the committee's cap allowance), for every send: the
+   * `//` list, a prompt inserted from it and sent by hand, the slash-command fallback.
+   */
+  turnFor?(sessionId: string, text: string): TurnScope | undefined;
   /**
    * The slash-command fallback (#223): the library prompt's text for a `/command` the agent does not offer;
    * undefined to send `text` as typed; `cancelled` when the prompt's question was cancelled (nothing is sent).
@@ -588,7 +591,7 @@ class ChatPanel implements vscode.Disposable {
     text: string,
     attachmentIds?: string[],
     steer = false,
-    options: { fallback?: boolean; turn?: TurnScope | undefined } = {},
+    options: { fallback?: boolean } = {},
   ): Promise<void> {
     // Taken at once, so a message sent while a slash-command fallback asks a question (#223) can't take them.
     const attachments = (attachmentIds ?? [...this.attachments.keys()])
@@ -608,7 +611,7 @@ class ChatPanel implements vscode.Disposable {
           ? this.deps.sessions.steer(this.sessionId, resolved.text, attachments, opts)
           : this.deps.sessions.submit(this.sessionId, resolved.text, attachments, {
               ...opts,
-              turn: options.turn,
+              turn: this.deps.turnFor?.(this.sessionId, resolved.text),
             }),
       };
     });
@@ -791,11 +794,7 @@ class ChatPanel implements vscode.Disposable {
         }
         if (text === undefined) return;
         this.setInput(msg.send ? '' : text, false);
-        if (msg.send)
-          await this.submit(text, msg.attachmentIds, false, {
-            fallback: false,
-            turn: deps.promptTurn?.(this.sessionId, msg.id),
-          });
+        if (msg.send) await this.submit(text, msg.attachmentIds, false, { fallback: false });
         return;
       }
       case 'openFinding': {

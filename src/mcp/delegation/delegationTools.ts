@@ -79,6 +79,47 @@ function startingValue(launchId: string): Record<string, unknown> {
 
 const stillStarting = (launchId: string) => json(startingValue(launchId));
 
+/**
+ * #248 review: the replies of a multi-id `get_delegate_result` share this many characters, so the result stays below
+ * MCP clients' tool output limits (Claude Code truncates large results); each reply gets at least
+ * `MIN_REPLY_CHARS`.
+ */
+export const MULTI_RESULT_REPLY_CHARS = 60_000;
+const MIN_REPLY_CHARS = 4_000;
+
+/**
+ * Cuts replies longer than their share of `MULTI_RESULT_REPLY_CHARS` (shorter replies leave their unused share to
+ * the longer ones), marking each cut one so the caller fetches it whole with a single-id call.
+ */
+export function withCappedReplies(results: Record<string, unknown>[]): Record<string, unknown>[] {
+  const lengths = results.map((r) => (typeof r['reply'] === 'string' ? r['reply'].length : 0));
+  // The largest per-reply cap at which all replies fit the budget (water filling), but never below the minimum.
+  const sorted = [...lengths].filter((n) => n > 0).sort((a, b) => a - b);
+  let left = MULTI_RESULT_REPLY_CHARS;
+  let cap = Infinity;
+  for (let i = 0; i < sorted.length; i++) {
+    const share = Math.floor(left / (sorted.length - i));
+    const n = sorted[i] ?? 0;
+    if (n > share) {
+      cap = Math.max(MIN_REPLY_CHARS, share);
+      break;
+    }
+    left -= n;
+  }
+  return results.map((r) => {
+    const reply = r['reply'];
+    if (typeof reply !== 'string' || reply.length <= cap) return r;
+    return {
+      ...r,
+      reply: reply.slice(0, cap),
+      replyTruncated: true,
+      replyChars: reply.length,
+      message:
+        'The reply was cut to fit this result. Call get_delegate_result with this delegateId alone for all of it.',
+    };
+  });
+}
+
 /** A tool error's message. */
 const textOf = (r: ReturnType<typeof toolError>) => r.content[0]?.text ?? '';
 
@@ -369,7 +410,8 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
       description:
         "The outcome of a delegate's last turn. Waits a while if the turn is still running; `state: running` " +
         'means call again. With `delegateIds` it waits for all of them (until they all finished or the wait ' +
-        'ends) and answers `results`, one per id, plus `allFinished`; call again with the ids still running.',
+        'ends) and answers `results`, one per id, plus `allFinished`; call again with the ids still running. A ' +
+        'long reply may be cut there (`replyTruncated`): get it whole with `delegateId`.',
       inputSchema: z.object({
         delegateId: z.string().optional().describe('One delegate (from delegate or list_agents).'),
         delegateIds: z
@@ -399,7 +441,7 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
       );
       return json({
         allFinished: results.every((r) => r['state'] !== 'running'),
-        results,
+        results: withCappedReplies(results),
       });
     },
   );

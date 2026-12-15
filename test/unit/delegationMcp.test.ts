@@ -10,6 +10,10 @@ import {
   type DelegationPort,
 } from '../../src/mcp/delegation/delegationControl';
 import { CapAllowances } from '../../src/mcp/delegation/capAllowances';
+import {
+  MULTI_RESULT_REPLY_CHARS,
+  withCappedReplies,
+} from '../../src/mcp/delegation/delegationTools';
 import { LaunchTracker } from '../../src/mcp/delegation/launches';
 import { type DelegateTurnResult } from '../../src/model/DelegateSessions';
 import { MemoryLogger } from '../support/fakes';
@@ -564,5 +568,40 @@ suite('cap allowances (#248)', () => {
     assert.equal(a.covers('s1', 'codex', 'fast'), false, 'ends with the turn');
     turn.start('s1');
     assert.equal(a.covers('s1', 'codex', 'fast'), false, 'a scope opens once');
+  });
+});
+
+suite('multi-id results (#248 review)', () => {
+  test('long replies are cut to share the budget and marked; short ones stay whole', () => {
+    const short = 'x'.repeat(1000);
+    const long = 'y'.repeat(MULTI_RESULT_REPLY_CHARS);
+    const out = withCappedReplies([
+      { delegateId: 'a', state: 'done', reply: short },
+      { delegateId: 'b', state: 'done', reply: long },
+      { delegateId: 'c', state: 'done', reply: long },
+      { delegateId: 'd', state: 'running' },
+    ]);
+    const first = out[0];
+    assert.ok(first);
+    assert.equal(first['reply'], short);
+    assert.equal(first['replyTruncated'], undefined);
+    const cut = (MULTI_RESULT_REPLY_CHARS - 1000) / 2;
+    for (const r of out.slice(1, 3)) {
+      assert.equal((r['reply'] as string).length, cut);
+      assert.equal(r['replyTruncated'], true);
+      assert.equal(r['replyChars'], MULTI_RESULT_REPLY_CHARS);
+      assert.match(String(r['message']), /delegateId alone/);
+    }
+    assert.deepEqual(out[3], { delegateId: 'd', state: 'running' });
+    const total = out.reduce(
+      (n, r) => n + (typeof r['reply'] === 'string' ? r['reply'].length : 0),
+      0,
+    );
+    assert.ok(total <= MULTI_RESULT_REPLY_CHARS);
+    // Everything fits: nothing is cut.
+    assert.deepEqual(withCappedReplies([{ reply: short }, { reply: short }]), [
+      { reply: short },
+      { reply: short },
+    ]);
   });
 });

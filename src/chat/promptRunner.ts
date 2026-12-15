@@ -40,6 +40,11 @@ export interface PromptUseContext {
    * variables are always filled from the session.
    */
   harnessId?: string | undefined;
+  /**
+   * The prompt runs on a temporary session (#134). A `{{reviewPresets}}` prompt is refused there (#248 review): a
+   * temporary session takes one turn and cannot orchestrate delegates.
+   */
+  temporary?: boolean | undefined;
 }
 
 export interface PromptRunnerDeps {
@@ -88,6 +93,12 @@ export class PromptRunner implements vscode.Disposable {
     const values: Partial<Record<PromptVariable, string>> = {};
     if (used.includes('reviewPresets')) {
       // Checked first: no git or commit question for a prompt that cannot run here.
+      if (ctx.temporary) {
+        void vscode.window.showInformationMessage(
+          `"${prompt.name}" delegates to the review presets: run it in the session itself, not with Run With….`,
+        );
+        return undefined;
+      }
       const { committee } = this.deps;
       const block = committee
         ? committee.blocked(sessionId)
