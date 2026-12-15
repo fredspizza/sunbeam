@@ -7,7 +7,11 @@
  * Lifetime (decisions on #29): with `turn` (default) the agent process ends after each turn and the next turn
  * resumes the session; a harness that cannot resume or load keeps its delegate alive instead. With `caller` a
  * delegate stays alive between turns. Either way a live delegate ends when its caller is closed, archived or
- * deleted (a running turn is cancelled), and a deleted caller's delegates are forgotten. VS Code-free.
+ * deleted (a running turn is cancelled), and a deleted caller's delegates are forgotten.
+ *
+ * Archiving (#236): archiving a caller archives its delegates, and unarchiving it restores the ones archived with it.
+ * Once the window has restored its sessions, a delegate whose caller is archived is archived too, and one whose
+ * caller is missing is forgotten. VS Code-free.
  */
 import path from 'node:path';
 import { errorMessage, type Logger } from '../util/logger';
@@ -23,6 +27,7 @@ import {
   type DelegateTurnState,
   delegateOf,
   type SessionLive,
+  type SessionRecord,
 } from './types';
 
 /** `turn`: the agent process ends after each turn (resumed for the next); `caller`: it stays alive. */
@@ -134,6 +139,10 @@ export class DelegateSessions {
   private readonly seenCallers = new Set<string>();
   /** Sessions started fresh in place of a delegate on reconnect (#152): old id → new id. */
   private readonly replaced = new Map<string, string>();
+  /** #236: the window has restored its sessions (`restored`): a missing caller is gone, not still loading. */
+  private restoredAll = false;
+  /** #236: whether each session was archived when last seen, to notice a caller being archived or unarchived. */
+  private readonly archivedSeen = new Map<string, boolean>();
 
   constructor(private readonly options: DelegateSessionsOptions) {
     this.now = options.now ?? (() => new Date());
@@ -149,7 +158,69 @@ export class DelegateSessions {
       options.store.onDidChangeTree(() => {
         void this.checkCallers();
       }),
+      options.store.onDidChangeRecord((record) => {
+        this.onRecord(record);
+      }),
     );
+  }
+
+  /**
+   * #236: call once the window has restored its persisted sessions. Delegates of archived callers are archived
+   * (except ones the user unarchived), and delegates whose caller is missing are forgotten.
+   */
+  restored(): void {
+    const { store } = this.options;
+    for (const s of store.topLevel())
+      if (!this.archivedSeen.has(s.id)) this.archivedSeen.set(s.id, s.record.archived);
+    this.restoredAll = true;
+    for (const s of store.topLevel()) {
+      const info = delegateOf(s.record);
+      if (!info || s.record.archived || info.archivedWithCaller === false) continue;
+      if (store.getSession(info.callerId)?.record.archived) this.archiveWithCaller(s, info);
+    }
+    void this.checkCallers();
+  }
+
+  /** #236: a session's archived flag changed. A caller takes its delegates along; a delegate notes the user's choice. */
+  private onRecord(record: SessionRecord): void {
+    const { archived } = record;
+    const before = this.archivedSeen.get(record.id);
+    this.archivedSeen.set(record.id, archived);
+    // Until the window has restored, the first sight only learns the state (`restored` checks the rest).
+    if (before === undefined && !this.restoredAll) return;
+    if ((before ?? false) === archived) return;
+    const { store } = this.options;
+    const info = delegateOf(record);
+    if (info) {
+      // Unarchived while its caller stays archived: the user wants it shown (a window load must not archive it).
+      // Archived on its own: unarchiving the caller leaves it archived.
+      const callerArchived = store.getSession(info.callerId)?.record.archived === true;
+      const withCaller = info.archivedWithCaller === true ? true : undefined;
+      const mark = archived ? withCaller : callerArchived ? false : undefined;
+      if (mark !== info.archivedWithCaller)
+        store.updateRecord(record.id, { delegate: { ...info, archivedWithCaller: mark } });
+      return;
+    }
+    for (const d of delegatesOf(store, record.id)) {
+      const dInfo = delegateOf(d.record);
+      if (!dInfo) continue;
+      if (archived && !d.record.archived) this.archiveWithCaller(d, dInfo);
+      else if (!archived && d.record.archived && dInfo.archivedWithCaller)
+        store.updateRecord(d.id, {
+          archived: false,
+          delegate: { ...dInfo, archivedWithCaller: undefined },
+        });
+      else if (!archived && dInfo.archivedWithCaller === false)
+        store.updateRecord(d.id, { delegate: { ...dInfo, archivedWithCaller: undefined } });
+    }
+  }
+
+  /** Archives a delegate along with its caller; its process is ended by `checkCallers` (the caller is closed). */
+  private archiveWithCaller(delegate: SessionLive, info: DelegateInfo): void {
+    this.options.store.updateRecord(delegate.id, {
+      archived: true,
+      delegate: { ...info, archivedWithCaller: true },
+    });
   }
 
   /** Whether a delegate has a turn running in this window. */
@@ -498,7 +569,7 @@ export class DelegateSessions {
       const caller = store.getSession(info.callerId);
       const turn = this.turns.get(s.id);
       if (caller) this.seenCallers.add(caller.id);
-      else if (!this.seenCallers.has(info.callerId)) continue;
+      else if (!this.restoredAll && !this.seenCallers.has(info.callerId)) continue;
       if (!caller) {
         try {
           if (this.forgetting.has(s.id)) continue;
