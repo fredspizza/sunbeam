@@ -9,6 +9,7 @@ import {
   getOtherConfig,
   modelLabel,
   resolvedLabel,
+  speedTag,
   type ConfigView,
 } from '../model/config';
 import { type SessionStore } from '../model/SessionStore';
@@ -161,11 +162,16 @@ function modelWithEffort(session: SessionNode): string | undefined {
 }
 
 /**
- * Row description (#98): `<harness> · <Model> (<Effort>)`, after an `archived` marker, omitting
+ * Row description (#98): `<harness> · <Model> (<Effort>) · <Speed>` (#88), after an `archived` marker, omitting
  * unknown parts. Plain text: tree item descriptions do not render `$(icon)` syntax.
  */
 export function sessionDescription(session: SessionLive, harness: string): string {
-  return [session.record.archived ? 'archived' : undefined, harness, modelWithEffort(session)]
+  return [
+    session.record.archived ? 'archived' : undefined,
+    harness,
+    modelWithEffort(session),
+    speedTag(session),
+  ]
     .filter((p) => p !== undefined && p !== '')
     .join(' · ');
 }

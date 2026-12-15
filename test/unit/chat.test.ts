@@ -307,7 +307,7 @@ suite('chat view model', () => {
     assert.equal(store.takeRestoredDraft('s')?.text, 'later');
   });
 
-  test('header settings (#37): model, thought level, mode; editable only when connected', () => {
+  test('header settings (#37, #88): model, thought level, mode, speed; editable only when connected', () => {
     const { store, ctx } = setup();
     assert.deepEqual(chatView(ctx, store.get('s')!).header.settings, [], 'none exposed');
     store.apply('s', [
@@ -357,6 +357,7 @@ suite('chat view model', () => {
         editable: true,
       },
       { optionId: 'mode', label: 'Mode', short: 'Mode', value: 'Plan', editable: true },
+      { optionId: 'fast', label: 'Speed', short: 'Speed', value: 'Off', editable: true },
     ]);
     assert.equal(top.subtitle, 'Mock Harness', 'the model is in the settings, not the subtitle');
     const child = chatView(ctx, store.get('c')!).header;
@@ -367,6 +368,25 @@ suite('chat view model', () => {
       chatView(ctx, store.get('s')!).header.settings.every((x) => !x.editable),
       'read-only while disconnected',
     );
+  });
+
+  test('prompt suggestions (#88): idle and connected top-level sessions only', () => {
+    const { store, ctx } = setup();
+    const chips = (id = 's') => chatView(ctx, store.get(id)!).composer.promptSuggestions;
+    assert.deepEqual(chips(), [], 'none reported');
+    store.apply('s', [
+      { type: 'PromptSuggestionsReplaced', suggestions: ['Run the tests', 'Commit'] },
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+    ]);
+    store.apply('c', [{ type: 'PromptSuggestionsReplaced', suggestions: ['child'] }]);
+    assert.deepEqual(chips(), ['Run the tests', 'Commit']);
+    assert.deepEqual(chips('c'), [], 'a subagent has no composer');
+    store.setConnected('s', false);
+    assert.deepEqual(chips(), [], 'not while disconnected');
+    store.setConnected('s', true);
+    store.apply('s', [{ type: 'PromptSuggestionsReplaced', suggestions: ['again'] }]);
+    store.setPromptInFlight('s', true);
+    assert.deepEqual(chips(), [], 'a running turn clears them');
   });
 
   test('elicitation fields: enum, oneOf, number, boolean, multi-select, string', () => {

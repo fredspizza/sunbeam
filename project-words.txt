@@ -73,6 +73,7 @@ svgfont
 svgicons
 systempreferences
 ultracode
+ultrafast
 ultrareview
 unarchive
 unarchived

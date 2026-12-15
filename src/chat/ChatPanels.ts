@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LinkService } from '../links/LinkService';
-import { nextMode } from '../model/config';
+import { getConfig, nextMode } from '../model/config';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
@@ -84,6 +84,8 @@ const SHOW_TOOL_CALLS = 'chat.showToolCalls';
 const INLINE_CONTENT_LIMIT = 'chat.inlineContentLimit';
 const SHOW_WALKTHROUGHS = 'chat.showWalkthroughs';
 const SHOW_PLANS = 'chat.showPlans';
+/** #88: show agents' follow-up prompt suggestions (also decides the capability new connections advertise). */
+const PROMPT_SUGGESTIONS = 'chat.promptSuggestions';
 /** The chat settings the header toggles (#81, #120); every open chat follows them at once. */
 const CHAT_TOGGLES = [SHOW_TOOL_CALLS, SHOW_WALKTHROUGHS, SHOW_PLANS];
 
@@ -255,6 +257,8 @@ export interface RenderedChat {
   composerEnabled: boolean;
   /** Text of the queued prompts, oldest first. */
   queued: string[];
+  /** #88: the prompt suggestion chips on screen. */
+  promptSuggestions: string[];
   banner: string;
   scroll: RenderedScroll;
   /** Header settings as `Label: value` (#37). */
@@ -510,8 +514,12 @@ class ChatPanel implements vscode.Disposable {
   }
 
   private view(node: SessionNode) {
+    const view = chatView(this.ctx, node);
     return {
-      ...chatView(this.ctx, node),
+      ...view,
+      composer: chatFlag(PROMPT_SUGGESTIONS)
+        ? view.composer
+        : { ...view.composer, promptSuggestions: [] },
       showToolCalls: chatFlag(SHOW_TOOL_CALLS),
       showWalkthroughs: chatFlag(SHOW_WALKTHROUGHS),
       showPlans: chatFlag(SHOW_PLANS),
@@ -958,11 +966,20 @@ class ChatPanel implements vscode.Disposable {
       case 'openInfo':
         deps.focusInfo(this.sessionId);
         return;
-      case 'changeSetting':
+      case 'changeSetting': {
         // Top-level sessions only; the host's command checks the option and the connection again.
-        if (deps.store.getSession(this.sessionId))
-          await deps.changeSetting(this.sessionId, msg.optionId);
+        const session = deps.store.getSession(this.sessionId);
+        if (!session) return;
+        // #88: the header's boolean Speed (Claude Agent's Fast mode) flips with one click instead of an On/Off
+        // QuickPick; any other option goes through the command and its checks.
+        const option = getConfig(session, 'speed')?.option;
+        if (option?.id === msg.optionId && option.type === 'boolean' && session.connected) {
+          await deps.sessions.setConfig(this.sessionId, option.id, option.currentValue !== true);
+          return;
+        }
+        await deps.changeSetting(this.sessionId, msg.optionId);
         return;
+      }
       case 'reconnect':
         if (deps.store.getSession(this.sessionId)) await deps.sessions.reconnect(this.sessionId);
         return;
@@ -1290,8 +1307,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       // Every open chat follows the settings at once, including its history (#81, #120).
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
-          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT, ...COMMITTEE_SETTINGS].some((key) =>
-            e.affectsConfiguration(`sunbeam.${key}`),
+          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT, PROMPT_SUGGESTIONS, ...COMMITTEE_SETTINGS].some(
+            (key) => e.affectsConfiguration(`sunbeam.${key}`),
           )
         )
           for (const panel of this.panels.values()) panel.scheduleUpdate();

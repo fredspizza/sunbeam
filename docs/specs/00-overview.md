@@ -45,6 +45,8 @@ Verify against <https://agentclientprotocol.com> (index: `/llms.txt`, schema: `/
   `protocolVersion`, `agentCapabilities`, **`agentInfo`** (harness name/title/version), `authMethods`.
 - Client capabilities we advertise (v1): `fs` (read/write text file), `terminal`, **`subagents: {}`**,
   **`plan: {}`** (enables `plan_update` / `plan_removed`), elicitation (if the SDK exposes it).
+  `session.promptSuggestions: {}` (draft, v1 and v2; #88) unless `sunbeam.chat.promptSuggestions` is off when the
+  agent starts; harness probes never advertise it.
 - Session capabilities to check on the agent: `loadSession`, `sessionCapabilities.list`, `.resume`,
   `.close`, `.delete`, (unstable) `.status`.
 
@@ -75,6 +77,7 @@ to the transports the agent advertises (v1: stdio baseline, `mcpCapabilities.htt
 | `subagent_update` (`sessionId`, `title`, `description`, `cwd`, `additionalDirectories`, `state`, `capabilities.cancel`) | Subagents |
 | `session_message`, `session_message_chunk` | Parent↔child messages in transcript |
 | `compaction_update`, `notice` | Transcript notices |
+| `prompt_suggestions_update` (draft; `suggestions[].prompt` content blocks; replaces the list, `[]` withdraws) | Suggestion chips above the composer (#88) |
 | v2 only: `state_update` (`running` / `idle` / `requires_action`, stop reason, error) | Running state |
 
 PlanEntry: `content`, `priority` (`high|medium|low`), `status` (`pending|in_progress|completed`).
@@ -218,7 +221,9 @@ Top-level sessions at the root; their subagents below them (#103). Each session 
   imported since #34 have `fixedTitle`: the agent's title is skipped, so the label is `titleOverride`, else the
   basename of `cwd`. The chat tab uses the same title.
 - Description = `<harness> · <Model> (<Effort>)` (#98), the effort being the `thought_level` value. With an
-  effort, a grouped model's provider is left to the tooltip.
+  effort, a grouped model's provider is left to the tooltip. A `speed` option faster than the default adds
+  `· <value label>` (#88): `Fast` for a boolean that is on (ACP: `true` is faster); for a select, nothing for `off`,
+  `default` or the first (slowest) choice.
 - **Order is manual (#98):** rows never move while sessions run; a new session goes to the end; drag and drop
   moves rows (dragged down: after the target, up: before it; empty space or a group header: to the end). Pinning
   does not change the order. Grouped by custom group, a drop in another group moves the session into it; other
@@ -395,8 +400,12 @@ action.
 - **Links out:** tool-call `locations` → open file at line; diff content → diff of that single edit
   (`oldText`/`newText` as virtual docs); subagent spawn/message → that subagent's chat tab.
   Links post a message to the extension, which calls `LinkService` (never open URIs from the webview).
-- Header: Model, Thought Level and Mode as buttons that open the same QuickPick as the Sessions panel
-  rows (#37); read-only for subagents and while disconnected.
+- Header: Model, Thought Level, Mode and Speed (#88) as buttons that open the same QuickPick as the Sessions panel
+  rows (#37); a boolean option (Claude Agent's Fast mode) flips with one click. Read-only for subagents and while
+  disconnected.
+- Prompt suggestions (#88): the agent's `prompt_suggestions_update` list shows as chips above the input of an idle,
+  connected top-level session while the input is empty; a click fills the input (not sent). A new turn clears them;
+  replayed ones are ignored. `sunbeam.chat.promptSuggestions` (default on) hides them.
 - Top-level sessions: prompt box (multi-line, Enter to send, Shift+Enter newline), slash-command
   completion from `available_commands_update` (matches anywhere in the name, a details pane beside the list, and
   the values of settings commands; #80), Cancel button while running, inline permission

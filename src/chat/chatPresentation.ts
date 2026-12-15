@@ -1245,11 +1245,12 @@ function connectionBanner(node: SessionLive): ConnectionBanner | undefined {
   }
 }
 
-/** Header settings (#37), in the Sessions panel's order: Model, Thought Level, Mode. */
+/** Header settings (#37), in the Sessions panel's order: Model, Thought Level, Mode, then Speed (#88). */
 const HEADER_SETTINGS = [
   ['model', 'Model', 'Model'],
   ['thought_level', 'Thought Level', 'Thought'],
   ['mode', 'Mode', 'Mode'],
+  ['speed', 'Speed', 'Speed'],
 ] as const;
 
 function headerSettings(node: SessionNode, editable: boolean): HeaderSetting[] {
@@ -1384,6 +1385,12 @@ export function chatView(
         isSession && root && ctx.committee
           ? ctx.committee(root.id)
           : { enabled: false, title: 'Review branch with committee' },
+      // #88: they answer the last turn; the host drops them when the setting is off.
+      promptSuggestions:
+        node.kind === 'session' && !temporary && !delegate && connected && !(inFlight || running)
+          ? (node.promptSuggestions ?? [])
+          : [],
+      promptSuggestionsSeq: node.promptSuggestionsSeq ?? 0,
     },
     pendingKeys: node.pendingRequests.map((r) => r.key),
   };

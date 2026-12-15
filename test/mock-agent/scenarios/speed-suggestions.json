@@ -1,0 +1,42 @@
+{
+  "protocolVersions": [1, 2],
+  "agentInfo": { "name": "mock-agent", "title": "Mock Agent", "version": "1.0.0" },
+  "configOptions": [
+    {
+      "id": "model",
+      "name": "Model",
+      "category": "model",
+      "type": "select",
+      "currentValue": "opus",
+      "options": [{ "value": "opus", "name": "Opus" }]
+    },
+    {
+      "id": "fast",
+      "name": "Fast mode",
+      "category": "speed",
+      "type": "boolean",
+      "currentValue": false
+    }
+  ],
+  "promptSuggestions": ["Run the tests", "Review the diff"],
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "m-1",
+          "content": { "type": "text", "text": "done" }
+        }
+      }
+    ],
+    "v2": [
+      {
+        "update": {
+          "sessionUpdate": "agent_message",
+          "messageId": "m-1",
+          "content": [{ "type": "text", "text": "done" }]
+        }
+      }
+    ]
+  }
+}

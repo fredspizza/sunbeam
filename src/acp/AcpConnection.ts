@@ -58,6 +58,8 @@ export interface AcpConnectionOptions {
   /** Request ACP v2 (setting `experimental.protocolV2`); falls back to v1 when the agent selects v1. */
   preferV2: boolean;
   clientInfo: { name: string; title: string; version: string };
+  /** #88: advertise prompt suggestion support (setting `chat.promptSuggestions`); default off. */
+  promptSuggestions?: boolean | undefined;
   trafficLog: TrafficLog;
   files: FileAccess;
   broker: () => InteractionBroker;
@@ -161,6 +163,7 @@ export class AcpConnection {
       bytes: proc.bytes,
       services: this.handlers,
       clientInfo: this.options.clientInfo,
+      promptSuggestions: this.options.promptSuggestions === true,
       onUpdate: (e: SessionUpdateEvent) => {
         this.handleUpdate(e);
       },

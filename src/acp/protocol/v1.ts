@@ -278,7 +278,13 @@ export function createV1Driver(o: DriverOptions): ProtocolDriver {
           elicitation: { form: {}, url: {} },
           plan: {},
           subagents: {},
-          session: { notices: {}, compaction: {}, configOptions: { boolean: {} } },
+          session: {
+            notices: {},
+            compaction: {},
+            configOptions: { boolean: {} },
+            // #88: unstable, not in the stable v1 type; text and resource links only.
+            ...(o.promptSuggestions ? { promptSuggestions: {} } : {}),
+          },
         },
       };
       const res = await agent.request(acp.methods.agent.initialize, initParams);
