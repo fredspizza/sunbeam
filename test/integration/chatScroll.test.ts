@@ -113,6 +113,14 @@ suite('Chat view, collapsed tool calls and following new content (integration)',
   });
 
   test('a collapsed tool call takes one line; opened, it shows the whole title', async () => {
+    // Shown tool calls fold into a line per run (#233): open the runs so the cards are laid out.
+    const lines = () => rendered()?.toolGroups ?? [];
+    for (const g of lines())
+      if (!g.expanded) api.chat.testClick(sessionId, `.tool-group[data-group="${g.before}"]`);
+    await waitFor(() => lines().every((g) => g.expanded), 5000, 'runs opened');
+    // Opening a long run stops following the bottom (#118): follow it again for the next tests.
+    await scroll('bottom');
+    await waitFor(() => rendered()?.scroll.pinned === true, 5000, 'following again');
     const long = () => tool('--mode production');
     const collapsed = long();
     assert.ok(collapsed, 'long command rendered');
