@@ -620,14 +620,18 @@ HTML are follow-ups #242 and #243.
   file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG are not previewed even as
   source (#243). Images are not scaled up past their size. Markdown is capped by a line or length heuristic (20 lines
   or 2,000 characters), not by measuring the rendered height.
-- **Review fixes:** one `send_file` item carries at most 512 KB of preview text (`capPreviewTexts`,
-  `PREVIEW_ITEM_MAX_CHARS`; later cards get `previewOmitted` and a "Not previewed" note), since 20 files × 256 KB
-  would be serialized on every chat update. Collapsed text previews are also cut at 4,000 characters, so a one-line
-  minified file gets Show more. Secret-bearing files (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`,
-  `.pgpass`, `credentials*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) are
-  never previewed (`env` left the plain-text list). A file that grew after its stat is read only up to the stat size
-  and marked truncated. A truncated preview's copy button is titled "Copy shown text (the start of the file)". The
-  new unit tests use platform paths.
+- **Review fixes:** preview text is budgeted before it is read (`PreviewBudget`): one `send_file` item carries at
+  most 512 KB (`PREVIEW_ITEM_MAX_CHARS`) and one chat at most 1 MB (`PREVIEW_CHAT_MAX_CHARS`), newest items first,
+  by file size; cards past that get `previewOmitted` and a "Not previewed" note and are never read, since chat items
+  are serialized on every update. Collapsed text previews are also cut at 4,000 characters, so a one-line minified
+  file gets Show more. Secret-bearing files (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,
+  `credentials*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) are never
+  previewed, by the card's name and by the name a symlink resolves to; the resolved path is the one opened. The text
+  cache key includes the size (a file replaced with its modification time kept is read again) and the cache is
+  bounded: above 16 entries those not rendered in 10 s go, above 8 MB of text any go, and one evicted while in use
+  is not re-rendered when read again (no re-render loop). Reads loop until the buffer is full or the file ends. A
+  file that grew after its stat is read only up to the stat size and marked truncated. A truncated preview's copy
+  button is titled "Copy shown text (the start of the file)". The new unit tests use platform paths.
 - **Tests:** unit (`test/unit/fileCards.test.ts`: types, outside/over the limit/missing/unknown read nothing, scope to
   `send_file`, the cache on real files with truncation, binary and a symlink out of the roots); integration
   (`test/integration/chatFiles.test.ts`: a mock agent's `send_file` with a PNG, a Markdown and a TypeScript file shows

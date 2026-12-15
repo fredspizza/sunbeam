@@ -222,10 +222,11 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     extension, with "Show more" / "Show less". Expanded or not survives re-renders, not a reload. The host reads at
     most the first 256 KB of a text file (binary content, a NUL byte, is not shown); a longer file (or one that grew
     since its size was read) says that only its start is shown, and its copy button says it copies only that. One
-    `send_file` item carries at most 512 KB of preview text: cards past that show "Not previewed" and keep their
-    actions. Files that usually hold secrets (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,
-    `credentials*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) keep only the
-    card. The
+    `send_file` item carries at most 512 KB of preview text and one chat at most 1 MB, newest items first, decided
+    by file size before anything is read: cards past that show "Not previewed" and keep their actions. Files that
+    usually hold secrets (`.env`, `*.env`, `.envrc`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`, `credentials*`,
+    `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) keep only the card, by their
+    name and by the name of the file a symlink resolves to. The
     #187/#209/#211 rules hold: only files inside the session's roots (symlinks resolved), within
     `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). HTML,
     SVG, PDF and other types keep only the card (HTML #243, PDF #242).
