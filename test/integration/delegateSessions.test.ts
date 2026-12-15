@@ -61,11 +61,16 @@ suite('Delegate sessions (integration, #29)', function () {
     // Callers first: forgetting one forgets its delegates in the background, so those are only waited for.
     for (const s of api.store.topLevel())
       if (ours(s.record.cwd) && !delegateOf(s.record)) await api.sessions.forget(s.id);
+    // #236: a delegate that owns a worktree Sunbeam created is archived instead (Worktree Cleanup needs its record).
+    const keptOwner = (s: { record: SessionRecord }) =>
+      s.record.createdWorktree !== undefined && s.record.archived;
     await waitFor(
-      () => !api.store.topLevel().some((s) => ours(s.record.cwd)),
+      () => api.store.topLevel().every((s) => !ours(s.record.cwd) || keptOwner(s)),
       10_000,
-      "the suite's delegates forgotten with their callers",
+      "the suite's delegates forgotten with their callers, or archived as worktree owners",
     );
+    for (const s of api.store.topLevel()) if (ours(s.record.cwd)) await api.sessions.forget(s.id);
+    assert.ok(!api.store.topLevel().some((s) => ours(s.record.cwd)), "the suite's sessions gone");
     await config().update('harnesses', undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
