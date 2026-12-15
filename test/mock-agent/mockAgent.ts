@@ -169,6 +169,11 @@ export interface Scenario {
   ignoreCancel?: boolean | undefined;
   /** #212: never answers `initialize` (v1): an agent that hangs while starting. */
   initializeHangs?: boolean | undefined;
+  /**
+   * #88: follow-up prompts sent as `prompt_suggestions_update` at the end of each turn, only when the client
+   * advertised `session.promptSuggestions` (as the draft requires).
+   */
+  promptSuggestions?: string[] | undefined;
 }
 
 const scenarioPath = process.argv[2];
@@ -709,16 +714,40 @@ function afterSetup(
 
 // ---------------- v1 ----------------
 
-const v1Agent = v1
-  .agent({ name: 'mock-agent-v1' })
-  .onRequest(v1.methods.agent.initialize, async () => ({
-    ...(scenario.initializeHangs ? await new Promise<never>(() => undefined) : {}),
+/** #88: the client advertised `session.promptSuggestions` in `initialize`. */
+let clientTakesSuggestions = false;
+
+/** #88: the scenario's suggestions after a turn, when the client takes them. */
+async function sendSuggestions(notify: (update: Json) => Promise<void>): Promise<void> {
+  if (!scenario.promptSuggestions || !clientTakesSuggestions) return;
+  await notify({
+    sessionUpdate: 'prompt_suggestions_update',
+    suggestions: scenario.promptSuggestions.map((text) => ({ prompt: [{ type: 'text', text }] })),
+  });
+}
+
+/** v1 `initialize` answer; never comes with `initializeHangs` (#212). */
+async function v1Initialized() {
+  if (scenario.initializeHangs) await new Promise<never>(() => undefined);
+  return {
     protocolVersion: scenario.misreportVersion ? 2 : 1,
     agentInfo: scenario.agentInfo ?? { name: 'mock-agent', title: 'Mock Agent', version: '1.0.0' },
     agentCapabilities: v1Capabilities(),
     authMethods: (scenario.authMethods ?? []) as v1.AuthMethod[],
     ...(scenario.steering ? { _meta: { steering: { supported: true } } } : {}),
-  }))
+  };
+}
+
+function isSet(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+const v1Agent = v1
+  .agent({ name: 'mock-agent-v1' })
+  .onRequest(v1.methods.agent.initialize, async ({ params }) => {
+    clientTakesSuggestions = isSet(params.clientCapabilities?.session?.promptSuggestions);
+    return v1Initialized();
+  })
   .onRequest(v1.methods.agent.authenticate, () => {
     authenticated = true;
     return {};
@@ -864,6 +893,13 @@ const v1Agent = v1
     };
     await runSteps(1, client, params.sessionId, controller.signal);
     session.cancel = undefined;
+    if (!controller.signal.aborted)
+      await sendSuggestions((update) =>
+        client.notify('session/update', {
+          sessionId: params.sessionId,
+          update: update as v1.SessionUpdate,
+        }),
+      );
     return {
       stopReason: controller.signal.aborted
         ? 'cancelled'
@@ -903,14 +939,21 @@ const v1Agent = v1
 
 // ---------------- v2 ----------------
 
-const v2Agent = v2
-  .agent({ name: 'mock-agent-v2' })
-  .onRequest(v2.methods.agent.initialize, () => ({
+function v2Initialized() {
+  return {
     protocolVersion: 2,
     info: scenario.agentInfo ?? { name: 'mock-agent', title: 'Mock Agent', version: '2.0.0' },
     capabilities: v2Capabilities(),
     authMethods: (scenario.authMethods ?? []) as v2.AuthMethod[],
-  }))
+  };
+}
+
+const v2Agent = v2
+  .agent({ name: 'mock-agent-v2' })
+  .onRequest(v2.methods.agent.initialize, ({ params }) => {
+    clientTakesSuggestions = isSet(params.capabilities?.session?.promptSuggestions);
+    return v2Initialized();
+  })
   .onRequest(v2.methods.agent.auth.login, () => {
     authenticated = true;
     return {};
@@ -1026,6 +1069,7 @@ const v2Agent = v2
         });
       else await runSteps(2, client, params.sessionId, controller.signal);
       session.cancel = undefined;
+      if (!controller.signal.aborted) await sendSuggestions(notify);
       await notify({
         sessionUpdate: 'state_update',
         state: 'idle',
