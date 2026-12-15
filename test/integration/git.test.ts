@@ -150,21 +150,38 @@ suite('Git integration and links (integration, temp repositories)', function () 
       [['x.txt', 'M']],
       'a deleted untracked file leaves the list immediately',
     );
-    // A push changes only refs: the views hear of it from Sunbeam's ref watcher, which does not depend on the
-    // window's focus the way the Git extension's refresh does (#170).
-    let refreshed = false;
-    const sub = api.store.onDidChangeSession((c) => {
-      if (c.sessionId === S2 && c.keys.includes('branch')) refreshed = true;
+    // Sunbeam's own ref watcher reports ref changes (#170); it does not depend on the window's focus the way the
+    // Git extension's refresh does. Compared by real path: the temporary folder may sit behind a symlink (macOS).
+    const onBaseReal = await fs.realpath(onBase);
+    let refEvents = 0;
+    const sub = api.git.onDidChangeRefs((root) => {
+      void fs.realpath(root).then((r) => {
+        if (r === onBaseReal) refEvents++;
+      });
     });
-    git(onBase, 'push', '-q', 'origin', 'main');
-    // At once: the upstream commit comes from git, not from the Git extension's cached state (#170).
-    assert.deepEqual(await api.git.branchChanges(S2), [], 'an empty list right after push');
-    try {
-      await until(
-        () => Promise.resolve(refreshed),
-        (r) => r,
-        'a git change event after push',
+    const refEventsAbove = (n: number, what: string) =>
+      until(
+        () => Promise.resolve(refEvents),
+        (c) => c > n,
+        what,
       );
+    try {
+      git(onBase, 'push', '-q', 'origin', 'main');
+      // At once: the upstream commit comes from git, not from the Git extension's cached state (#170).
+      assert.deepEqual(await api.git.branchChanges(S2), [], 'an empty list right after push');
+      await refEventsAbove(0, 'a ref change event after push');
+      // A ref-only change, once the push's events have settled: nothing but the remote-tracking ref moves, so only
+      // the ref watcher can report it.
+      await new Promise((r) => setTimeout(r, 500));
+      const before = refEvents;
+      git(onBase, 'update-ref', 'refs/remotes/origin/main', first);
+      await refEventsAbove(before, 'a ref change event after update-ref');
+      assert.deepEqual(
+        (await api.git.branchChanges(S2))?.map((c) => [path.basename(c.path), c.status]),
+        [['x.txt', 'M']],
+        'unpushed again once the remote-tracking ref moved back',
+      );
+      git(onBase, 'update-ref', 'refs/remotes/origin/main', second);
     } finally {
       sub.dispose();
     }
