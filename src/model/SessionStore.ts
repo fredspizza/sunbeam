@@ -29,6 +29,7 @@ import {
   type ShellChanges,
   type ToolCall,
   type TranscriptItem,
+  type TurnScope,
 } from './types';
 import { type WorktreeProbe } from './worktreeProbe';
 
@@ -587,11 +588,18 @@ export class SessionStore {
     text: string,
     attachments: PromptAttachment[],
     title?: string,
+    turn?: TurnScope,
   ): string | undefined {
     const s = this.getSession(id);
     if (!s) return undefined;
     const queuedId = `q${++this.queueSeq}`;
-    s.queuedPrompts.push({ id: queuedId, text, attachments, ...(title ? { title } : {}) });
+    s.queuedPrompts.push({
+      id: queuedId,
+      text,
+      attachments,
+      ...(title ? { title } : {}),
+      ...(turn ? { turn } : {}),
+    });
     this.changed(id, 'queue');
     return queuedId;
   }

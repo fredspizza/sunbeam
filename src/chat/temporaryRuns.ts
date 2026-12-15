@@ -81,6 +81,7 @@ export class TemporaryRuns {
     const text = await this.deps.runner.resolve(sessionId, prompt, {
       ...ctx,
       harnessId: target.harnessId,
+      temporary: true,
     });
     if (text === undefined) return undefined;
     const { done } = this.deps.temps.start({
@@ -116,6 +117,7 @@ export class TemporaryRuns {
     const text = await this.deps.runner.resolve(sessionId, prompt, {
       input,
       harnessId: target.harnessId,
+      temporary: true,
     });
     if (text === undefined) return undefined;
     const { runId, done } = this.deps.temps.start({

@@ -20,6 +20,7 @@ import { delegateOf, type SessionLive } from '../../model/types';
 import { errorMessage, type Logger } from '../../util/logger';
 import { leavesBase } from '../../util/roots';
 import { sessionTitle } from '../../views/sessionPresentation';
+import { type CapAllowances } from './capAllowances';
 import {
   type AgentChoice,
   type DelegateRequest,
@@ -35,6 +36,8 @@ interface Deps {
   /** A modal confirmation; true when the user chose `action`. */
   confirm: (message: string, detail: string, action: string) => Promise<boolean>;
   logger: Logger;
+  /** #248: the turn-scoped cap allowances (the Review Branch Committee). */
+  allowances?: CapAllowances | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -106,6 +109,10 @@ export class VscodeDelegation implements DelegationPort {
     );
   }
 
+  capExempt(callerId: string, harnessId: string, presetId: string | undefined): boolean {
+    return this.d.allowances?.covers(callerId, harnessId, presetId) ?? false;
+  }
+
   async start(
     callerId: string,
     request: DelegateRequest,
@@ -113,9 +120,11 @@ export class VscodeDelegation implements DelegationPort {
     const caller = this.d.store.getSession(callerId);
     if (!caller) throw new Error(`Unknown session ${callerId}`);
     if (delegateOf(caller.record)) throw new Error('A delegate cannot delegate further.');
-    // Checked and reserved before the first await, so parallel calls cannot all pass the cap.
+    // Checked and reserved before the first await, so parallel calls cannot all pass the cap. A delegate a cap
+    // allowance covers (#248) uses it up instead.
+    const giveBack = this.d.allowances?.take(callerId, request.harnessId, request.presetId);
     const max = this.maxRunning();
-    if (max > 0 && this.runningFor(callerId) >= max)
+    if (!giveBack && max > 0 && this.runningFor(callerId) >= max)
       throw new Error(
         `This session already has ${max} delegate turn(s) running (sunbeam.delegation.maxRunning).`,
       );
@@ -123,6 +132,9 @@ export class VscodeDelegation implements DelegationPort {
     try {
       // Taken now: closing the caller while the worktree is created must stop the launch.
       return await this.launch(callerId, caller.record, request, caller.connected);
+    } catch (err) {
+      giveBack?.();
+      throw err;
     } finally {
       const left = (this.starting.get(callerId) ?? 1) - 1;
       if (left > 0) this.starting.set(callerId, left);

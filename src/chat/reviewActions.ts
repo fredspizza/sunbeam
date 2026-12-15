@@ -2,11 +2,12 @@ import * as vscode from 'vscode';
 import { type GitService } from '../git/GitService';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
-import { REVIEW_PROMPT_IDS } from '../prompts/builtins';
+import { COMMITTEE_PROMPT_ID, REVIEW_PROMPT_IDS } from '../prompts/builtins';
 import { type PromptLibrary } from '../prompts/PromptLibrary';
 import { type Prompter } from '../views/Prompter';
 import { type PickItem } from '../views/sessionPresentation';
 import { nodeTitle } from './chatPresentation';
+import { type Committee } from './committee';
 import { type PromptRunner } from './promptRunner';
 import { type TemporaryRuns } from './temporaryRuns';
 
@@ -26,6 +27,8 @@ export interface ReviewActionsDeps {
   openChat(sessionId: string): void;
   /** Run With… (#134): reviews on a temporary session of another harness or preset. */
   temporary?: TemporaryRuns | undefined;
+  /** #248: the Review Branch Committee. */
+  committee?: Committee | undefined;
 }
 
 function isUri(v: unknown): v is vscode.Uri {
@@ -48,6 +51,9 @@ export class ReviewActions implements vscode.Disposable {
       command('sunbeam.review.uncommitted', 'uncommitted'),
       command('sunbeam.review.branch', 'branch'),
       command('sunbeam.review.commit', 'commit'),
+      vscode.commands.registerCommand('sunbeam.review.branchCommittee', (arg?: unknown) =>
+        this.runCommittee(this.sessionOf(arg)),
+      ),
       // Explorer and editor tab menus pass the file; the palette uses the active editor's.
       vscode.commands.registerCommand('sunbeam.review.file', (arg?: unknown) =>
         this.run(
@@ -133,7 +139,39 @@ export class ReviewActions implements vscode.Disposable {
     if (!prompt) return; // Required prompts always exist.
     const text = await this.deps.runner.resolve(sessionId, prompt, { file });
     if (text === undefined) return;
-    await this.deps.sessions.submit(sessionId, text, [], { title: prompt.name });
+    // A customized review prompt may use {{reviewPresets}} (#248 review): its turn gets the committee allowance.
+    await this.deps.sessions.submit(sessionId, text, [], {
+      title: prompt.name,
+      turn: this.deps.committee?.turnFor(sessionId, text),
+    });
+    this.deps.openChat(sessionId);
+  }
+
+  /**
+   * Review Branch Committee (#248): sends the committee prompt, whose turn may start one delegate per review preset
+   * beyond `sunbeam.delegation.maxRunning`, then shows the chat. Says why when the session cannot run it.
+   */
+  async runCommittee(sessionId: string | undefined): Promise<void> {
+    const { committee, store } = this.deps;
+    const session = sessionId ? store.getSession(sessionId) : undefined;
+    if (!sessionId || !session || !committee) {
+      void vscode.window.showInformationMessage('Select a session to review its branch.');
+      return;
+    }
+    const block = committee.blocked(sessionId);
+    if (block) {
+      committee.explain(block);
+      return;
+    }
+    await this.deps.library.ready();
+    const prompt = this.deps.library.forBuiltin(COMMITTEE_PROMPT_ID);
+    if (!prompt) return; // Required prompts always exist.
+    const text = await this.deps.runner.resolve(sessionId, prompt);
+    if (text === undefined) return;
+    await this.deps.sessions.submit(sessionId, text, [], {
+      title: prompt.name,
+      turn: committee.turn(),
+    });
     this.deps.openChat(sessionId);
   }
 

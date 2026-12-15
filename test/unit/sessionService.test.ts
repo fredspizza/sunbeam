@@ -478,6 +478,22 @@ suite('SessionService against the mock agent', function () {
     assert.deepEqual(r.store.getSession(session.id)?.queuedPrompts, []);
   });
 
+  test('#248: a turn scope starts and ends with the turn that sends its prompt, also from the queue', async () => {
+    r = rig(dir, 'basic-v1');
+    const session = await r.service.startSession('mock', dir);
+    const events: string[] = [];
+    const scope = (name: string) => ({
+      start: (id: string) => events.push(`${name} start ${id === session.id ? 'self' : id}`),
+      end: () => events.push(`${name} end`),
+    });
+    const first = r.service.submit(session.id, 'first', [], { turn: scope('a') });
+    await r.service.submit(session.id, 'second', [], { turn: scope('b') });
+    assert.deepEqual(events, ['a start self'], 'b waits in the queue');
+    await first;
+    await waitFor(() => events.length === 4, 10_000, 'queued turn ran');
+    assert.deepEqual(events, ['a start self', 'a end', 'b start self', 'b end']);
+  });
+
   test('updates right after session/new are kept while the session is set up (#56)', async () => {
     // The mock announces its commands 50 ms after `session/new`; the base-ref lookup takes 300 ms.
     r = rig(dir, 'commands-after-new', false, 300);

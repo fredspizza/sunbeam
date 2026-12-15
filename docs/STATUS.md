@@ -67,6 +67,29 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Review button runs Review branch; Review Branch Committee (overview §6.3, §6.6; chat spec §4, §4a; #248)
+
+- Chat spec §4: the composer's Review button sends Review branch at once; the kind QuickPick stays on the palette's
+  Review Changes…. New Review Branch Committee button, command, Session Info entry and `//` prompt; §4a: the required
+  built-in `review-branch-committee`, the `{{reviewPresets}}` variable and the `organization` badged icon.
+- Overview §6.3: `delegate` `wait: false`, `get_delegate_result` `delegateIds`, and the turn-scoped cap allowance
+  (a committee turn may start one delegate per review preset beyond `delegation.maxRunning`).
+- Implementation choices: the allowance (`CapAllowances`) is opened by `SessionService.prompt` for the prompt that
+  carries it (also when it waits in the queue) and closed when the turn ends; each harness/preset pair is usable once
+  per turn and given back when its launch fails; a scope opens once, so a resent prompt gets none. Review fixes: the
+  allowance goes with any sent (not steered) prompt whose text contains the current `{{reviewPresets}}` list (so `//`
+  Tab-then-send and the slash-command fallback get it too); Run With… refuses `{{reviewPresets}}` prompts; multi-id
+  results cut replies to a shared 60,000-character budget (`replyTruncated`); the reviewers are cached until the
+  review presets or harnesses change; the button is off by `aria-disabled` so its right-click menu works; unavailable
+  `//` rows are dimmed and only show the reason. Sessions record (in memory) whether the built-in MCP
+  server was attached (`capabilities.sunbeamMcp`) so the button can say when the agent cannot delegate. Delegates work
+  in the caller's folder (`worktree: false`). Per-harness overrides of the committee prompt are possible like any
+  prompt; the delegates' review text is the one in the committee body, not the Review branch prompt. Second review
+  round: the 60,000-character budget always holds (no per-reply minimum); a settled launch id is kept until a tool
+  has resolved it (up to 500 waiting, then the newest 20 resolved), so a large committee can still collect its early
+  reviewers; review commands with a customized prompt that uses `{{reviewPresets}}`, and prompt-editor sends without
+  an open chat, get the allowance like chat sends; dismissing a committee notice no longer opens Manage Presets.
+
 ### 2026-12-15 — Manage Presets master-detail layout (overview §6.6; #240)
 
 - §6.6 rewritten for the list + editor layout: designations strip at the top, list grouped by harness in New Session

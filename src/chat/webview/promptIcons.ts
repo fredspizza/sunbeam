@@ -8,6 +8,7 @@ export const PROMPT_ICON_CODEPOINTS = {
   diff: 0xe003,
   'git-compare': 0xe004,
   'file-code': 0xe005,
+  organization: 0xe006,
 } as const;
 
 export type PromptIconBase = keyof typeof PROMPT_ICON_CODEPOINTS;

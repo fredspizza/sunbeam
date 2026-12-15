@@ -50,6 +50,7 @@ import {
   delegateOf,
   type TemporaryInfo,
   temporaryOf,
+  type TurnScope,
 } from './types';
 
 /**
@@ -352,7 +353,7 @@ export class SessionService {
     sentTo: string,
     text: string,
     attachments: PromptAttachment[] = [],
-    { title }: { title?: string | undefined } = {},
+    { title, turn }: { title?: string | undefined; turn?: TurnScope | undefined } = {},
   ): Promise<void> {
     const id = this.target(sentTo);
     const node = this.requireTopLevel(id, 'Prompting');
@@ -365,10 +366,10 @@ export class SessionService {
     }
     if (this.isBusy(node) || node.queuedPrompts.length > 0) {
       if (!attachments.length && (await this.applySettingsCommand(id, text))) return;
-      this.options.store.enqueuePrompt(id, text, attachments, title);
+      this.options.store.enqueuePrompt(id, text, attachments, title, turn);
       return;
     }
-    await this.prompt(id, text, attachments, { userInput: true, title });
+    await this.prompt(id, text, attachments, { userInput: true, title, turn });
   }
 
   /**
@@ -413,6 +414,7 @@ export class SessionService {
     void this.prompt(id, next.text, next.attachments, {
       userInput: true,
       title: next.title,
+      turn: next.turn,
     }).catch((err: unknown) => {
       logger.error(`Queued prompt failed for ${id}: ${errorMessage(err)}`);
     });
@@ -499,7 +501,7 @@ export class SessionService {
     const instructions = this.agentInstructionsFor(harnessId, connection);
     // The built-in MCP server learns the session's id once `session/new` answers.
     const created: { id?: string } = {};
-    const mcpServers = await this.mcpServersFor(
+    const { servers: mcpServers, builtin: sunbeamMcp } = await this.mcpServersFor(
       harnessId,
       { cwd, additionalDirectories },
       connection,
@@ -564,6 +566,7 @@ export class SessionService {
         steering: connection.capabilities.steering,
         images: connection.capabilities.promptImage,
         resume: connection.capabilities.resumeSession || connection.capabilities.loadSession,
+        sunbeamMcp,
       },
       agentInstructions: instructions.state,
       connected: true,
@@ -588,7 +591,7 @@ export class SessionService {
     sessionId?: string,
     caller: () => string | undefined = () => sessionId,
     delegate = false,
-  ): Promise<McpServerSpec[]> {
+  ): Promise<{ servers: McpServerSpec[]; builtin: boolean }> {
     const subject = sessionId ? `Session ${sessionId}` : `New ${harnessId} session`;
     let resolved: ResolvedMcpServers = { servers: [], skipped: [] };
     try {
@@ -620,7 +623,7 @@ export class SessionService {
         `${subject}: MCP servers: ${sent.map((s) => `${s.name} (${s.transport})`).join(', ')}`,
       );
     if (all.length) this.options.onMcpServersSkipped?.(harnessId, all);
-    return sent;
+    return { servers: sent, builtin: builtin !== undefined };
   }
 
   /**
@@ -1012,7 +1015,7 @@ export class SessionService {
     // ACP: send the same system prompt again on load/resume (Claude Agent keeps the one recorded with the
     // conversation until the next compaction).
     const instructions = this.agentInstructionsFor(harnessId, connection, id);
-    const mcpServers = await this.mcpServersFor(
+    const { servers: mcpServers, builtin: sunbeamMcp } = await this.mcpServersFor(
       harnessId,
       roots,
       connection,
@@ -1057,6 +1060,7 @@ export class SessionService {
           steering: connection.capabilities.steering,
           images: connection.capabilities.promptImage,
           resume: connection.capabilities.resumeSession || connection.capabilities.loadSession,
+          sunbeamMcp,
         },
         agentInstructions: instructions.state,
         connected: true,
@@ -1261,13 +1265,17 @@ export class SessionService {
   /**
    * Sends a prompt (attachments: see `promptContent`). `userInput`: the user sent it (typed, queued), so a `/clear`
    * the agent refuses starts a session in this one's place (#178); startup commands and initial prompts never do.
-   * `title`: a generated prompt's name (#231).
+   * `title`: a generated prompt's name (#231). `turn` (#248): started with the turn, ended when it ends.
    */
   async prompt(
     id: string,
     text: string,
     attachments: PromptAttachment[] = [],
-    options: { userInput?: boolean; title?: string | undefined } = {},
+    options: {
+      userInput?: boolean;
+      title?: string | undefined;
+      turn?: TurnScope | undefined;
+    } = {},
   ): Promise<PromptResult> {
     const node = this.requireTopLevel(id, 'Prompting');
     const connection = this.connectionFor(id);
@@ -1303,6 +1311,7 @@ export class SessionService {
         },
       ]);
     } else store.expectTitle(id, options.title, body);
+    options.turn?.start(id);
     try {
       const result = await connection.prompt(id, attachments.length ? input : text);
       // v2: the message ID arrives with the turn's end; name it in case its text did not match (#231).
@@ -1326,6 +1335,7 @@ export class SessionService {
         store.recordTurnEnd(id, 'error', errorMessage(err));
       throw err;
     } finally {
+      options.turn?.end();
       store.setPromptInFlight(id, false);
       if (connection.protocolVersion !== 1) store.expectTitle(id, undefined);
     }
@@ -1426,7 +1436,8 @@ export class SessionService {
   /** #178: queues `prompts` for `id` in order; they are sent as its turns end. */
   enqueuePrompts(id: string, prompts: readonly QueuedPrompt[]): void {
     this.requireTopLevel(id, 'Editing the queue');
-    for (const p of prompts) this.options.store.enqueuePrompt(id, p.text, p.attachments, p.title);
+    for (const p of prompts)
+      this.options.store.enqueuePrompt(id, p.text, p.attachments, p.title, p.turn);
   }
 
   /** Whether `text` is a `/clear` that would start a session in `node`'s place (#178). */

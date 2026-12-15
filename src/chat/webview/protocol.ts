@@ -78,6 +78,15 @@ export interface ComposerPrompt {
   description: string;
   /** Where it comes from, for the details pane: Built-in, User or Repository. */
   source: string;
+  /** #248: why it cannot run in this session now (a `{{reviewPresets}}` prompt without delegation). */
+  unavailable?: string | undefined;
+}
+
+/** #248: the composer's Review Branch Committee button. */
+export interface CommitteeButton {
+  enabled: boolean;
+  /** The tooltip: the reviewer count, or why it is disabled. */
+  title: string;
 }
 
 interface ChatComposer {
@@ -100,6 +109,8 @@ interface ChatComposer {
   canSteer: boolean;
   /** The agent accepts images (#59): pasted and dropped images become attachments. */
   acceptsImages: boolean;
+  /** #248: the Review Branch Committee button. */
+  committee: CommitteeButton;
 }
 
 export interface QueuedPromptView {
@@ -782,8 +793,10 @@ export type WebviewMessage =
   /** A temporary session's card (#134): open its chat, or cancel its run. */
   | { type: 'openTemporary'; itemId: string }
   | { type: 'cancelTemporary'; itemId: string }
-  /** The composer's Review button (#82): the host asks which review to run. */
+  /** The composer's Review button (#82): Review branch (#248). */
   | { type: 'review' }
+  /** The composer's Review Branch Committee button (#248). */
+  | { type: 'reviewCommittee' }
   /**
    * A Prompt Library prompt picked after `//` (#131): Enter sends it with the attachments (`send`), Tab puts its
    * text into the composer. The typed text stays until the host has the prompt's text (it may ask for a commit or

@@ -19,6 +19,7 @@ const PROMPT_COMMANDS = [
   'sunbeam.review',
   'sunbeam.review.uncommitted',
   'sunbeam.review.branch',
+  'sunbeam.review.branchCommittee',
   'sunbeam.review.commit',
   'sunbeam.review.file',
   'sunbeam.review.runWith',

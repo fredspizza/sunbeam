@@ -11,6 +11,7 @@ import { type TrackingBroker } from '../model/TrackingBroker';
 import {
   type PromptAttachment,
   type QueuedPrompt,
+  type TurnScope,
   type SessionNode,
   userDriven,
 } from '../model/types';
@@ -58,6 +59,7 @@ import {
 import {
   type AttachmentView,
   type ChatItem,
+  type CommitteeButton,
   type ComposerPrompt,
   type HostMessage,
   type RenderedComposer,
@@ -176,8 +178,12 @@ export interface ChatPanelDeps {
   editPrompt?(sessionId: string, text: string): Promise<void>;
   /** The composer's mic button (#89, #128): starts the OS dictation; the webview has focused the input. */
   dictate?(): Promise<void>;
-  /** The composer's Review button (#82): asks which review to run on this session. */
+  /** The composer's Review button (#82): Review branch on this session (#248). */
   review?(sessionId: string): Promise<void>;
+  /** The composer's Review Branch Committee button (#248). */
+  reviewCommittee?(sessionId: string): Promise<void>;
+  /** #248: the committee button's state for a session; without it, disabled. */
+  committeeButton?(sessionId: string): CommitteeButton;
   /**
    * The composer's Reset button (#180): a new session takes this one's place; the draft (text and attachments)
    * goes to the new session's composer. `attachments` is read once the new session is up: IDE actions may add some
@@ -187,11 +193,16 @@ export interface ChatPanelDeps {
     sessionId: string,
     draft: { text: string; attachments: () => PromptAttachment[] },
   ): Promise<void>;
-  /** The Prompt Library prompts the composer offers after `//` (#131), and when they change. */
-  prompts?(): ComposerPrompt[];
+  /** The Prompt Library prompts the composer offers after `//` (#131) in a session, and when they change. */
+  prompts?(sessionId: string): ComposerPrompt[];
   onDidChangePrompts?: vscode.Event<void> | undefined;
   /** A prompt's text for the session, its variables filled; undefined when cancelled or impossible (#131). */
   usePrompt?(sessionId: string, promptId: string): Promise<string | undefined>;
+  /**
+   * #248: what the turn of a prompt sent with `text` carries (the committee's cap allowance), for every send: the
+   * `//` list, a prompt inserted from it and sent by hand, the slash-command fallback.
+   */
+  turnFor?(sessionId: string, text: string): TurnScope | undefined;
   /**
    * The slash-command fallback (#223): the library prompt's text for a `/command` the agent does not offer;
    * undefined to send `text` as typed; `cancelled` when the prompt's question was cancelled (nothing is sent).
@@ -217,12 +228,16 @@ interface TabIcon {
   dark: vscode.Uri;
 }
 
+/** #248: settings the Review Branch Committee button depends on (its presets, delegation, the harnesses). */
+const COMMITTEE_SETTINGS = ['reviewPresets', 'mcp.delegation', 'harnesses'];
+
 /** Messages that prompt or reconfigure the session: refused for temporary and delegate sessions (#134, #29). */
 const USER_DRIVEN_ONLY: ReadonlySet<WebviewMessage['type']> = new Set<WebviewMessage['type']>([
   'send',
   'usePrompt',
   'editPrompt',
   'review',
+  'reviewCommittee',
   'resetSession',
   'fixFinding',
   'fixFindings',
@@ -594,7 +609,10 @@ class ChatPanel implements vscode.Disposable {
       return {
         done: steer
           ? this.deps.sessions.steer(this.sessionId, resolved.text, attachments, opts)
-          : this.deps.sessions.submit(this.sessionId, resolved.text, attachments, opts),
+          : this.deps.sessions.submit(this.sessionId, resolved.text, attachments, {
+              ...opts,
+              turn: this.deps.turnFor?.(this.sessionId, resolved.text),
+            }),
       };
     });
   }
@@ -748,6 +766,10 @@ class ChatPanel implements vscode.Disposable {
         return;
       case 'review':
         if (deps.store.getSession(this.sessionId) && deps.review) await deps.review(this.sessionId);
+        return;
+      case 'reviewCommittee':
+        if (deps.store.getSession(this.sessionId) && deps.reviewCommittee)
+          await deps.reviewCommittee(this.sessionId);
         return;
       case 'resetSession':
         try {
@@ -1211,7 +1233,12 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       harnessDisplayName: (id) => deps.harnessDisplayName(id),
       locale: vscode.env.language,
       fileExists: (absPath, roots) => files.get(absPath, roots),
-      prompts: () => deps.prompts?.() ?? [],
+      prompts: (sessionId) => deps.prompts?.(sessionId) ?? [],
+      committee: (sessionId) =>
+        deps.committeeButton?.(sessionId) ?? {
+          enabled: false,
+          title: 'Review branch with committee',
+        },
       images,
       fileFacts,
       get inlineLimitMb() {
@@ -1263,11 +1290,15 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       // Every open chat follows the settings at once, including its history (#81, #120).
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
-          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT].some((key) =>
+          [...CHAT_TOGGLES, INLINE_CONTENT_LIMIT, ...COMMITTEE_SETTINGS].some((key) =>
             e.affectsConfiguration(`sunbeam.${key}`),
           )
         )
           for (const panel of this.panels.values()) panel.scheduleUpdate();
+      }),
+      // #248: the committee button follows workspace trust.
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        for (const panel of this.panels.values()) panel.scheduleUpdate();
       }),
     );
     if (deps.onDidChangePrompts)
@@ -1406,7 +1437,11 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       return {
         done: steer
           ? this.deps.sessions.steer(sessionId, resolved, [], opts)
-          : this.deps.sessions.submit(sessionId, resolved, [], opts),
+          : this.deps.sessions.submit(sessionId, resolved, [], {
+              ...opts,
+              // The same committee allowance (#248) as a send from the chat tab.
+              turn: this.deps.turnFor?.(sessionId, resolved),
+            }),
       };
     });
   }

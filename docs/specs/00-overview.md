@@ -442,8 +442,14 @@ action.
   Session), `continue`, `get_delegate_result` and `end_delegate`. `delegate`, `continue` and
   `get_delegate_result` wait up to `delegation.waitSeconds` in all, the delegate's launch included, and then answer
   `running` (call `get_delegate_result` again); a delegate still starting is named by a `launch-N` id the tools
-  accept until it has its own. A caller sees only its own delegates; delegates get no delegation tools (depth 1); over
-  `delegation.maxRunning` running turns the call is a tool error.
+  accept until it has its own. `delegate` with `wait: false` answers at once with that id, and `get_delegate_result`
+  with `delegateIds` waits for all of them and answers per id, long replies cut to share 60,000 characters and marked
+  `replyTruncated` (#248). A caller sees only its own delegates; delegates get no delegation tools (depth 1); over
+  `delegation.maxRunning` running turns the call is a tool error, except for a turn Sunbeam sent with a cap allowance
+  (the Review Branch Committee, #248: one delegate per review preset).
+- Review Branch Committee (#248; chat spec §4): the composer's committee button, a command and the `//` list send a
+  prompt with which the session delegates a branch review to every review preset (§6.6), waits for all and answers
+  with their merged findings.
 - Prompt editor (#97): the composer's Edit button opens its text in a CodeMirror editor tab right of the chat tab
   (webview `sunbeam.promptEditor`, one per session), in Plain text or Markdown (toolbar list, remembered), with
   Markdown buttons and a preview. Send sends it like the composer and closes the tab; Cancel or closing discards it.
@@ -570,7 +576,8 @@ layout (#240):
 - **Narrow panels** (under 700 px): the list or the editor, not both; selecting a preset shows the editor, whose
   header has a back arrow.
 - **Run With…** for a review (§6.3, chat spec §4a) lists the review presets first; with exactly one, it runs on it
-  without asking. The composer's Review button and `sunbeam.review.*` keep reviewing in the session itself.
+  without asking. The composer's Review button and `sunbeam.review.*` keep reviewing in the session itself. The
+  Review Branch Committee (#248, §6.3) delegates to every review preset at once.
 
 ## 7. Git & link behavior
 

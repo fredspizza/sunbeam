@@ -61,6 +61,7 @@ import {
   type ChatItem,
   type ChatLocation,
   type ChatView,
+  type CommitteeButton,
   type ComposerPrompt,
   type ConnectionBanner,
   type ElicitationFieldView,
@@ -102,8 +103,10 @@ export interface ChatContext {
    * (the host checks asynchronously and re-renders). Without it, titles have no file links.
    */
   fileExists?: FileExists | undefined;
-  /** The Prompt Library prompts the composer offers after `//` (#131). */
-  prompts?: (() => ComposerPrompt[]) | undefined;
+  /** The Prompt Library prompts the composer offers after `//` (#131) in session `sessionId`. */
+  prompts?: ((sessionId: string) => ComposerPrompt[]) | undefined;
+  /** #248: the Review Branch Committee button of session `sessionId`; without it, disabled. */
+  committee?: ((sessionId: string) => CommitteeButton) | undefined;
   /** Keys for image data (#59); without it, images show as placeholders. */
   images?: ImageRegistry | undefined;
   /** File sizes, existence and thumbnails for file cards (#187); without it, cards show what the block says. */
@@ -1367,7 +1370,7 @@ export function chatView(
         hint: c.inputHint,
         setting: node.kind === 'session' ? settingsCommandArgument(node, c.name) : undefined,
       })),
-      prompts: isSession ? (ctx.prompts?.() ?? []) : [],
+      prompts: isSession && root ? (ctx.prompts?.(root.id) ?? []) : [],
       history: isSession ? promptHistory(node.transcript, MAX_HISTORY) : [],
       canCycleMode:
         isSession && connected && userDriven(node.record) && nextMode(node) !== undefined,
@@ -1377,6 +1380,10 @@ export function chatView(
         (inFlight || running) &&
         node.capabilities?.steering === true,
       acceptsImages: node.kind === 'session' && node.capabilities?.images === true,
+      committee:
+        isSession && root && ctx.committee
+          ? ctx.committee(root.id)
+          : { enabled: false, title: 'Review branch with committee' },
     },
     pendingKeys: node.pendingRequests.map((r) => r.key),
   };

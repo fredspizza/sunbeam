@@ -314,6 +314,12 @@
         "icon": "$(sunbeam-prompt-code-review)"
       },
       {
+        "command": "sunbeam.review.branchCommittee",
+        "title": "Review Branch with Committee",
+        "category": "Sunbeam",
+        "icon": "$(sunbeam-prompt-organization)"
+      },
+      {
         "command": "sunbeam.review.commit",
         "title": "Review Commit…",
         "category": "Sunbeam",
@@ -639,6 +645,13 @@
         "default": {
           "fontPath": "./dist/sunbeam-icons.woff",
           "fontCharacter": "\\E005"
+        }
+      },
+      "sunbeam-prompt-organization": {
+        "description": "Review with a committee of delegates (runs a Prompt Library prompt)",
+        "default": {
+          "fontPath": "./dist/sunbeam-icons.woff",
+          "fontCharacter": "\\E006"
         }
       }
     },
@@ -1116,7 +1129,12 @@
         {
           "command": "sunbeam.review.branch",
           "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.section\\.environment branch$/",
-          "group": "inline"
+          "group": "inline@1"
+        },
+        {
+          "command": "sunbeam.review.branchCommittee",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.section\\.environment branch$/",
+          "group": "inline@2"
         },
         {
           "command": "sunbeam.review.branch",
@@ -1124,9 +1142,14 @@
           "group": "0_review@1"
         },
         {
-          "command": "sunbeam.review.commit",
+          "command": "sunbeam.review.branchCommittee",
           "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.environment branch|branch)$/",
           "group": "0_review@2"
+        },
+        {
+          "command": "sunbeam.review.commit",
+          "when": "view == sunbeam.info && viewItem =~ /^sunbeam\\.info\\.(section\\.environment branch|branch)$/",
+          "group": "0_review@3"
         },
         {
           "command": "sunbeam.review.uncommitted",
@@ -1406,6 +1429,10 @@
         {
           "command": "sunbeam.review.runWith",
           "when": "webviewId == 'sunbeam.chat' && webviewSection == 'review'"
+        },
+        {
+          "command": "sunbeam.managePresets",
+          "when": "webviewId == 'sunbeam.chat' && webviewSection == 'reviewCommittee'"
         },
         {
           "command": "sunbeam.promptEditor.improveWith",

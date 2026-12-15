@@ -37,7 +37,18 @@ suite('Code review (integration, #82)', function () {
     };
     await config().update(
       'harnesses',
-      [harness('mock-review-codex', 'review-codex'), harness('mock-review-plain', 'review-plain')],
+      [
+        harness('mock-review-codex', 'review-codex'),
+        harness('mock-review-plain', 'review-plain'),
+        // #248: a committee lead that delegates over the built-in MCP server, a reviewer and one that cannot launch.
+        harness('mock-committee-lead', 'committee-lead'),
+        harness('mock-committee-a', 'temp-review'),
+        {
+          id: 'mock-committee-broken',
+          displayName: 'Broken',
+          command: '/nonexistent/sunbeam-agent',
+        },
+      ],
       vscode.ConfigurationTarget.Global,
     );
     await waitFor(
@@ -60,6 +71,17 @@ suite('Code review (integration, #82)', function () {
 
   suiteTeardown(async () => {
     for (const s of api.store.topLevel()) if (s.connected) await api.sessions.close(s.id);
+    // #248: the committee lead's delegates go with it (forgotten in the background).
+    const ours = (cwd: string) => cwd === repo || cwd.startsWith(`${repo}${path.sep}`);
+    for (const s of api.store.topLevel())
+      if (ours(s.record.cwd) && !s.record.delegate) await api.sessions.forget(s.id);
+    await waitFor(
+      () => !api.store.topLevel().some((s) => ours(s.record.cwd)),
+      10_000,
+      "the suite's sessions forgotten",
+    );
+    await config().update('reviewPresets', undefined, vscode.ConfigurationTarget.Global);
+    await config().update('delegation.maxRunning', undefined, vscode.ConfigurationTarget.Global);
     await config().update('harnesses', undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await fs.rm(base, { recursive: true, force: true });
@@ -85,6 +107,11 @@ suite('Code review (integration, #82)', function () {
       );
     return id;
   }
+  const agentText = (id: string) =>
+    api.store
+      .getSession(id)!
+      .transcript.flatMap((t) => (t.kind === 'message' && t.role === 'agent' ? [t.text] : []))
+      .join('\n');
   const userPrompts = (id: string) =>
     api.store
       .getSession(id)!
@@ -177,7 +204,7 @@ suite('Code review (integration, #82)', function () {
     await api.sessions.close(id);
   });
 
-  test('the composer Review button asks which review, then runs it', async () => {
+  test('the composer Review button runs Review branch (#248); the palette command asks which review', async () => {
     const id = await start('mock-review-codex');
     api.chat.open(id);
     await waitFor(() => api.chat.rendered(id)?.composerEnabled === true, 10_000, 'chat ready');
@@ -185,11 +212,16 @@ suite('Code review (integration, #82)', function () {
     // Badged (#140): the button runs a Prompt Library prompt.
     assert.deepEqual(
       [review?.icon, review?.title],
-      ['sunbeam-prompt-code-review', 'Review changes…'],
+      ['sunbeam-prompt-code-review', 'Review branch'],
     );
-    prompter.pickWith = (items) => items.find((i) => i.value === 'uncommitted');
     api.chat.testClick(id, '[data-action="review"]');
     await agentDone(id, 1);
+    assert.equal(prompter.picks.length, 0, 'no question');
+    assert.ok(userPrompts(id)[0]?.startsWith('Review all changes on branch `feature`'));
+
+    prompter.pickWith = (items) => items.find((i) => i.value === 'uncommitted');
+    await vscode.commands.executeCommand('sunbeam.review', id);
+    await agentDone(id, 2);
     assert.deepEqual(
       prompter.picks[0]?.map((i) => [i.value, i.description]),
       [
@@ -209,8 +241,112 @@ suite('Code review (integration, #82)', function () {
         'sunbeam-prompt-file-code',
       ],
     );
-    assert.ok(userPrompts(id)[0]?.startsWith('Review the uncommitted changes'));
+    assert.ok(userPrompts(id)[1]?.startsWith('Review the uncommitted changes'));
     await api.sessions.close(id);
+  });
+
+  test('Review Branch Committee (#248): delegates to every review preset, past the cap, and merges', async () => {
+    await config().update('reviewPresets', undefined, vscode.ConfigurationTarget.Global);
+    const id = await start('mock-committee-lead');
+    api.chat.open(id);
+    await waitFor(() => api.chat.rendered(id)?.composerEnabled === true, 10_000, 'chat ready');
+    const button = () =>
+      api.chat.rendered(id)?.composer?.tools.find((b) => b.action === 'review-committee');
+    assert.equal(button()?.icon, 'sunbeam-prompt-organization');
+    assert.equal(button()?.disabled, true, 'no review presets');
+    assert.match(button()?.title ?? '', /No review presets/);
+    // #248 review: the `//` list keeps it, dimmed; Enter only says why.
+    api.chat.testInput(id, '//review branch committee');
+    await waitFor(
+      () => api.chat.rendered(id)?.suggestions?.items[0] === 'Review branch committee',
+      5000,
+      'listed',
+    );
+    api.chat.testKey(id, 'Enter');
+    await waitFor(
+      () => (api.chat.rendered(id)?.composerNotice ?? '').includes('No review presets'),
+      5000,
+      'the reason',
+    );
+    assert.equal(userPrompts(id).length, 0, 'nothing sent');
+    api.chat.testInput(id, '');
+
+    // One delegate turn at a time, but the committee's turn may start one per review preset.
+    await config().update('delegation.maxRunning', 1, vscode.ConfigurationTarget.Global);
+    await config().update(
+      'reviewPresets',
+      [{ harness: 'mock-committee-a' }, { harness: 'mock-committee-broken' }],
+      vscode.ConfigurationTarget.Global,
+    );
+    await waitFor(() => button()?.disabled === false, 10_000, 'enabled with review presets');
+    assert.equal(button()?.title, 'Review branch with committee (2 reviewers)');
+    api.chat.testClick(id, '[data-action="review-committee"]');
+    await waitFor(
+      () => {
+        const t = agentText(id);
+        return t.includes('Verdict: fix the loop.') && api.store.getSession(id)!.state === 'idle';
+      },
+      30_000,
+      'the committee answered',
+    );
+    const sent = userPrompts(id)[0] ?? '';
+    assert.ok(sent.startsWith('Run a review committee for branch `feature`'), sent);
+    assert.ok(sent.includes('- mock-committee-a — agent: `mock-committee-a`, no preset'), sent);
+    assert.ok(sent.includes('- Broken — agent: `mock-committee-broken`, no preset'), sent);
+    assert.ok(sent.includes(FINDING_FORMAT_INTRO), 'a review turn');
+
+    const text = agentText(id);
+    assert.ok(!text.includes('maxRunning'), `no delegate refused by the cap: ${text}`);
+    assert.match(text, /"allFinished":\s*true/);
+    assert.ok(text.includes('Stop the average loop before the end of the array'), 'the reply');
+    assert.ok(text.includes('The delegate could not start'), 'the broken reviewer reported');
+    assert.ok(text.includes('The delegate was ended.'), text);
+    // The reviewer is a delegate under the lead, ended after its turn.
+    const delegates = api.store
+      .topLevel()
+      .filter(
+        (s) => s.record.delegate?.callerId === id && s.record.harnessId === 'mock-committee-a',
+      );
+    assert.equal(delegates.length, 1);
+    // The merged answer renders as finding cards with fix buttons.
+    await waitFor(
+      () =>
+        (api.chat
+          .rendered(id)
+          ?.items.filter((i) => i.kind === 'agent')
+          .at(-1)?.findings?.fixButtons ?? 0) >= 1,
+      10_000,
+      'finding cards',
+    );
+    await api.sessions.close(id);
+
+    // #248 review: inserted from `//` with Tab and sent by hand, the prompt still carries the allowance.
+    const second = await start('mock-committee-lead');
+    api.chat.open(second);
+    await waitFor(() => api.chat.rendered(second)?.composerEnabled === true, 10_000, 'chat ready');
+    api.chat.testInput(second, '//review branch committee');
+    await waitFor(
+      () => api.chat.rendered(second)?.suggestions?.items[0] === 'Review branch committee',
+      5000,
+      'listed',
+    );
+    api.chat.testKey(second, 'Tab');
+    await waitFor(
+      () => (api.chat.rendered(second)?.input ?? '').startsWith('Run a review committee'),
+      10_000,
+      'inserted',
+    );
+    api.chat.testKey(second, 'Enter');
+    await waitFor(
+      () =>
+        agentText(second).includes('Verdict: fix the loop.') &&
+        api.store.getSession(second)!.state === 'idle',
+      30_000,
+      'the second committee answered',
+    );
+    assert.ok(!agentText(second).includes('maxRunning'), agentText(second));
+    assert.match(agentText(second), /"allFinished":\s*true/);
+    await api.sessions.close(second);
   });
 
   test('findings render as cards; the link opens the file and the fix buttons send them (#164)', async () => {

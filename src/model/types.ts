@@ -605,6 +605,8 @@ interface SessionCapabilities {
   images?: boolean | undefined;
   /** The session can be taken up again after its process ends: `session/resume` or `session/load` (#29). */
   resume?: boolean | undefined;
+  /** #248: the built-in Sunbeam MCP server was passed at the last setup (its tools can be used). */
+  sunbeamMcp?: boolean | undefined;
 }
 
 /**
@@ -648,12 +650,24 @@ export interface PromptAttachment {
 }
 
 /** A prompt typed while the agent was busy; sent when the session is idle again. */
+/**
+ * What a prompt carries to the turn that runs it (#248: a cap allowance of the Review Branch Committee): `start` when
+ * the turn starts on session `sessionId`, `end` once it ended (also after a failure). A prompt dropped from the queue
+ * never starts. In memory only.
+ */
+export interface TurnScope {
+  start(sessionId: string): void;
+  end(): void;
+}
+
 export interface QueuedPrompt {
   id: string;
   text: string;
   attachments: PromptAttachment[];
   /** A generated prompt's name (#231): its message shows collapsed. */
   title?: string | undefined;
+  /** #248: handed to the turn that sends it. */
+  turn?: TurnScope | undefined;
 }
 
 export interface SessionLive extends SessionData {

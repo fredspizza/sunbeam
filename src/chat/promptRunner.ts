@@ -8,6 +8,7 @@ import { type GitService } from '../git/GitService';
 import { type SessionStore } from '../model/SessionStore';
 import { transcriptForPrompt } from '../model/transcriptText';
 import { bodyFor } from '../prompts/libraryModel';
+import { formatReviewPresets } from '../prompts/committee';
 import { type LibraryPrompt } from '../prompts/types';
 import { dropEmptyParameterLines, withParameters } from '../prompts/slashFallback';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../prompts/variables';
 import { type Prompter } from '../views/Prompter';
 import { type PickItem } from '../views/sessionPresentation';
+import { type Committee } from './committee';
 
 const SHA = /^[0-9a-f]{4,40}$/i;
 const ENTER_SHA = 'enter-sha';
@@ -38,12 +40,19 @@ export interface PromptUseContext {
    * variables are always filled from the session.
    */
   harnessId?: string | undefined;
+  /**
+   * The prompt runs on a temporary session (#134). A `{{reviewPresets}}` prompt is refused there (#248 review): a
+   * temporary session takes one turn and cannot orchestrate delegates.
+   */
+  temporary?: boolean | undefined;
 }
 
 export interface PromptRunnerDeps {
   store: SessionStore;
   git: GitService;
   prompter(): Prompter;
+  /** `{{reviewPresets}}` (#248): the review presets, and whether the session can delegate to them. */
+  committee?: Pick<Committee, 'reviewers' | 'blocked' | 'explain'> | undefined;
 }
 
 function shortSha(sha: string): string {
@@ -82,6 +91,25 @@ export class PromptRunner implements vscode.Disposable {
     const used = usedVariables(full);
     const body = parameters ? full : dropEmptyParameterLines(full);
     const values: Partial<Record<PromptVariable, string>> = {};
+    if (used.includes('reviewPresets')) {
+      // Checked first: no git or commit question for a prompt that cannot run here.
+      if (ctx.temporary) {
+        void vscode.window.showInformationMessage(
+          `"${prompt.name}" delegates to the review presets: run it in the session itself, not with Run With….`,
+        );
+        return undefined;
+      }
+      const { committee } = this.deps;
+      const block = committee
+        ? committee.blocked(sessionId)
+        : { reason: 'Delegation is not available.' };
+      if (block) {
+        if (committee) committee.explain(block, `"${prompt.name}"`);
+        else void vscode.window.showInformationMessage(`"${prompt.name}": ${block.reason}`);
+        return undefined;
+      }
+      values.reviewPresets = formatReviewPresets(committee?.reviewers() ?? []);
+    }
     if (used.some((v) => v === 'branch' || v === 'base' || v === 'mergeBase')) {
       const git = await this.gitValues(sessionId);
       if (!git) return undefined;
