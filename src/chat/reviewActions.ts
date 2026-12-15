@@ -133,7 +133,7 @@ export class ReviewActions implements vscode.Disposable {
     if (!prompt) return; // Required prompts always exist.
     const text = await this.deps.runner.resolve(sessionId, prompt, { file });
     if (text === undefined) return;
-    await this.deps.sessions.submit(sessionId, text);
+    await this.deps.sessions.submit(sessionId, text, [], { title: prompt.name });
     this.deps.openChat(sessionId);
   }
 

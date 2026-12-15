@@ -10,6 +10,7 @@ import { isReviewPrompt } from '../../src/chat/reviewCommands';
 import {
   findingFingerprint,
   fixFindingsPrompt,
+  fixFindingsTitle,
   fixPrompt,
   parseReview,
   requestedFindings,
@@ -153,6 +154,9 @@ suite('Review findings (#82)', () => {
         '1. [P1] Off by one — math.ts:3-4\n   Use <.\n   Not <=.\n\n' +
         '2. [Nit] Rename s — math.ts:2',
     );
+    // Shown collapsed under a name (#231).
+    assert.equal(fixFindingsTitle(1), 'Fix review finding');
+    assert.equal(fixFindingsTitle(3), 'Fix 3 review findings');
   });
 
   test('a fix request names findings by index and the fingerprint the webview rendered (#164)', () => {

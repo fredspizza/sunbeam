@@ -175,6 +175,11 @@ export function fixPrompt(f: ReviewFinding): string {
     .join('\n');
 }
 
+/** The collapsed message's name (#231) for a fix of `count` review findings. */
+export function fixFindingsTitle(count: number): string {
+  return count === 1 ? 'Fix review finding' : `Fix ${count} review findings`;
+}
+
 /**
  * The prompt for Fix All / Fix Selected (#164): one finding as `fixPrompt`, several as a numbered list with each
  * body indented under its headline.

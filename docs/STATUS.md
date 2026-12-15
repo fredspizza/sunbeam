@@ -67,6 +67,22 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Generated prompts collapsed; tool calls toggle hides them entirely (chat spec §2; #231)
+
+- Chat spec §2 user messages: prompts sent by the slash-command fallback, Sunbeam: Review and Fix (one or several
+  review findings) show collapsed under their name; a click toggles the text. Other sends (typed, a library prompt
+  picked in the composer) are unchanged. The name (`title`) lives on the transcript item and queued prompt; v1 sets
+  it on the local message, v2 on the next new user message the agent reports (by ID for a steer). Replayed history
+  has no name and shows expanded (accepted). Review follow-ups: a v2 steer is named by the message ID its response
+  reports (before or after the message arrives); a v2 prompt's pending name goes only to a user message that is
+  the text sent (a whole message: equal; a first chunk: a start of it, provisionally until the message diverges or
+  the turn's end confirms the ID, which moves the name to the right message). Queued names survive a `/clear`
+  replacement (#178 hand-off). Queued prompts restored to the composer lose
+  their name (documented, not kept: the draft merges them).
+- Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone. Hidden tool calls leave
+  no trace, failed ones included; only pending permission requests stay. A walkthrough's command reveals just its
+  card until the setting changes. `toolGroups.ts` became `toolVisibility.ts`.
+
 ### 2026-12-14 — File cards: no automatic checks outside the session's folders (chat spec §3; #209)
 
 - Chat spec §3 file cards: network locations (`file://host/…`, UNC and `//` paths) are Copy-only link cards; files

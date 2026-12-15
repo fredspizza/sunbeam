@@ -888,6 +888,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
               .map((a) => (isRecord(a) ? text(a['title'], a['name'], a['uri']) : '')),
             ...(images ? { images } : {}),
             ...(t.steered ? { steered: true } : {}),
+            ...(t.title ? { title: t.title } : {}),
           });
         else if (t.role === 'agent') {
           const review = inReview

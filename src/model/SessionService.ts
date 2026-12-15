@@ -346,8 +346,14 @@ export class SessionService {
    * Sends a prompt now when the session is idle, else queues it until the current turn ends (like a CLI
    * agent's type-ahead). Prompts already queued go first, so the order is kept. A settings command typed
    * during a turn (`/model sonnet`) is applied at once as a config change instead, and the turn goes on (#56).
+   * `title`: a generated prompt's name (#231), its message shown collapsed.
    */
-  async submit(sentTo: string, text: string, attachments: PromptAttachment[] = []): Promise<void> {
+  async submit(
+    sentTo: string,
+    text: string,
+    attachments: PromptAttachment[] = [],
+    { title }: { title?: string | undefined } = {},
+  ): Promise<void> {
     const id = this.target(sentTo);
     const node = this.requireTopLevel(id, 'Prompting');
     // #178: a second `/clear` while the first one's replacement starts would replace the new session again.
@@ -359,10 +365,10 @@ export class SessionService {
     }
     if (this.isBusy(node) || node.queuedPrompts.length > 0) {
       if (!attachments.length && (await this.applySettingsCommand(id, text))) return;
-      this.options.store.enqueuePrompt(id, text, attachments);
+      this.options.store.enqueuePrompt(id, text, attachments, title);
       return;
     }
-    await this.prompt(id, text, attachments, { userInput: true });
+    await this.prompt(id, text, attachments, { userInput: true, title });
   }
 
   /**
@@ -404,7 +410,10 @@ export class SessionService {
     const next = store.takeQueuedPrompt(id);
     if (!next) return;
     // `prompt` marks the turn in flight before its first await, so the next change does not send another.
-    void this.prompt(id, next.text, next.attachments, { userInput: true }).catch((err: unknown) => {
+    void this.prompt(id, next.text, next.attachments, {
+      userInput: true,
+      title: next.title,
+    }).catch((err: unknown) => {
       logger.error(`Queued prompt failed for ${id}: ${errorMessage(err)}`);
     });
   }
@@ -1244,12 +1253,13 @@ export class SessionService {
   /**
    * Sends a prompt (attachments: see `promptContent`). `userInput`: the user sent it (typed, queued), so a `/clear`
    * the agent refuses starts a session in this one's place (#178); startup commands and initial prompts never do.
+   * `title`: a generated prompt's name (#231).
    */
   async prompt(
     id: string,
     text: string,
     attachments: PromptAttachment[] = [],
-    options: { userInput?: boolean } = {},
+    options: { userInput?: boolean; title?: string | undefined } = {},
   ): Promise<PromptResult> {
     const node = this.requireTopLevel(id, 'Prompting');
     const connection = this.connectionFor(id);
@@ -1281,11 +1291,15 @@ export class SessionService {
           messageId: `local-${this.runId}-${++this.promptSeq}`,
           text: body,
           ...(blocks.length ? { attachments: blocks } : {}),
+          ...(options.title ? { title: options.title } : {}),
         },
       ]);
-    }
+    } else store.expectTitle(id, options.title, body);
     try {
       const result = await connection.prompt(id, attachments.length ? input : text);
+      // v2: the message ID arrives with the turn's end; name it in case its text did not match (#231).
+      if (connection.protocolVersion !== 1 && options.title && result.messageId)
+        store.nameMessage(id, result.messageId, options.title);
       // v2 turn ends arrive as idle state_updates; v1 ends with the prompt response.
       if (connection.protocolVersion === 1) store.recordTurnEnd(id, result.stopReason);
       return result;
@@ -1305,6 +1319,7 @@ export class SessionService {
       throw err;
     } finally {
       store.setPromptInFlight(id, false);
+      if (connection.protocolVersion !== 1) store.expectTitle(id, undefined);
     }
   }
 
@@ -1403,7 +1418,7 @@ export class SessionService {
   /** #178: queues `prompts` for `id` in order; they are sent as its turns end. */
   enqueuePrompts(id: string, prompts: readonly QueuedPrompt[]): void {
     this.requireTopLevel(id, 'Editing the queue');
-    for (const p of prompts) this.options.store.enqueuePrompt(id, p.text, p.attachments);
+    for (const p of prompts) this.options.store.enqueuePrompt(id, p.text, p.attachments, p.title);
   }
 
   /** Whether `text` is a `/clear` that would start a session in `node`'s place (#178). */
@@ -1438,9 +1453,14 @@ export class SessionService {
    * Sends input into the running turn without cancelling it (#84): `_session/steering` on v1, an immediate
    * `session/prompt` on v2. Falls back to `submit` (send now, or queue) when no turn is running, the agent cannot
    * steer, or the agent finds no turn to steer (`promptRequired`). A settings command is applied at once, as by
-   * `submit`. When steering fails, the prompt is queued instead, with a notice.
+   * `submit`. When steering fails, the prompt is queued instead, with a notice. `title`: as for `submit` (#231).
    */
-  async steer(sentTo: string, text: string, attachments: PromptAttachment[] = []): Promise<void> {
+  async steer(
+    sentTo: string,
+    text: string,
+    attachments: PromptAttachment[] = [],
+    { title }: { title?: string | undefined } = {},
+  ): Promise<void> {
     const id = this.target(sentTo);
     const node = this.requireTopLevel(id, 'Steering');
     // #178: the agent refuses a steered `/clear` too: it waits for the turn's end and then replaces the session.
@@ -1449,7 +1469,7 @@ export class SessionService {
       !node.capabilities?.steering ||
       this.replacesSession(node, text, attachments)
     ) {
-      await this.submit(id, text, attachments);
+      await this.submit(id, text, attachments, { title });
       return;
     }
     if (!attachments.length && (await this.applySettingsCommand(id, text))) return;
@@ -1472,6 +1492,7 @@ export class SessionService {
           text: body,
           ...(blocks.length ? { attachments: blocks } : {}),
           steered: true,
+          ...(title ? { title } : {}),
         },
       ]);
     let outcome: SteerOutcome;
@@ -1488,19 +1509,23 @@ export class SessionService {
           description: errorMessage(err),
         },
       ]);
-      store.enqueuePrompt(id, text, attachments);
+      store.enqueuePrompt(id, text, attachments, title);
       return;
     }
     if (outcome.outcome === 'promptRequired') {
       // The turn ended before the steer arrived: send it as a normal prompt (or queue it behind one).
       if (localId) store.removeMessage(id, localId);
-      await this.submit(id, text, attachments);
+      await this.submit(id, text, attachments, { title });
       return;
     }
     // Only now was the input sent; a queued or resubmitted prompt gets the notice when `prompt` sends it.
     store.apply(id, skippedImagesNotice(skippedImages));
-    // v2 reports the steered input as a `user_message`: tag it by its ID.
-    if (!localId && outcome.messageId) store.markSteered(id, outcome.messageId);
+    // v2 reports the steered input as a `user_message`: tag and name it by its ID (#84, #231), whether it
+    // arrived before the response or comes after it.
+    if (!localId && outcome.messageId) {
+      store.markSteered(id, outcome.messageId);
+      if (title) store.nameMessage(id, outcome.messageId, title);
+    }
   }
 
   /** `session/cancel`: top-level sessions, and subagents that advertise `capabilities.cancel`. */

@@ -1808,7 +1808,7 @@
         "sunbeam.chat.showToolCalls": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show tool calls in the chat as cards. When off, each run of consecutive tool calls is one line: the tool running now, then `N tool calls` when they are done. Failed tool calls are still shown. The chat's header button toggles it."
+          "markdownDescription": "Show tool calls in the chat as cards, each collapsed or expanded. When off, tool calls are hidden without a trace, like walkthroughs and plans; permission requests waiting for an answer are still shown. The chat's header button toggles it."
         },
         "sunbeam.chat.showWalkthroughs": {
           "type": "boolean",

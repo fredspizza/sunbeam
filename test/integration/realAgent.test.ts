@@ -247,7 +247,7 @@ suite('Real agent: Claude Agent (opt-in)', function () {
     assert.equal(node().stopReason, 'end_turn', 'the turn was not cancelled');
   });
 
-  test('hidden tool calls: a running line during the turn, a count per run after it (#81)', async () => {
+  test('hidden tool calls leave no trace, during the turn and after it (#81, #231)', async () => {
     const config = vscode.workspace.getConfiguration('sunbeam');
     await config.update('chat.showToolCalls', false, vscode.ConfigurationTarget.Global);
     try {
@@ -257,9 +257,10 @@ suite('Real agent: Claude Agent (opt-in)', function () {
       api.chat.open(session.id);
       const rendered = () => api.chat.rendered(session.id);
       await waitFor(() => rendered()?.composerEnabled === true, 30_000, 'chat ready');
-      const running = new Set<string>();
+      let shownWhileRunning = 0;
       const watch = setInterval(() => {
-        for (const g of rendered()?.toolGroups ?? []) if (g.running) running.add(g.text);
+        for (const i of rendered()?.items ?? [])
+          if (i.kind === 'tool' && i.hidden === false) shownWhileRunning++;
       }, 10);
       try {
         await api.sessions.prompt(
@@ -272,29 +273,14 @@ suite('Real agent: Claude Agent (opt-in)', function () {
       }
       api.store.flush();
       await waitFor(
-        () =>
-          (rendered()?.toolGroups ?? []).length > 0 &&
-          rendered()!.toolGroups.every((g) => !g.running),
+        () => (rendered()?.items ?? []).filter((i) => i.kind === 'tool').length >= 2,
         10_000,
-        'group lines settled',
+        'tool calls rendered',
       );
-      const r = rendered()!;
-      const tools = r.items.filter((i) => i.kind === 'tool');
+      const tools = rendered()!.items.filter((i) => i.kind === 'tool');
       console.log(`Tool calls: ${tools.map((t) => `${t.status}`).join(', ')}`);
-      console.log(`Running lines seen: ${[...running].join(' | ')}`);
-      console.log(`Group lines: ${r.toolGroups.map((g) => g.text).join(' | ')}`);
-      assert.ok(tools.length >= 2, 'the agent used several tools');
-      assert.ok(running.size > 0, 'a running tool was shown while the turn ran');
-      for (const t of tools) assert.equal(t.hidden, t.status !== 'failed', `${t.status} hidden`);
-      const counted = r.toolGroups.reduce(
-        (n, g) => n + Number(/^(\d+) tool calls?(, \d+ failures?)?$/.exec(g.text)?.[1] ?? NaN),
-        0,
-      );
-      assert.equal(counted, tools.length, 'every tool call is counted in a group line');
-      assert.ok(
-        r.toolGroups.every((g) => g.oneLine),
-        'one line each',
-      );
+      assert.equal(shownWhileRunning, 0, 'no tool card shown while the turn ran');
+      for (const t of tools) assert.equal(t.hidden, true, `${t.status} hidden`);
     } finally {
       await config.update('chat.showToolCalls', undefined, vscode.ConfigurationTarget.Global);
     }

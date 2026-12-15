@@ -1186,7 +1186,21 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
   let el: HTMLElement;
   switch (item.kind) {
     case 'user':
-      el = h('div', { class: 'message user' }, md(ctx, item.text));
+      // A generated prompt (#231) shows collapsed under its name; the summary toggles the text.
+      el = h(
+        'div',
+        { class: 'message user' },
+        item.title
+          ? collapsible(
+              ctx,
+              `${item.id}/prompt`,
+              false,
+              [h('span', { class: 'prompt-title' }, item.title)],
+              [md(ctx, item.text)],
+              'prompt-fold',
+            )
+          : md(ctx, item.text),
+      );
       if (item.steered) {
         el.classList.add('steered');
         el.prepend(

@@ -281,6 +281,8 @@ export type ChatItem = { id: string } &
         /** Attached images (#59). */
         images?: ImageView[] | undefined;
         steered?: boolean | undefined;
+        /** A generated prompt's name (#231): the message shows collapsed under it; a click toggles the text. */
+        title?: string | undefined;
       }
     /** `review`: the answer to a review prompt, split into Markdown and finding cards (#82). */
     | {
@@ -414,7 +416,10 @@ export interface ChatView {
   composer: ChatComposer;
   /** Pending request cards to answer, oldest first (for "scroll to the card"). */
   pendingKeys: string[];
-  /** `sunbeam.chat.showToolCalls` (#81): false folds each run of tool calls into one line. */
+  /**
+   * `sunbeam.chat.showToolCalls` (#81, #231): false hides the tool calls, without a placeholder; permission requests
+   * waiting for an answer stay.
+   */
   showToolCalls: boolean;
   /** `sunbeam.chat.showWalkthroughs` (#120): false hides the walkthrough cards, without a placeholder. */
   showWalkthroughs: boolean;
@@ -432,7 +437,7 @@ export interface RenderedItem {
   text: string;
   /**
    * Tool calls, walkthroughs (#73) and plans (#122): whether the card body is open. Answered elicitations: whether the Q&A is
-   * open (#95).
+   * open (#95). Generated prompts (#231): whether the text is shown.
    */
   expanded?: boolean | undefined;
   /** Tool calls: whether the summary row takes a single line. */
@@ -453,7 +458,7 @@ export interface RenderedItem {
   /** Items drawn as a card: its computed background and border color (#57). */
   cardStyle?: { background: string; borderColor: string } | undefined;
   /**
-   * Tool calls: folded into their group's line (#81). Walkthroughs and plans: hidden by their setting (#120, #122).
+   * Tool calls and answered permission requests: hidden by their setting (#81, #231). Walkthroughs and plans: hidden by their setting (#120, #122).
    */
   hidden?: boolean | undefined;
   /**
@@ -489,29 +494,6 @@ export interface RenderedMarkdown {
   selectionCopy: string;
   /** CSP violations the page reported, as `directive blocked-uri`. */
   cspViolations: string[];
-}
-
-/** A hidden run of tool calls' line (#81, integration tests). */
-export interface RenderedToolGroup {
-  /** The tool running now, or "N tool calls, M failures". */
-  text: string;
-  running: boolean;
-  /** Whether the line is an interactive toggle (`role="button"`); false when the run has no foldable cards. */
-  interactive: boolean;
-  /** Expanded (#118): its run's cards are shown. */
-  expanded: boolean;
-  /** The chevron's direction (#118), or `none` on a non-interactive status line. */
-  chevron: 'down' | 'right' | 'none';
-  /** The line's tooltip text. */
-  tooltip: string;
-  /** How often the line's content was rebuilt; a toggle must not rebuild it (the spinner would restart). */
-  builds: number;
-  /** Takes a single line. */
-  oneLine: boolean;
-  /** The text is cut (with an ellipsis) to fit. */
-  truncated: boolean;
-  /** The id of the item right after the line: the run's first tool call. */
-  before: string;
 }
 
 /** One composer button (#91, integration tests), in row order. */
@@ -804,7 +786,6 @@ export type WebviewMessage =
       /** Header settings as `Label: value` (#37). */
       settings: string[];
       theme: RenderedTheme;
-      toolGroups: RenderedToolGroup[];
       toolToggle?: RenderedHeaderToggle | undefined;
       walkthroughToggle?: RenderedHeaderToggle | undefined;
       planToggle?: RenderedHeaderToggle | undefined;

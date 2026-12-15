@@ -30,7 +30,13 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
 - Theme with VS Code CSS variables and codicons (`@vscode/codicons`). Use `@vscode-elements` or
   equivalent native-looking components if helpful.
 - Render items in order:
-  - User message; agent message (markdown → sanitized HTML, code blocks with copy button; #69: fenced code with a
+  - User message. A generated prompt (#231) shows collapsed under its name, with a ▸/▾ toggle: the library prompt
+    the slash-command fallback sent (#223), the review prompt of Sunbeam: Review, and a fix of review findings
+    ("Fix review finding", "Fix N review findings"; #164). Its attachments and images stay visible. The name is kept
+    in the transcript cache; a prompt the agent replays (`session/load`) shows expanded, as typed. Jumping to the
+    message (search) opens it. Queued generated prompts handed back to the composer (cancel, disconnect) become
+    plain draft text and lose their name: sent again, they show expanded.
+  - Agent message (markdown → sanitized HTML, code blocks with copy button; #69: fenced code with a
     known language tag is syntax-highlighted, LaTeX renders as MathML, Mermaid fences render as diagrams, each
     with the source on copy);
     thought (collapsed "Thinking…" block).
@@ -58,22 +64,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     between is credited to the command; when another command ran in the same repository or folder at the same time,
     the card adds "may include changes from another command". The files join Modified Files (source `shell`) and the
     turn's walkthrough.
-  - Hidden tool calls (#81): with `sunbeam.chat.showToolCalls` off, each run of consecutive tool calls and
-    permission requests (#162; any other item ends a run, except walkthroughs and plan cards hidden by their
-    toggle, #122) is one line before the run instead of its cards. While a tool call runs, the line shows its
-    title, cut to fit with an ellipsis, and the next one replaces it; a permission request waiting for an answer
-    with no tool call under way shows its title instead, with a shield icon and no spinner. When none runs, the
-    line shows the counts: "5 tool calls, 2 permissions, 1 failure" ("1 tool call", "1 permission", "2 failures";
-    parts that are zero are left out). Failed tool calls and pending permission requests keep their card; answered
-    permission requests (any outcome) fold like tool calls. The setting applies at once to the whole history of
-    every open chat.
-  - Expandable tool call groups (#118): each group line is a toggle with a chevron (▸ collapsed, ▾ expanded),
-    focusable, Enter (keydown) and Space (keyup) toggle it once as on a native button, `aria-expanded` set.
-    Expanded, the run's cards show under it in order, each compact (collapsed) and individually openable; a failed
-    card then shows inside the run instead of on its own. A running group can be expanded; new tool calls join it
-    live. Groups start collapsed; their state is kept like a card's open state (across re-renders while the chat is
-    open, reset when it is reopened). Revealing a tool card of a collapsed group (walkthrough command, search) opens
-    the group and scrolls to the card.
+  - Hidden tool calls (#81, #231): with `sunbeam.chat.showToolCalls` off, tool calls leave no trace, like hidden
+    walkthroughs and plans: no line or count in their place, failed and running ones included. Answered permission
+    requests (any outcome, #162) hide with them; a permission request waiting for an answer keeps its card. Shown,
+    each card is collapsed or expanded as the user left it. The setting applies at once to the whole history of
+    every open chat. Revealing a hidden tool card (walkthrough command, search) shows that card only, until the
+    setting changes.
   - Plan snapshot cards when plans change (collapsed by default; latest expanded). Hidden with the plan toggle (#122).
   - `session_message` items: "↘ from \<sender title>" / "↗ to \<recipient title>" with a link to the
     other session's chat; subagent announcements: "Started subagent \<title>" with link.

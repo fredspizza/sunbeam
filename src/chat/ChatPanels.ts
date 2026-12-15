@@ -35,6 +35,7 @@ import {
 import {
   findingFingerprint,
   fixFindingsPrompt,
+  fixFindingsTitle,
   fixPrompt,
   requestedFindings,
 } from './reviewFindings';
@@ -67,7 +68,6 @@ import {
   type RenderedScroll,
   type RenderedSuggestions,
   type RenderedTheme,
-  type RenderedToolGroup,
   type RenderedButton,
   type TestFile,
   type RenderedHeaderToggle,
@@ -198,7 +198,7 @@ export interface ChatPanelDeps {
   slashFallback?(
     sessionId: string,
     text: string,
-  ): Promise<{ text: string } | 'cancelled' | undefined>;
+  ): Promise<{ text: string; title?: string | undefined } | 'cancelled' | undefined>;
   /** Cancels a temporary session's run (#134), by run id: the card's Cancel. */
   cancelTemporary?(runId: string): Promise<void>;
   /** Integration tests: webviews report what they render and accept `test*` messages. */
@@ -244,8 +244,7 @@ export interface RenderedChat {
   /** Header settings as `Label: value` (#37). */
   settings: string[];
   theme: RenderedTheme;
-  /** Hidden tool calls' lines and the header toggle (#81). */
-  toolGroups: RenderedToolGroup[];
+  /** The header's tool calls toggle (#81, #231). */
   toolToggle?: RenderedHeaderToggle | undefined;
   /** The header's walkthrough toggle (#120). */
   walkthroughToggle?: RenderedHeaderToggle | undefined;
@@ -585,26 +584,28 @@ class ChatPanel implements vscode.Disposable {
     await this.sendInOrder(this.sessionId, async () => {
       // A Prompt Library prompt picked with `//` is already resolved: its text is sent as it is (#223).
       const resolved =
-        options.fallback === false ? text : await this.resolveFallback(text, attachments);
+        options.fallback === false ? { text } : await this.resolveFallback(text, attachments);
       if (resolved === undefined) return undefined;
+      // A fallback prompt shows collapsed under its name (#231).
+      const opts = { title: resolved.title };
       return {
         done: steer
-          ? this.deps.sessions.steer(this.sessionId, resolved, attachments)
-          : this.deps.sessions.submit(this.sessionId, resolved, attachments),
+          ? this.deps.sessions.steer(this.sessionId, resolved.text, attachments, opts)
+          : this.deps.sessions.submit(this.sessionId, resolved.text, attachments, opts),
       };
     });
   }
 
   /**
-   * The text to send for `text` (#223): the library prompt's for an unadvertised slash command, else `text`;
-   * undefined when the prompt's question was cancelled, and the command and its attachments are given back.
+   * The text to send for `text` (#223): the library prompt's for an unadvertised slash command, with its name
+   * (#231), else `text`; undefined when the prompt's question was cancelled, and the command and its attachments are given back.
    */
   private async resolveFallback(
     text: string,
     attachments: PromptAttachment[],
-  ): Promise<string | undefined> {
+  ): Promise<{ text: string; title?: string | undefined } | undefined> {
     const fallback = await this.deps.slashFallback?.(this.sessionId, text);
-    if (fallback !== 'cancelled') return fallback?.text ?? text;
+    if (fallback !== 'cancelled') return fallback ?? { text };
     this.restoreDraft(text, attachments);
     return undefined;
   }
@@ -791,7 +792,9 @@ class ChatPanel implements vscode.Disposable {
           node?.kind === 'session' && reviewFinding(this.ctx, node, msg.itemId, msg.index);
         // Only the finding the user saw: the answer may have changed under the card (#164).
         if (found && findingFingerprint(found.finding) === msg.key)
-          await deps.sessions.submit(this.sessionId, fixPrompt(found.finding));
+          await deps.sessions.submit(this.sessionId, fixPrompt(found.finding), [], {
+            title: fixFindingsTitle(1),
+          });
         return;
       }
       case 'fixFindings': {
@@ -804,7 +807,10 @@ class ChatPanel implements vscode.Disposable {
         // Answered before the prompt runs (submit lasts the whole turn): the webview keeps its selection
         // unless the findings were handed to the session.
         this.post({ type: 'findingsSent', itemId: msg.itemId, sent: findings !== undefined });
-        if (findings) await deps.sessions.submit(this.sessionId, fixFindingsPrompt(findings));
+        if (findings)
+          await deps.sessions.submit(this.sessionId, fixFindingsPrompt(findings), [], {
+            title: fixFindingsTitle(findings.length),
+          });
         return;
       }
       case 'applySetting':
@@ -1386,10 +1392,11 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
         return undefined;
       }
       const resolved = fallback?.text ?? text;
+      const opts = { title: fallback?.title };
       return {
         done: steer
-          ? this.deps.sessions.steer(sessionId, resolved, [])
-          : this.deps.sessions.submit(sessionId, resolved, []),
+          ? this.deps.sessions.steer(sessionId, resolved, [], opts)
+          : this.deps.sessions.submit(sessionId, resolved, [], opts),
       };
     });
   }

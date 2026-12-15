@@ -8,7 +8,6 @@ import {
   type RenderedScroll,
   type RenderedSuggestions,
   type RenderedTheme,
-  type RenderedToolGroup,
   type RenderedButton,
   type FileCardAction,
   type RenderedHeaderToggle,
@@ -219,9 +218,6 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
             scroll: parseScroll(m['scroll']),
             settings: Array.isArray(m['settings']) ? m['settings'].map(String) : [],
             theme: parseTheme(m['theme']),
-            toolGroups: Array.isArray(m['toolGroups'])
-              ? (m['toolGroups'] as RenderedToolGroup[])
-              : [],
             toolToggle: parseHeaderToggle(m['toolToggle']),
             walkthroughToggle: parseHeaderToggle(m['walkthroughToggle']),
             planToggle: parseHeaderToggle(m['planToggle']),
