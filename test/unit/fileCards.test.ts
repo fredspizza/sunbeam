@@ -24,6 +24,7 @@ import { createV1Adapter } from '../../src/model/adapters/adapters';
 import { lastReply } from '../../src/model/TemporarySessions';
 import { ImageRegistry } from '../../src/chat/imageRegistry';
 import { parseWebviewMessage } from '../../src/chat/webviewMessages';
+import { type FileCardView } from '../../src/chat/webview/protocol';
 import {
   blocksPlainText,
   blocksText,
@@ -363,10 +364,80 @@ suite('File cards (#187)', () => {
     assert.equal(files.caption, 'The report');
     assert.equal(files.files[0]?.detail, 'out/report.md');
     assert.equal(chatImageKeys(items).length, 1, "the tool card's image thumbnail");
-    assert.equal(fileCardSource(ctx, node, tool.id, 1)?.source.kind, 'file');
-    assert.deepEqual(fileCardSource(ctx, node, files.id, 0)?.roots, ['/repo']);
-    assert.equal(fileCardSource(ctx, node, files.id, 1), undefined);
-    assert.equal(fileCardSource(ctx, node, 'nope', 0), undefined);
+    const report = 'file:/repo/out/report.md';
+    assert.equal(cards[1]?.ref, report);
+    const found = fileCardSource(ctx, node, tool.id, 1, report);
+    assert.ok(found && found !== 'changed');
+    assert.equal(found.source.kind, 'file');
+    assert.equal(found.confirmKey, `${tool.id}/${report}`);
+    const sent = fileCardSource(ctx, node, files.id, 0, report);
+    assert.ok(sent && sent !== 'changed');
+    assert.deepEqual(sent.roots, ['/repo']);
+    assert.equal(fileCardSource(ctx, node, tool.id, 1, 'file:/repo/other.md'), 'changed');
+    assert.equal(
+      fileCardSource(ctx, node, tool.id, 1, '/repo/out/report.md'),
+      'changed',
+      'kind is part of it',
+    );
+    assert.equal(
+      fileCardSource(ctx, node, files.id, 1, report),
+      'changed',
+      'no such card in the item',
+    );
+    assert.equal(fileCardSource(ctx, node, 'nope', 0, report), undefined, 'no such item');
+  });
+
+  test('a yes to an outside file is kept per item and path, not per card position (#210)', () => {
+    const store = newStore();
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts({}),
+    };
+    const link = (file: string) => ({
+      type: 'content',
+      content: { type: 'resource_link', uri: pathToFileURL(file).href, name: path.basename(file) },
+    });
+    const call = (file: string, replace: boolean) => ({
+      type: 'ToolCallUpsert' as const,
+      toolCallId: 'c1',
+      replace,
+      patch: { title: 'read', status: 'completed' as const, content: [link(file)], locations: [] },
+    });
+    store.apply('s', [call('/outside/a.txt', true)]);
+    const card = () => {
+      const tool = chatItems(ctx, store.get('s')!).find((i) => i.kind === 'tool');
+      assert.ok(tool?.kind === 'tool');
+      const c = tool.blocks.flatMap((b) => (b.type === 'file' ? [b.card] : []))[0];
+      assert.ok(c);
+      return { id: tool.id, card: c };
+    };
+    // The user agrees to open card 0, as the panel remembers it.
+    const shown = card();
+    assert.equal(shown.card.outside, true);
+    const confirmed = new Set<string>();
+    const first = fileCardSource(ctx, store.get('s')!, shown.id, 0, shown.card.ref);
+    assert.ok(first && first !== 'changed');
+    confirmed.add(first.confirmKey);
+    // The agent replaces the content: card 0 now points to another outside file.
+    store.apply('s', [call('/outside/b.txt', false)]);
+    assert.equal(
+      fileCardSource(ctx, store.get('s')!, shown.id, 0, shown.card.ref),
+      'changed',
+      'a click sent for the old card is refused',
+    );
+    const replaced = card();
+    assert.equal(replaced.id, shown.id, 'same item');
+    const second = fileCardSource(ctx, store.get('s')!, replaced.id, 0, replaced.card.ref);
+    assert.ok(second && second !== 'changed');
+    assert.equal(second.source.kind === 'file' && second.source.path, '/outside/b.txt');
+    assert.equal(confirmed.has(second.confirmKey), false, 'opening the new file asks again');
+    // Back to the first file: the yes still holds.
+    store.apply('s', [call('/outside/a.txt', false)]);
+    const back = fileCardSource(ctx, store.get('s')!, shown.id, 0, shown.card.ref);
+    assert.ok(back && back !== 'changed');
+    assert.equal(confirmed.has(back.confirmKey), true);
   });
 
   test('send_file items survive a history replay, back after their tool call', () => {
@@ -396,20 +467,80 @@ suite('File cards (#187)', () => {
     );
   });
 
+  test('a replaced embedded file with the same name is refused; a removed card is reported (#210)', () => {
+    const store = newStore();
+    const ctx: ChatContext = {
+      store,
+      harnessDisplayName: () => 'Mock',
+      images: new ImageRegistry(),
+      fileFacts: facts({}),
+    };
+    const embedded = (text: string) => ({
+      type: 'content',
+      content: {
+        type: 'resource',
+        resource: { uri: 'file:///tmp/report.md', mimeType: 'text/markdown', text },
+      },
+    });
+    const call = (content: unknown[], replace: boolean) => ({
+      type: 'ToolCallUpsert' as const,
+      toolCallId: 'c1',
+      replace,
+      patch: { title: 'write', status: 'completed' as const, content, locations: [] },
+    });
+    const firstCard = (): { id: string; card: FileCardView | undefined } => {
+      const tool = chatItems(ctx, store.get('s')!).find((i) => i.kind === 'tool');
+      assert.ok(tool?.kind === 'tool');
+      const card = tool.blocks.flatMap((b) => (b.type === 'file' ? [b.card] : []))[0];
+      return { id: tool.id, card };
+    };
+    store.apply('s', [call([embedded('# One')], true)]);
+    const shown = firstCard();
+    assert.ok(shown.card);
+    assert.equal(shown.card.name, 'report.md');
+    const before = fileCardSource(ctx, store.get('s')!, shown.id, 0, shown.card.ref);
+    assert.ok(before && before !== 'changed');
+    assert.equal(before.source.kind === 'embedded' && before.source.text, '# One');
+    // Same name, other content: a click on the card that was shown is refused.
+    store.apply('s', [call([embedded('# Two')], false)]);
+    const replaced = firstCard();
+    assert.ok(replaced.card);
+    assert.equal(replaced.card.name, 'report.md');
+    assert.notEqual(replaced.card.ref, shown.card.ref);
+    assert.equal(fileCardSource(ctx, store.get('s')!, shown.id, 0, shown.card.ref), 'changed');
+    const after = fileCardSource(ctx, store.get('s')!, replaced.id, 0, replaced.card.ref);
+    assert.ok(after && after !== 'changed');
+    assert.equal(after.source.kind === 'embedded' && after.source.text, '# Two');
+    // The same content again resolves to the same reference.
+    assert.equal(firstCard().card?.ref, replaced.card.ref);
+    // An update that removes the card: the click is reported as changed, not dropped silently.
+    store.apply('s', [call([], false)]);
+    assert.equal(firstCard().card, undefined);
+    assert.equal(fileCardSource(ctx, store.get('s')!, shown.id, 0, replaced.card.ref), 'changed');
+  });
+
   test('webview fileAction messages are validated', () => {
     assert.deepEqual(
-      parseWebviewMessage({ type: 'fileAction', itemId: 'i1', index: 0, action: 'saveAs' }),
+      parseWebviewMessage({
+        type: 'fileAction',
+        itemId: 'i1',
+        index: 0,
+        ref: '/a',
+        action: 'saveAs',
+      }),
       {
         type: 'fileAction',
         itemId: 'i1',
         index: 0,
+        ref: '/a',
         action: 'saveAs',
       },
     );
     for (const bad of [
-      { type: 'fileAction', itemId: 'i1', index: 0, action: 'delete' },
-      { type: 'fileAction', itemId: 'i1', index: 0.5, action: 'open' },
-      { type: 'fileAction', index: 0, action: 'open' },
+      { type: 'fileAction', itemId: 'i1', index: 0, ref: '/a', action: 'delete' },
+      { type: 'fileAction', itemId: 'i1', index: 0.5, ref: '/a', action: 'open' },
+      { type: 'fileAction', index: 0, ref: '/a', action: 'open' },
+      { type: 'fileAction', itemId: 'i1', index: 0, action: 'open' },
     ])
       assert.equal(parseWebviewMessage(bad), undefined);
   });

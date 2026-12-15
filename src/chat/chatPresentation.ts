@@ -44,6 +44,7 @@ import {
   DEFAULT_INLINE_LIMIT_MB,
   fileCard,
   fileSource,
+  fileSourceRef,
   isFileBlock,
   type FileFacts,
   type FileSource,
@@ -256,13 +257,19 @@ function sentFileBlocks(files: unknown): FileSource[] {
 /**
  * The file behind card `index` of chat item `itemId` (#187), for its actions, with the session's roots. The webview
  * is untrusted: callers re-check paths against the roots before reading or opening them.
+ *
+ * `ref` is what the card showed (`fileSourceRef`, #210): `'changed'` if the card now resolves to something else or is
+ * gone (a `tool_call_update` or message update replaced or removed it after it was shown); undefined if the item is
+ * gone. `confirmKey` remembers a yes to opening a file outside the session's folders: per item and path, so a
+ * replaced card asks again.
  */
 export function fileCardSource(
   ctx: ChatContext,
   node: SessionNode,
   itemId: string,
   index: number,
-): { source: FileSource; roots: string[] } | undefined {
+  ref: string,
+): { source: FileSource; roots: string[]; confirmKey: string } | 'changed' | undefined {
   const roots = rootList(ctx.store.effectiveRoots(node.id));
   for (const t of node.transcript) {
     if (idOf(t) !== itemId) continue;
@@ -274,7 +281,10 @@ export function fileCardSource(
       sources = tc ? toolFileBlocks(tc) : [];
     }
     const source = sources[index];
-    return source ? { source, roots } : undefined;
+    // The item is still there but the card is gone: an update removed it after it was shown.
+    if (!source) return 'changed';
+    const now = fileSourceRef(source);
+    return now === ref ? { source, roots, confirmKey: `${itemId}/${now}` } : 'changed';
   }
   return undefined;
 }

@@ -311,10 +311,49 @@ function pathDetail(file: string, roots: readonly string[]): string {
   return file;
 }
 
+/** Content hashes of embedded blocks that carry their ACP block (images, image blobs), so a re-render does not rehash. */
+const embeddedHashes = new WeakMap<object, string>();
+
+/** A short hash of embedded content and its type (#210); the same for content that was not kept. */
+function embeddedHash(source: Extract<FileSource, { kind: 'embedded' }>): string {
+  const cached = source.block && embeddedHashes.get(source.block);
+  if (cached) return cached;
+  const content =
+    source.text !== undefined
+      ? `t:${source.text}`
+      : source.data !== undefined
+        ? `d:${source.data}`
+        : '-';
+  const hash = createHash('sha256')
+    .update(`${source.mimeType ?? ''}\0${content}`)
+    .digest('hex')
+    .slice(0, 16);
+  if (source.block) embeddedHashes.set(source.block, hash);
+  return hash;
+}
+
+/**
+ * What a card shows of its source (#210): its kind and the path of a local file, the URI of a link, or the name and a
+ * content hash of embedded content. The webview sends it back with an action, so the host can refuse one whose card
+ * now resolves to something else (another file, or other content under the same name).
+ */
+export function fileSourceRef(source: FileSource): string {
+  switch (source.kind) {
+    case 'file':
+      return `file:${source.path}`;
+    case 'remote':
+    case 'link':
+      return `${source.kind}:${source.uri}`;
+    case 'embedded':
+      return `embedded:${embeddedHash(source)}:${source.name}`;
+  }
+}
+
 /** The card for a file block (#187); `index` is its position among its item's cards. */
 export function fileCard(ctx: FileCardContext, source: FileSource, index: number): FileCardView {
   const base = {
     index,
+    ref: fileSourceRef(source),
     name: source.name,
     source: source.kind,
     icon: iconFor(source),
