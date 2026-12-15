@@ -78,8 +78,8 @@ suite('Manage Presets (integration, #237)', function () {
               id: 'rc',
               label: 'RC',
               startupCommands: [
-                '/hello',
                 { text: '/remote-control laptop', rerunOnReconnect: false },
+                'First line\nsecond line',
               ],
             },
           ],
@@ -166,13 +166,13 @@ suite('Manage Presets (integration, #237)', function () {
     type('[data-form="mock-presets/keep"] input[name="label"]', 'Kept');
     click('[data-form="mock-presets/keep"] button[data-action="add-command"]');
     type(
-      '[data-form="mock-presets/keep"] .command-row input[name="command"]',
+      '[data-form="mock-presets/keep"] .command-row textarea[name="command"]',
       `/login ghp_${'a'.repeat(36)}`,
     );
     click('[data-form="mock-presets/keep"] button[data-action="save"]');
     await until((x) => x.error.includes('secret'), 'secret refused');
     assert.equal(userPresets('mock-presets').find((p) => p.id === 'keep')?.label, 'Keep');
-    type('[data-form="mock-presets/keep"] .command-row input[name="command"]', '/hello');
+    type('[data-form="mock-presets/keep"] .command-row textarea[name="command"]', '/hello');
     click('[data-form="mock-presets/keep"] button[data-action="save"]');
     await waitFor(
       () => userPresets('mock-presets').find((p) => p.id === 'keep')?.label === 'Kept',
@@ -274,7 +274,7 @@ suite('Manage Presets (integration, #237)', function () {
     api.sessionsPanel.newSessionForms.dispose();
   });
 
-  test('review fixes: Remote Control kept as written, stale harness default cleared, delete of a changed preset refused', async () => {
+  test('review fixes: Remote Control in place, multi-line commands, edit conflicts, one save per double click, stale harness default, changed preset not deleted', async () => {
     type RawCommand = string | { text: string; rerunOnReconnect?: boolean };
     const commands = () =>
       (
@@ -291,7 +291,11 @@ suite('Manage Presets (integration, #237)', function () {
       10_000,
       'renamed',
     );
-    assert.deepEqual(commands(), ['/hello', '/remote-control laptop']);
+    assert.deepEqual(
+      commands(),
+      ['/remote-control laptop', 'First line\nsecond line'],
+      'Remote Control as written and where it was; line breaks kept',
+    );
     // Clearing the box removes it.
     await until((x) => !x.editing, 'form closed');
     click('[data-row="mock-presets/rc"] button[data-action="edit"]');
@@ -299,7 +303,46 @@ suite('Manage Presets (integration, #237)', function () {
     type('[data-form="mock-presets/rc"] input[name="remoteControl"]', 'false');
     click('[data-form="mock-presets/rc"] button[data-action="save"]');
     await waitFor(() => commands()?.length === 1, 10_000, 'Remote Control removed');
-    assert.deepEqual(commands(), ['/hello']);
+    assert.deepEqual(commands(), ['First line\nsecond line']);
+
+    // The preset changes elsewhere while its form is open: Save refuses instead of overwriting it.
+    await until((x) => !x.editing, 'form closed after the second save');
+    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
+    await until((x) => x.editing === 'mock-presets/rc', 'edit form, third time');
+    const list =
+      config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+    await config().update(
+      'harnesses',
+      list.map((h) =>
+        h.id === 'mock-presets'
+          ? {
+              ...h,
+              presets: h.presets?.map((p) => (p.id === 'rc' ? { ...p, label: 'Elsewhere' } : p)),
+            }
+          : h,
+      ),
+      vscode.ConfigurationTarget.Global,
+    );
+    type('[data-form="mock-presets/rc"] input[name="label"]', 'Mine');
+    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await until((x) => x.error.includes('changed elsewhere'), 'conflict refused');
+    assert.equal(userPresets('mock-presets').find((p) => p.id === 'rc')?.label, 'Elsewhere');
+    click('[data-form="mock-presets/rc"] button[data-action="cancel-edit"]');
+    await until((x) => !x.editing, 'cancelled');
+
+    // A double click on Save saves one new preset.
+    click('[data-harness="mock-other"] button[data-action="add"]');
+    await until((x) => x.editing === 'mock-other/+new', 'new form');
+    type('[data-form="mock-other/+new"] input[name="label"]', 'Twice');
+    click('[data-form="mock-other/+new"] button[data-action="save"]');
+    click('[data-form="mock-other/+new"] button[data-action="save"]');
+    await waitFor(
+      () => userPresets('mock-other').some((p) => p.label === 'Twice'),
+      10_000,
+      'saved',
+    );
+    await until((x) => !x.editing, 'form closed after saving');
+    assert.equal(userPresets('mock-other').filter((p) => p.label === 'Twice').length, 1);
 
     // A harness default that points to a deleted preset: the defaults row is not marked, so it can be chosen.
     await config().update(

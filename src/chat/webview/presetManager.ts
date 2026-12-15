@@ -114,6 +114,7 @@ interface OpenForm {
   root: HTMLElement;
   settings: HTMLElement;
   errorLine: HTMLElement;
+  save: HTMLButtonElement;
   /** Settings the user picked (config id → value). */
   edited: Record<string, string>;
   /** The fields shown, by config id → value; null while the harness has no probe result. */
@@ -125,19 +126,45 @@ let requests = 0;
 
 const formKey = (harness: string, preset: string | undefined) => `${harness}/${preset ?? NEW}`;
 
-function commandRow(text: string, rerun: boolean, list: HTMLElement): HTMLElement {
-  const el = h('div', { class: 'env-row command-row' });
-  const field = input('command', text, '/command or prompt');
-  field.classList.add('command-text');
+/**
+ * One startup command. A textarea, so multi-line prompts keep their line breaks. A Remote Control command is shown
+ * in its place but locked: the Remote Control checkbox decides about it.
+ */
+function commandRow(
+  text: string,
+  rerun: boolean,
+  list: HTMLElement,
+  remoteControl = false,
+): HTMLElement {
+  const el = h('div', {
+    class: `env-row command-row${remoteControl ? ' remote-control' : ''}`,
+    ...(remoteControl ? { 'data-remote-control': '' } : {}),
+  });
+  const field = h('textarea', {
+    class: 'field-input mono command-text',
+    name: 'command',
+    rows: String(Math.min(6, Math.max(1, text.split('\n').length))),
+    placeholder: '/command or prompt',
+    'aria-label': 'command',
+    spellcheck: 'false',
+  });
+  field.value = text;
   const again = checkbox('rerun', 'Again on reconnect', rerun);
-  el.append(
-    field,
-    again,
-    iconButton('close', 'Remove this command', 'remove-command', () => {
-      el.remove();
-      scheduleReport();
-    }),
-  );
+  if (remoteControl) {
+    field.readOnly = true;
+    field.title = 'Remote Control: use the Remote Control checkbox';
+    const box = again.querySelector('input');
+    if (box) box.disabled = true;
+    el.append(field, again);
+  } else
+    el.append(
+      field,
+      again,
+      iconButton('close', 'Remove this command', 'remove-command', () => {
+        el.remove();
+        scheduleReport();
+      }),
+    );
   list.append(el);
   return el;
 }
@@ -210,9 +237,10 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     );
   } else settings.append(h('div', { class: 'muted' }, 'Loading…'));
   const commands = h('div', { class: 'env-list' });
-  for (const c of preset?.commands ?? []) commandRow(c.text, c.rerunOnReconnect, commands);
+  for (const c of preset?.commands ?? [])
+    commandRow(c.text, c.rerunOnReconnect, commands, c.remoteControl === true);
   const addCommand = button('Add Command', 'Add a startup command', 'add-command', () => {
-    commandRow('', false, commands).querySelector('input')?.focus();
+    commandRow('', false, commands).querySelector('textarea')?.focus();
     scheduleReport();
   });
   const remote = checkbox('remoteControl', 'Start Remote Control', preset?.remoteControl ?? false);
@@ -224,11 +252,29 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     // A choice whose fields reply has not come back yet still counts.
     settings: form.fields ? { ...form.fields, ...form.edited } : null,
     commands: [...commands.querySelectorAll('.command-row')].map((r) => ({
-      text: r.querySelector<HTMLInputElement>('.command-text')?.value ?? '',
+      text: r.querySelector<HTMLTextAreaElement>('.command-text')?.value ?? '',
       rerunOnReconnect: r.querySelector<HTMLInputElement>('input[name="rerun"]')?.checked === true,
     })),
     remoteControl: remote.querySelector('input')?.checked === true,
   });
+  // Disabled from the click until the host answers (saved or an error), so a double click saves once.
+  const save = button(
+    'Save',
+    'Save to your user settings',
+    'save',
+    () => {
+      if (save.disabled) return;
+      save.disabled = true;
+      post({
+        type: 'save',
+        form: key,
+        harness: harness.id,
+        ...(preset ? { preset: preset.id, version: preset.version } : {}),
+        values: read(),
+      });
+    },
+    'primary',
+  );
   const root = h(
     'div',
     { class: 'edit-form', 'data-form': key },
@@ -263,21 +309,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
       'div',
       { class: 'form-buttons' },
       button('Cancel', 'Close the form without saving', 'cancel-edit', closeForm),
-      button(
-        'Save',
-        'Save to your user settings',
-        'save',
-        () => {
-          post({
-            type: 'save',
-            form: key,
-            harness: harness.id,
-            ...(preset ? { preset: preset.id } : {}),
-            values: read(),
-          });
-        },
-        'primary',
-      ),
+      save,
     ),
   );
   const form: OpenForm = {
@@ -287,6 +319,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     root,
     settings,
     errorLine,
+    save,
     edited: {},
     fields: null,
     request: 0,
@@ -311,6 +344,7 @@ function closeForm(): void {
 
 function showFormError(message: string): void {
   if (!openForm) return;
+  openForm.save.disabled = false;
   openForm.errorLine.textContent = message;
   openForm.errorLine.hidden = !message;
   scheduleReport();

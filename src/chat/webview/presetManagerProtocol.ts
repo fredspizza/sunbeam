@@ -25,11 +25,13 @@ export interface PresetRow {
   isReview: boolean;
   /** The config options as stored (shown read-only while the harness has no probe result). */
   configOptions: { configId: string; value: string }[];
-  /** Startup commands, without the Remote Control command. */
-  commands: { text: string; rerunOnReconnect: boolean }[];
+  /** Startup commands in order; the Remote Control command is marked (the form locks it to the checkbox). */
+  commands: { text: string; rerunOnReconnect: boolean; remoteControl?: boolean | undefined }[];
   remoteControl: boolean;
   /** `_meta` as JSON; kept as it is on save. */
   meta?: string | undefined;
+  /** The user settings entry as the panel showed it (JSON; empty when none): a save refuses when it changed since. */
+  version: string;
 }
 
 interface PresetModelGroup {
@@ -114,8 +116,15 @@ export type PresetsWebviewMessage =
       preset?: string | undefined;
       edited: Record<string, string>;
     }
-  /** `preset` undefined: a new preset of `harness`. */
-  | { type: 'save'; form: string; harness: string; preset?: string | undefined; values: PresetForm }
+  /** `preset` undefined: a new preset of `harness`; `version`: the row's `version` when the form opened. */
+  | {
+      type: 'save';
+      form: string;
+      harness: string;
+      preset?: string | undefined;
+      version?: string | undefined;
+      values: PresetForm;
+    }
   | { type: 'remove'; harness: string; preset: string }
   /** `ref` undefined: no global default. */
   | { type: 'setDefault'; ref?: PresetRefMessage | undefined }

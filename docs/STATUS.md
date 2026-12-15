@@ -624,6 +624,12 @@ raw `_meta` is editable; settings are read-only until the harness probe has a re
   yet; the defaults row's harness-default mark comes from the host, so a stale `harnessDefaultPresets` entry can be
   cleared; Delete refuses when the preset changed while the confirmation was open; a fields request without a probe
   result is answered with a note (the config options are kept).
+- **Second review round:** startup commands are multi-line text fields (multi-line prompts keep their line breaks);
+  the Remote Control command is listed in its place (locked to the checkbox), so a save keeps the order; Save sends
+  the row's `version` (the user entry as JSON) and the host refuses when the preset changed since the form opened;
+  Save is disabled until the host answers; a starred "Harness defaults only" row opens New Session with the
+  defaults, not the harness's default preset; a `preset` given but not a non-blank string makes a designation
+  invalid (warned, skipped).
 - **Tests:** unit `managePresets.test.ts` (grouping, remove, designations and fallbacks), `newSessionForm.test.ts`
   (the default and harness default presets selected on open, fallbacks, prefill), `temporarySessions.test.ts`
   (review presets first); integration `presetManager.test.ts` (menu entry, add with probed settings, edit keeping

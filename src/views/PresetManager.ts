@@ -139,8 +139,9 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
     }
     case 'save': {
       const values = parseForm(m['values']);
+      const version = isString(m['version']) ? m['version'] : undefined;
       return isString(m['form']) && isString(harness) && values
-        ? { type: 'save', form: m['form'], harness, preset, values }
+        ? { type: 'save', form: m['form'], harness, preset, version, values }
         : undefined;
     }
     case 'remove':
@@ -360,6 +361,7 @@ export class PresetManager implements vscode.Disposable {
     preset: StartPreset,
     own: ReadonlySet<string>,
     d: PresetDesignations,
+    version: string,
   ): PresetRow {
     const command = def.remoteControlCommand;
     const ref = { harness: def.id, preset: preset.id };
@@ -377,11 +379,14 @@ export class PresetManager implements vscode.Disposable {
         configId: o.configId,
         value: String(o.value),
       })),
-      commands: preset.startupCommands.filter(
-        (c) => !command || !hasRemoteControl({ configOptions: [], startupCommands: [c] }, command),
+      commands: preset.startupCommands.map((c) =>
+        command && hasRemoteControl({ configOptions: [], startupCommands: [c] }, command)
+          ? { ...c, remoteControl: true }
+          : c,
       ),
       remoteControl: !!command && hasRemoteControl(preset, command),
       ...(preset.meta ? { meta: JSON.stringify(preset.meta, null, 2) } : {}),
+      version,
     };
   }
 
@@ -428,7 +433,9 @@ export class PresetManager implements vscode.Disposable {
         groups: groups.map((g) => ({
           model: g.model ?? '',
           label: g.label,
-          presets: g.presets.map((p) => this.row(def, p, own, d)),
+          presets: g.presets.map((p) =>
+            this.row(def, p, own, d, this.userPresetJson(list, def.id, p.id)),
+          ),
         })),
       };
     });
@@ -596,6 +603,14 @@ export class PresetManager implements vscode.Disposable {
           msg.preset === undefined ? undefined : presets.find((p) => p.id === msg.preset);
         if (msg.preset !== undefined && !existing)
           throw new Refusal('That preset no longer exists.');
+        // The form keeps what it was opened with: a preset changed elsewhere since then is not overwritten.
+        if (
+          msg.preset !== undefined &&
+          this.userPresetJson(list, def.id, msg.preset) !== (msg.version ?? '')
+        )
+          throw new Refusal(
+            'This preset changed elsewhere since you opened it, so nothing was saved. Cancel and edit it again.',
+          );
         const own = userPresets(list, def.id);
         const taken = new Set([
           ...presets.map((p) => p.id),
@@ -657,21 +672,16 @@ export class PresetManager implements vscode.Disposable {
       .map((c) => ({ text: c.text.trim(), rerunOnReconnect: c.rerunOnReconnect }))
       .filter((c) => c.text);
     if (command) {
-      const isRemoteControl = (c: { text: string; rerunOnReconnect: boolean }) =>
-        hasRemoteControl({ configOptions: [], startupCommands: [c] }, command);
-      // The form leaves the command out of the editable list; one typed there anyway is dropped.
-      startupCommands = startupCommands.filter((c) => !isRemoteControl(c));
-      // The defaults run it already: a second copy would send it twice (as Save as Start Option does, #222).
+      // The form lists the Remote Control command in its place (locked); the checkbox decides about it. On: kept as
+      // written and where it was (`/remote-control laptop`, its re-run choice); a bare one is added at the end only
+      // when there is none. Off, or the defaults run it already (a second copy would send it twice, as in Save as
+      // Start Option, #222): every form of it is removed.
       const fromDefaults = !!def.startDefaults && hasRemoteControl(def.startDefaults, command);
-      if (values.remoteControl && !fromDefaults) {
-        // The preset's own form (`/remote-control laptop`, its re-run choice) stays as it was; a bare one is added
-        // only when it had none.
-        const kept = existing?.startupCommands.filter(isRemoteControl) ?? [];
-        startupCommands = kept.length
-          ? [...startupCommands, ...kept]
-          : withRemoteControl({ configOptions: [], startupCommands }, command, true)
-              .startupCommands;
-      }
+      startupCommands = withRemoteControl(
+        { configOptions: [], startupCommands },
+        command,
+        values.remoteControl && !fromDefaults,
+      ).startupCommands;
     }
     const raw = presetToRaw(id, label, description, {
       configOptions,
@@ -749,13 +759,12 @@ export class PresetManager implements vscode.Disposable {
       );
   }
 
-  /** The user preset as stored (JSON), to tell whether it changed meanwhile. */
-  private userPresetJson(list: readonly unknown[], harnessId: string, presetId: string) {
-    return JSON.stringify(
-      userPresets(list, harnessId).findLast(
-        (p) => isString(p['id']) && p['id'].trim() === presetId,
-      ),
+  /** The user preset as stored (JSON; empty when there is none), to tell whether it changed meanwhile. */
+  private userPresetJson(list: readonly unknown[], harnessId: string, presetId: string): string {
+    const raw = userPresets(list, harnessId).findLast(
+      (p) => isString(p['id']) && p['id'].trim() === presetId,
     );
+    return raw === undefined ? '' : JSON.stringify(raw);
   }
 
   // ---------------- test seams ----------------

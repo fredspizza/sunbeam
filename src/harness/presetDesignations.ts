@@ -45,12 +45,17 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 const text = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
 
+/**
+ * A reference from the settings. An omitted `preset` means the harness defaults only; one that is given but is no
+ * preset id (blank, not a string) makes the reference invalid, so it never runs with the defaults by mistake.
+ */
 function parseRef(raw: unknown): PresetRef | undefined {
   if (!isRecord(raw)) return undefined;
   const harness = text(raw['harness']);
   if (!harness) return undefined;
+  if (raw['preset'] === undefined) return { harness };
   const preset = text(raw['preset']);
-  return preset ? { harness, preset } : { harness };
+  return preset ? { harness, preset } : undefined;
 }
 
 const sameRef = (a: PresetRef, b: PresetRef) =>
@@ -115,9 +120,10 @@ export function harnessDefaultPreset(
 }
 
 /**
- * The harness and preset New Session opens with: the global default when its harness is offered (its preset when
- * it exists, else that harness's default preset); undefined: no usable global default (New Session then picks the
- * most recently used harness).
+ * The harness and preset New Session opens with: the global default when its harness is offered — its preset, or
+ * the harness defaults only when it names none; a named preset that is gone falls back to the harness's default
+ * preset, else its defaults. Undefined: no usable global default (New Session then picks the most recently used
+ * harness).
  */
 export function initialChoice(
   d: PresetDesignations,
@@ -127,7 +133,10 @@ export function initialChoice(
   if (!ref) return undefined;
   const harness = harnesses.find((h) => h.id === ref.harness);
   if (!harness) return undefined;
-  if (ref.preset !== undefined && harness.presets.some((p) => p.id === ref.preset)) return ref;
+  // The harness defaults only, chosen on purpose: no harness default preset takes their place.
+  if (ref.preset === undefined) return { harness: harness.id };
+  if (harness.presets.some((p) => p.id === ref.preset)) return ref;
+  // The named preset is gone: the harness's default preset, else its defaults.
   const fallback = harnessDefaultPreset(d, harness);
   return fallback ? { harness: harness.id, preset: fallback } : { harness: harness.id };
 }

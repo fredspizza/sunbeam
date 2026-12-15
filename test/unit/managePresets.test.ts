@@ -156,6 +156,36 @@ suite('Manage Presets (#237)', () => {
       // The harness is gone or disabled (not offered): no global default.
       assert.equal(initialChoice(withDefault(d, { harness: 'removed' }), harnesses), undefined);
       assert.equal(initialChoice(withDefault(d, undefined), harnesses), undefined);
+      // The harness defaults only, starred on purpose: the harness's default preset does not replace them.
+      assert.deepEqual(initialChoice(withDefault(d, { harness: 'claude-agent' }), harnesses), {
+        harness: 'claude-agent',
+      });
+    });
+
+    test('parse: a preset that is given but is no id makes the reference invalid', () => {
+      const warnings: string[] = [];
+      const d = parseDesignations(
+        {
+          defaultPreset: { harness: 'codex', preset: '  ' },
+          reviewPresets: [
+            { harness: 'codex', preset: 3 },
+            { harness: 'codex', preset: null },
+            { harness: 'codex', preset: 'fast' },
+          ],
+        },
+        (m) => warnings.push(m),
+      );
+      assert.equal(d.defaultPreset, undefined);
+      assert.deepEqual(d.review, [{ harness: 'codex', preset: 'fast' }]);
+      assert.equal(warnings.length, 3);
+      // So a single malformed review preset never runs the harness defaults.
+      assert.deepEqual(
+        reviewTargets(
+          parseDesignations({ reviewPresets: [{ harness: 'codex', preset: '' }] }),
+          harnesses,
+        ),
+        [],
+      );
     });
 
     test('harness default: only when the preset exists', () => {
