@@ -148,7 +148,7 @@ export interface DelegateInfo {
     { state: DelegateTurnState; startedAt: string; finishedAt?: string | undefined } | undefined;
   /**
    * #236: `true` when it was archived because its caller was (unarchiving the caller restores it); `false` when
-   * the user unarchived it while its caller stayed archived (a window load does not archive it again).
+   * the user unarchived it while its caller stayed archived or was gone (it is not archived again for that).
    */
   archivedWithCaller?: boolean | undefined;
 }

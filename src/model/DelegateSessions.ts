@@ -196,11 +196,12 @@ export class DelegateSessions {
       // instead of going on out of sight.
       const turn = this.turns.get(record.id);
       if (archived && turn && !turn.cancelled) this.endQuietly(record.id);
-      // Unarchived while its caller stays archived: the user wants it shown (a window load must not archive it).
-      // Archived on its own: unarchiving the caller leaves it archived.
-      const callerArchived = store.getSession(info.callerId)?.record.archived === true;
+      // Unarchived while its caller stays archived or is gone: the user wants it shown (neither a window load nor the
+      // caller checks archive it again). Archived on its own: unarchiving the caller leaves it archived.
+      const caller = store.getSession(info.callerId);
+      const callerHidden = !caller || caller.record.archived;
       const withCaller = info.archivedWithCaller === true ? true : undefined;
-      const mark = archived ? withCaller : callerArchived ? false : undefined;
+      const mark = archived ? withCaller : callerHidden ? false : undefined;
       if (mark !== info.archivedWithCaller)
         store.updateRecord(record.id, { delegate: { ...info, archivedWithCaller: mark } });
       return;
@@ -314,13 +315,17 @@ export class DelegateSessions {
 
   /**
    * A follow-up turn on an existing delegate: resumes it first when its process ended. Throws when the delegate
-   * is unknown or a turn already runs.
+   * is unknown, a turn already runs, or it is archived (#236: its turn would run out of sight).
    */
   continue(delegateId: string, prompt: string): Promise<DelegateTurnResult> {
     const node = this.options.store.getSession(delegateId);
     const info = node && delegateOf(node.record);
     if (!node || !info) throw new Error(`Unknown delegate ${delegateId}`);
     if (this.turns.has(delegateId)) throw new Error('A turn of this delegate is still running.');
+    if (node.record.archived)
+      throw new Error(
+        'The user archived this delegate, so it takes no further turns. Start a new one with delegate.',
+      );
     return this.begin(delegateId, info.callerId, prompt, false);
   }
 
@@ -584,7 +589,9 @@ export class DelegateSessions {
       else if (!this.restoredAll && !this.seenCallers.has(info.callerId)) continue;
       if (!caller) {
         const keep = s.record.createdWorktree !== undefined;
-        if (keep && s.record.archived && !turn && !s.connected) continue;
+        // Archived once; one the user unarchived since (`archivedWithCaller: false`) stays shown.
+        const settled = s.record.archived || info.archivedWithCaller === false;
+        if (keep && settled && !turn && !s.connected) continue;
         try {
           if (this.forgetting.has(s.id)) continue;
           this.forgetting.add(s.id);
@@ -595,8 +602,9 @@ export class DelegateSessions {
           const left = store.getSession(s.id);
           if (left && keep) {
             if (left.connected) await sessions.close(s.id);
-            if (!store.getSession(s.id)?.record.archived)
-              store.updateRecord(s.id, { archived: true });
+            const now = store.getSession(s.id);
+            const shown = now && delegateOf(now.record)?.archivedWithCaller === false;
+            if (now && !now.record.archived && !shown) store.updateRecord(s.id, { archived: true });
           } else if (left) await sessions.forget(s.id);
         } catch (err) {
           logger.warn(`Could not remove delegate ${s.id}: ${errorMessage(err)}`);

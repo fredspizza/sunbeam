@@ -254,7 +254,7 @@ export function registerDelegationTools(server: McpServer, b: DelegationBinding)
       title: 'Continue a delegate',
       description:
         "Sends a follow-up prompt to one of this session's delegates (it keeps its conversation) and waits for the " +
-        'answer like `delegate`. Fails while a turn of that delegate is still running.',
+        'answer like `delegate`. Fails while a turn of that delegate is still running, or once the user archived it.',
       inputSchema: z.object({
         delegateId: z.string().describe('From delegate or list_agents.'),
         prompt: z.string().min(1),
