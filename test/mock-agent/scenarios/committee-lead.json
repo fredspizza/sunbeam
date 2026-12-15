@@ -1,0 +1,51 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": {
+    "name": "mock-committee-lead",
+    "title": "Mock Committee Lead",
+    "version": "1.0.0"
+  },
+  "mcp": { "http": true },
+  "prompt": {
+    "v1": [
+      {
+        "callSunbeamTool": {
+          "name": "delegate",
+          "arguments": {
+            "agent": "mock-committee-a",
+            "prompt": "Review the branch.",
+            "title": "Review · mock-committee-a",
+            "wait": false
+          }
+        }
+      },
+      {
+        "callSunbeamTool": {
+          "name": "delegate",
+          "arguments": {
+            "agent": "mock-committee-broken",
+            "prompt": "Review the branch.",
+            "title": "Review · mock-committee-broken",
+            "wait": false
+          }
+        }
+      },
+      {
+        "callSunbeamTool": {
+          "name": "get_delegate_result",
+          "arguments": { "delegateIds": ["launch-1", "launch-2"] }
+        }
+      },
+      { "callSunbeamTool": { "name": "end_delegate", "arguments": { "delegateId": "launch-1" } } },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "\n- [P1] Stop the average loop before the end of the array — math.ts:3\n  The `<=` condition reads `xs[xs.length]`. Stop at `i < xs.length`.\n  Found by: mock-committee-a\n\nFailed reviewers: mock-committee-broken.\n\nVerdict: fix the loop."
+          }
+        }
+      }
+    ]
+  }
+}

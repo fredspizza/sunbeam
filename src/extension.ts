@@ -22,6 +22,7 @@ import { McpServerSettings } from './mcp/McpServerSettings';
 import { BuiltinMcpHost } from './mcp/BuiltinMcpHost';
 import { type UiControlPort } from './mcp/ui/uiControl';
 import { type DelegationPort } from './mcp/delegation/delegationControl';
+import { CapAllowances } from './mcp/delegation/capAllowances';
 import { VscodeDelegation } from './mcp/delegation/VscodeDelegation';
 import { VscodeConfigControl } from './mcp/config/VscodeConfigControl';
 import { VscodeUiControl } from './mcp/ui/VscodeUiControl';
@@ -54,6 +55,9 @@ import { nodeTitle } from './chat/chatPresentation';
 import { PromptRunner } from './chat/promptRunner';
 import { PromptLibrary, USER_LIBRARY_KEY } from './prompts/PromptLibrary';
 import { composerPrompts } from './prompts/presentation';
+import { usedVariables } from './prompts/variables';
+import { Committee } from './chat/committee';
+import { bodyFor } from './prompts/libraryModel';
 import { transformPrompts } from './prompts/libraryModel';
 import { fallbackPrompt } from './prompts/slashFallback';
 import { PromptLibraryEditors } from './views/PromptLibraryEditors';
@@ -429,6 +433,29 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       clearInterval(iconKeepAlive);
     },
   });
+  // #248: the Review Branch Committee and the cap allowances its turns carry.
+  const allowances = new CapAllowances();
+  const committee = new Committee({
+    store,
+    harnesses: () =>
+      registry.getEnabled().map((h) => ({
+        id: h.id,
+        name: h.displayName,
+        presets: (h.startPresets ?? []).map((p) => ({ id: p.id, label: p.label })),
+      })),
+    designations: () => readDesignations(),
+    allowances,
+  });
+  /** Whether a library prompt needs delegation (#248: it uses `{{reviewPresets}}`) in session `id`. */
+  const usesReviewPresets = (id: string, promptId: string): boolean => {
+    const prompt = promptLibrary.get(promptId);
+    const harnessId = store.getSession(id)?.record.harnessId;
+    return (
+      prompt !== undefined &&
+      harnessId !== undefined &&
+      usedVariables(bodyFor(prompt, harnessId)).includes('reviewPresets')
+    );
+  };
   const chat = new ChatPanelManager({
     store,
     sessions,
@@ -460,7 +487,18 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
     editPrompt: (id, text): Promise<void> => promptEditors.openEditor(id, text),
     dictate: (): Promise<void> => dictation.start(),
-    review: (id): Promise<void> => review.run(id),
+    review: (id): Promise<void> => review.run(id, 'branch'),
+    reviewCommittee: (id): Promise<void> => review.runCommittee(id),
+    committeeButton: (id) => {
+      const block = committee.blocked(id);
+      const n = committee.reviewers().length;
+      return block
+        ? { enabled: false, title: `Review branch with committee: ${block.reason}` }
+        : {
+            enabled: true,
+            title: `Review branch with committee (${n} reviewer${n === 1 ? '' : 's'})`,
+          };
+    },
     resetSession: async (id, draft) => {
       const newId = await resetSession(id);
       if (!newId) return;
@@ -468,7 +506,13 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       if (draft.text) chat.setInput(newId, draft.text);
       for (const attachment of draft.attachments()) chat.attach(newId, attachment);
     },
-    prompts: () => composerPrompts(promptLibrary.current()),
+    prompts: (id) =>
+      composerPrompts(promptLibrary.current()).map((p) => {
+        if (!usesReviewPresets(id, p.id)) return p;
+        const block = committee.blocked(id);
+        return block ? { ...p, unavailable: block.reason } : p;
+      }),
+    promptTurn: (id, promptId) => (usesReviewPresets(id, promptId) ? committee.turn() : undefined),
     onDidChangePrompts: promptLibrary.onDidChange,
     usePrompt: async (id, promptId) => {
       const prompt = promptLibrary.get(promptId);
@@ -522,7 +566,12 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     git: gitService,
     selectedSession: () => selection.sessionId,
   });
-  const promptRunner = new PromptRunner({ store, git: gitService, prompter: () => prompter });
+  const promptRunner = new PromptRunner({
+    store,
+    git: gitService,
+    prompter: () => prompter,
+    committee,
+  });
   context.subscriptions.push(promptRunner);
   const temporaryRuns = new TemporaryRuns({
     store,
@@ -558,6 +607,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       chat.open(id);
     },
     temporary: temporaryRuns,
+    committee,
   });
   const promptLibraryEditors = new PromptLibraryEditors({
     library: promptLibrary,
@@ -629,6 +679,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     worktrees,
     confirm: (message, detail, action) => prompter.confirm(message, detail, action),
     logger: log,
+    allowances,
   });
   const sessionsPanel = new SessionsPanel({
     store,

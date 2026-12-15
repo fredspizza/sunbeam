@@ -54,6 +54,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case 'mentionFile':
     case 'dictate':
     case 'review':
+    case 'reviewCommittee':
     case 'openInfo':
     case 'openLog':
     case 'toggleToolCalls':

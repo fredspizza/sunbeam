@@ -30,6 +30,7 @@ const ICONS = [
   ['diff', 0xe003],
   ['git-compare', 0xe004],
   ['file-code', 0xe005],
+  ['organization', 0xe006],
 ];
 
 /** The sparkle badge: a 4-point star in the top-right corner, and the gap cut around it. */

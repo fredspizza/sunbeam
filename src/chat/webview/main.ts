@@ -773,13 +773,23 @@ const resetButton = iconButton(
   },
 );
 resetButton.dataset['action'] = 'reset-session';
-/** Code review (#82): the host asks which review to run (uncommitted, branch vs base, a commit). */
+/** Code review (#82): runs the Review branch prompt (#248; other reviews are in Session Info and the palette). */
 // Badged (#140): it runs a Prompt Library prompt.
-const reviewButton = iconButton('sunbeam-prompt-code-review', 'Review changes…', () => {
+const reviewButton = iconButton('sunbeam-prompt-code-review', 'Review branch', () => {
   hideSuggestions();
   post({ type: 'review' });
 });
 reviewButton.dataset['action'] = 'review';
+/** #248: the session delegates the branch review to every review preset and merges their findings. */
+const committeeButton = iconButton(
+  'sunbeam-prompt-organization',
+  'Review branch with committee',
+  () => {
+    hideSuggestions();
+    post({ type: 'reviewCommittee' });
+  },
+);
+committeeButton.dataset['action'] = 'review-committee';
 
 /**
  * Right-click on Review (#134): VS Code shows the `webview/context` menu (Run With…) for this section. The context
@@ -788,6 +798,12 @@ reviewButton.dataset['action'] = 'review';
 function setReviewContext(sessionId: string): void {
   reviewButton.dataset['vscodeContext'] = JSON.stringify({
     webviewSection: 'review',
+    sessionId,
+    preventDefaultContextMenuItems: true,
+  });
+  // #248: right-click on the committee button offers Manage Presets.
+  committeeButton.dataset['vscodeContext'] = JSON.stringify({
+    webviewSection: 'reviewCommittee',
     sessionId,
     preventDefaultContextMenuItems: true,
   });
@@ -826,6 +842,7 @@ composer.append(
       dictateButton,
       resetButton,
       reviewButton,
+      committeeButton,
     ),
     h('div', { class: 'end' }, steerButton, sendButton),
   ),
@@ -845,6 +862,7 @@ function lockComposer(): void {
     dictateButton,
     resetButton,
     reviewButton,
+    committeeButton,
     steerButton,
   ])
     button.disabled = true;
@@ -1103,7 +1121,10 @@ function promptSuggestion({ item: p, ranges }: Ranked<ComposerPrompt>): Suggesti
         ? h('div', { class: 'detail-text' }, p.description)
         : h('div', { class: 'muted' }, 'No description.'),
       detailLine('From', p.source),
-      h('div', { class: 'muted' }, 'Enter sends it; Tab puts it into the input.'),
+      // #248: listed, but the host refuses it here and says why.
+      p.unavailable
+        ? h('div', { class: 'muted' }, `Not available here: ${p.unavailable}`)
+        : h('div', { class: 'muted' }, 'Enter sends it; Tab puts it into the input.'),
     ],
     // The host fills the prompt's variables (it may ask for a commit or a file), then sends it and empties the
     // input, or puts the text into it. Until then the typed text stays, and a cancel leaves it.
@@ -1546,6 +1567,11 @@ function renderComposer(v: ChatView): void {
   dictateButton.disabled = !c.enabled;
   resetButton.disabled = !c.enabled;
   reviewButton.disabled = !c.enabled;
+  committeeButton.disabled = !c.enabled || !c.committee.enabled;
+  if (committeeButton.title !== c.committee.title) {
+    committeeButton.title = c.committee.title;
+    committeeButton.setAttribute('aria-label', c.committee.title);
+  }
   // While a turn runs, Enter queues the prompt; it is sent when the turn ends.
   renderSendButton();
   input.placeholder = c.canSteer
