@@ -195,6 +195,40 @@ code {
   display: none;
 }
 
+/* One line per run of tool calls: the tool running now, cut to fit, or the count. */
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.95em;
+  /* A single short line: always laid out (a skipped item would take its 60px placeholder height). */
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+/* A foldable group line is a toggle (#118): it expands to show its run's cards. */
+.tool-group[role='button'] {
+  cursor: pointer;
+}
+
+.tool-group[role='button']:hover,
+.tool-group[role='button']:focus-visible {
+  color: var(--vscode-foreground);
+}
+
+.tool-group[role='button']:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.tool-group-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .item.highlight {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 2px;

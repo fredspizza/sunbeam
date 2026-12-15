@@ -64,12 +64,24 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     between is credited to the command; when another command ran in the same repository or folder at the same time,
     the card adds "may include changes from another command". The files join Modified Files (source `shell`) and the
     turn's walkthrough.
-  - Hidden tool calls (#81, #231): with `sunbeam.chat.showToolCalls` off, tool calls leave no trace, like hidden
-    walkthroughs and plans: no line or count in their place, failed and running ones included. Answered permission
-    requests (any outcome, #162) hide with them; a permission request waiting for an answer keeps its card. Shown,
-    each card is collapsed or expanded as the user left it. The setting applies at once to the whole history of
-    every open chat. Revealing a hidden tool card (walkthrough command, search) shows that card only, until the
-    setting changes.
+  - Tool call lines (#81, #118, #233): with `sunbeam.chat.showToolCalls` on (the default), each run of consecutive
+    tool calls and permission requests (#162; any other item ends a run, except walkthroughs and plan cards hidden
+    by their toggle, #122) is one line before the run instead of its cards. While a tool call runs, the line shows
+    its title, cut to fit with an ellipsis, and the next one replaces it; a permission request waiting for an
+    answer with no tool call under way shows its title instead, with a shield icon and no spinner. When none runs,
+    the line shows the counts: "5 tool calls, 2 permissions, 1 failure" ("1 tool call", "1 permission",
+    "2 failures"; parts that are zero are left out). Failed tool calls and answered permission requests fold into
+    the line like the rest; pending permission requests keep their card.
+  - Each line is a toggle with a chevron (▸ collapsed, ▾ expanded), focusable, Enter (keydown) and Space (keyup)
+    toggle it once as on a native button, `aria-expanded` set. Expanded, the run's cards show under it in order,
+    each collapsed and individually expandable. A running group can be expanded; new tool calls join it live.
+    Groups start collapsed; their state is kept like a card's open state (across re-renders while the chat is
+    open, reset when it is reopened). Revealing a folded tool card (walkthrough command, search) opens the group
+    and scrolls to the card.
+  - Hidden tool calls (#231): with the setting off, tool calls leave no trace, like hidden walkthroughs and plans:
+    no line, failed and running ones included; answered permission requests hide with them, pending ones keep their
+    card. Revealing a hidden tool card shows that card only, until the setting changes. The setting applies at once
+    to the whole history of every open chat.
   - Plan snapshot cards when plans change (collapsed by default; latest expanded). Hidden with the plan toggle (#122).
   - `session_message` items: "↘ from \<sender title>" / "↗ to \<recipient title>" with a link to the
     other session's chat; subagent announcements: "Started subagent \<title>" with link.

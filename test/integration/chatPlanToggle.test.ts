@@ -6,13 +6,14 @@ import { mockLaunch } from '../support/mockAgent';
 
 const EXTENSION_ID = 'soliscode.sunbeam';
 
-suite('Chat view, hidden plans and hidden tool calls (integration, #122, #231)', function () {
+suite('Chat view, hidden plans and tool call lines (integration, #122, #233)', function () {
   this.timeout(60_000);
   let api: SunbeamApi;
   let sessionId: string;
   const config = () => vscode.workspace.getConfiguration('sunbeam');
   const rendered = () => api.chat.rendered(sessionId);
   const items = () => rendered()?.items ?? [];
+  const groupTexts = () => (rendered()?.toolGroups ?? []).map((g) => g.text);
 
   suiteSetup(async () => {
     const ext = vscode.extensions.getExtension<SunbeamApi>(EXTENSION_ID);
@@ -48,7 +49,7 @@ suite('Chat view, hidden plans and hidden tool calls (integration, #122, #231)',
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 
-  test('hidden plans and hidden tool calls hide independently (#122, #231)', async () => {
+  test('a hidden plan card does not split a run of hidden tool calls', async () => {
     api.chat.testInput(sessionId, 'read, plan, search');
     api.chat.testClick(sessionId, '.send');
     await waitFor(
@@ -63,25 +64,32 @@ suite('Chat view, hidden plans and hidden tool calls (integration, #122, #231)',
       ['tool', 'plan', 'tool'],
       'the plan arrives between the tool calls',
     );
-    const shown = (kind: string) =>
-      items()
-        .filter((i) => i.kind === kind)
-        .every((i) => i.hidden === false);
-    const hidden = (kind: string) =>
-      items()
-        .filter((i) => i.kind === kind)
-        .every((i) => i.hidden === true);
 
-    await config().update('chat.showToolCalls', false, vscode.ConfigurationTarget.Global);
-    await waitFor(() => hidden('tool'), 5000, 'tool calls hidden');
-    assert.ok(shown('plan'), 'the plan stays');
+    // Tool calls shown (the default, #233): one line per run.
+    await waitFor(() => groupTexts().length === 2, 5000, 'plans shown: the plan ends the run');
+    assert.deepEqual(groupTexts(), ['1 tool call', '1 tool call']);
 
     await config().update('chat.showPlans', false, vscode.ConfigurationTarget.Global);
-    await waitFor(() => hidden('plan'), 5000, 'plans hidden');
-    assert.ok(hidden('tool'));
+    await waitFor(() => groupTexts().length === 1, 5000, 'plans hidden: one run across the plan');
+    assert.deepEqual(groupTexts(), ['2 tool calls']);
+    assert.ok(
+      items().every((i) => i.kind !== 'plan' || i.hidden === true),
+      'the plan card is hidden',
+    );
 
-    await config().update('chat.showToolCalls', true, vscode.ConfigurationTarget.Global);
-    await waitFor(() => shown('tool'), 5000, 'tool calls shown');
-    assert.ok(hidden('plan'), 'the plan stays hidden');
+    // Expanded, the run shows both cards; the plan between them stays hidden.
+    api.chat.testClick(sessionId, '.tool-group');
+    await waitFor(() => rendered()?.toolGroups[0]?.expanded === true, 5000, 'run expanded');
+    assert.ok(items().every((i) => i.kind !== 'tool' || i.hidden === false));
+    assert.ok(items().every((i) => i.kind !== 'plan' || i.hidden === true));
+
+    await config().update('chat.showPlans', undefined, vscode.ConfigurationTarget.Global);
+    await waitFor(() => groupTexts().length === 2, 5000, 'plans shown again: split again');
+
+    // Tool calls hidden (#231): no lines, no cards; the plan stays.
+    await config().update('chat.showToolCalls', false, vscode.ConfigurationTarget.Global);
+    await waitFor(() => groupTexts().length === 0, 5000, 'no lines');
+    assert.ok(items().every((i) => i.kind !== 'tool' || i.hidden === true));
+    assert.ok(items().every((i) => i.kind !== 'plan' || i.hidden === false));
   });
 });

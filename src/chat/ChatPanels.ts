@@ -68,6 +68,7 @@ import {
   type RenderedScroll,
   type RenderedSuggestions,
   type RenderedTheme,
+  type RenderedToolGroup,
   type RenderedButton,
   type TestFile,
   type RenderedHeaderToggle,
@@ -244,6 +245,8 @@ export interface RenderedChat {
   /** Header settings as `Label: value` (#37). */
   settings: string[];
   theme: RenderedTheme;
+  /** The tool calls' lines (#81, #233). */
+  toolGroups: RenderedToolGroup[];
   /** The header's tool calls toggle (#81, #231). */
   toolToggle?: RenderedHeaderToggle | undefined;
   /** The header's walkthrough toggle (#120). */
