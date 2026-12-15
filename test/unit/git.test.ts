@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import {
   commonDirOf,
   parseUntracked,
@@ -208,13 +209,13 @@ suite('merge-base resolution (overview §7)', () => {
   });
 
   test('common git dir of a repository or linked worktree (#170)', () => {
-    assert.equal(commonDirOf('/r/.git', undefined), '/r/.git', 'main repository');
-    assert.equal(commonDirOf('/r/.git/worktrees/w', '../..\n'), '/r/.git', 'relative commondir');
-    assert.equal(
-      commonDirOf('/r/.git/worktrees/w', '/abs/.git\n'),
-      '/abs/.git',
-      'absolute commondir',
-    );
+    // Built with `path.resolve`: on Windows the results are drive-qualified with backslashes.
+    const gitDir = path.resolve('/r/.git');
+    const worktreeGitDir = path.join(gitDir, 'worktrees', 'w');
+    const absolute = path.resolve('/abs/.git');
+    assert.equal(commonDirOf(gitDir, undefined), gitDir, 'main repository');
+    assert.equal(commonDirOf(worktreeGitDir, '../..\n'), gitDir, 'relative commondir');
+    assert.equal(commonDirOf(worktreeGitDir, `${absolute}\n`), absolute, 'absolute commondir');
   });
 });
 
