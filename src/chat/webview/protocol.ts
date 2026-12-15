@@ -417,8 +417,8 @@ export interface ChatView {
   /** Pending request cards to answer, oldest first (for "scroll to the card"). */
   pendingKeys: string[];
   /**
-   * `sunbeam.chat.showToolCalls` (#81, #231): false hides the tool calls, without a placeholder; permission requests
-   * waiting for an answer stay.
+   * `sunbeam.chat.showToolCalls` (#81, #231, #233): true folds each run of tool calls into one line that expands to
+   * its cards; false hides them, without a placeholder. Permission requests waiting for an answer stay.
    */
   showToolCalls: boolean;
   /** `sunbeam.chat.showWalkthroughs` (#120): false hides the walkthrough cards, without a placeholder. */
@@ -458,7 +458,8 @@ export interface RenderedItem {
   /** Items drawn as a card: its computed background and border color (#57). */
   cardStyle?: { background: string; borderColor: string } | undefined;
   /**
-   * Tool calls and answered permission requests: hidden by their setting (#81, #231). Walkthroughs and plans: hidden by their setting (#120, #122).
+   * Tool calls and answered permission requests: folded into their group's line (#81, #233) or hidden by their
+   * setting (#231). Walkthroughs and plans: hidden by their setting (#120, #122).
    */
   hidden?: boolean | undefined;
   /**
@@ -494,6 +495,29 @@ export interface RenderedMarkdown {
   selectionCopy: string;
   /** CSP violations the page reported, as `directive blocked-uri`. */
   cspViolations: string[];
+}
+
+/** A run of tool calls' line (#81, #233, integration tests). */
+export interface RenderedToolGroup {
+  /** The tool running now, or "N tool calls, M failures". */
+  text: string;
+  running: boolean;
+  /** Whether the line is an interactive toggle (`role="button"`); false when the run has no foldable cards. */
+  interactive: boolean;
+  /** Expanded (#118): its run's cards are shown. */
+  expanded: boolean;
+  /** The chevron's direction (#118), or `none` on a non-interactive status line. */
+  chevron: 'down' | 'right' | 'none';
+  /** The line's tooltip text. */
+  tooltip: string;
+  /** How often the line's content was rebuilt; a toggle must not rebuild it (the spinner would restart). */
+  builds: number;
+  /** Takes a single line. */
+  oneLine: boolean;
+  /** The text is cut (with an ellipsis) to fit. */
+  truncated: boolean;
+  /** The id of the item right after the line: the run's first tool call. */
+  before: string;
 }
 
 /** One composer button (#91, integration tests), in row order. */
@@ -786,6 +810,7 @@ export type WebviewMessage =
       /** Header settings as `Label: value` (#37). */
       settings: string[];
       theme: RenderedTheme;
+      toolGroups: RenderedToolGroup[];
       toolToggle?: RenderedHeaderToggle | undefined;
       walkthroughToggle?: RenderedHeaderToggle | undefined;
       planToggle?: RenderedHeaderToggle | undefined;

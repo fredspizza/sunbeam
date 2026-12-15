@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — Shown tool calls fold into lines again (chat spec §2; #233)
+
+- Chat spec §2: with tool calls shown, each run is one line (the #81 / #118 lines, restored) that expands to the
+  run's collapsed cards; failed tool calls now fold into the line too (counted, no card of their own). Hidden is
+  unchanged from #231 (no trace). The group logic lives in `toolVisibility.ts`.
+
 ### 2026-12-14 — Generated prompts collapsed; tool calls toggle hides them entirely (chat spec §2; #231)
 
 - Chat spec §2 user messages: prompts sent by the slash-command fallback, Sunbeam: Review and Fix (one or several
@@ -79,9 +85,9 @@ above are deliberate policy, not suppressions.
   the turn's end confirms the ID, which moves the name to the right message). Queued names survive a `/clear`
   replacement (#178 hand-off). Queued prompts restored to the composer lose
   their name (documented, not kept: the draft merges them).
-- Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone. Hidden tool calls leave
-  no trace, failed ones included; only pending permission requests stay. A walkthrough's command reveals just its
-  card until the setting changes. `toolGroups.ts` became `toolVisibility.ts`.
+- Chat spec §2 hidden tool calls: the group lines of #81 / #118 and their counts are gone (restored as the shown
+  state in #233). Hidden tool calls leave no trace, failed ones included; only pending permission requests stay. A
+  walkthrough's command reveals just its card until the setting changes. `toolGroups.ts` became `toolVisibility.ts`.
 
 ### 2026-12-14 — File cards: no automatic checks outside the session's folders (chat spec §3; #209)
 
