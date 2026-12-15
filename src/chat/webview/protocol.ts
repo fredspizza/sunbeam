@@ -238,6 +238,8 @@ type FileCardSource = 'file' | 'remote' | 'link' | 'embedded';
 export interface FileCardView {
   /** The card's position among its item's file cards. */
   index: number;
+  /** What the card shows of its source (`fileSourceRef`, #210), sent back with its actions. */
+  ref: string;
   name: string;
   source: FileCardSource;
   /** Codicon by type. */
@@ -735,8 +737,11 @@ export type WebviewMessage =
   | { type: 'dropUris'; uris: string[] }
   /** Open an inline image (#59) in VS Code's image preview. */
   | { type: 'openImage'; mimeType: string; data: string }
-  /** A file card's action (#187); `index` is the card's `FileCardView.index`. */
-  | { type: 'fileAction'; itemId: string; index: number; action: FileCardAction }
+  /**
+   * A file card's action (#187); `index` and `ref` are the card's `FileCardView.index` and `.ref`: the host refuses
+   * the action if the card now resolves to something else (#210).
+   */
+  | { type: 'fileAction'; itemId: string; index: number; ref: string; action: FileCardAction }
   /** A queued prompt: move it back into the composer, or drop it. */
   | { type: 'editQueued'; id: string }
   | { type: 'removeQueued'; id: string }

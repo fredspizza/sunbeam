@@ -102,7 +102,7 @@ function fileActions(
  */
 function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView): HTMLElement {
   const post = (action: FileCardAction) => {
-    ctx.post({ type: 'fileAction', itemId, index: card.index, action });
+    ctx.post({ type: 'fileAction', itemId, index: card.index, ref: card.ref, action });
   };
   const actions = fileActions(card);
   const first = actions.find((a) => a.action === 'preview' || a.action === 'open');

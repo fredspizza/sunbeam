@@ -188,12 +188,14 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return isString(m['itemId']) &&
         typeof m['index'] === 'number' &&
         Number.isInteger(m['index']) &&
+        isString(m['ref']) &&
         isString(m['action']) &&
         FILE_CARD_ACTIONS.has(m['action'] as FileCardAction)
         ? {
             type: 'fileAction',
             itemId: m['itemId'],
             index: m['index'],
+            ref: m['ref'],
             action: m['action'] as FileCardAction,
           }
         : undefined;

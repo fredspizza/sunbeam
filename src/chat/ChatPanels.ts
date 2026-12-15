@@ -345,7 +345,7 @@ class ChatPanel implements vscode.Disposable {
     /** The session's send order, shared with sends made while the session has no chat tab (#223). */
     private readonly sendInOrder: SendInOrder,
     /**
-     * File cards (`<itemId>/<index>`) outside the session's folders the user agreed to open (#187); kept by the
+     * Files (`<itemId>/<path>`) outside the session's folders the user agreed to open (#187, #210); kept by the
      * manager, so closing and reopening the tab does not ask again (item ids are unique in the window).
      */
     private readonly confirmedOutside: Set<string> = new Set(),
@@ -853,16 +853,23 @@ class ChatPanel implements vscode.Disposable {
         return;
       case 'fileAction': {
         const node = this.node();
-        const found = node && fileCardSource(this.ctx, node, msg.itemId, msg.index);
+        const found = node && fileCardSource(this.ctx, node, msg.itemId, msg.index, msg.ref);
         if (!node || !found) return;
-        const card = `${msg.itemId}/${String(msg.index)}`;
+        if (found === 'changed') {
+          // The card was replaced after it was shown (#210): act only on what the user saw.
+          deps.log.info(
+            `File card ${msg.itemId}/${String(msg.index)} changed; ${msg.action} refused`,
+          );
+          vscode.window.setStatusBarMessage('The file changed; click it again', 4000);
+          return;
+        }
         await runFileAction(found.source, found.roots, msg.action, {
           logger: deps.log,
           cwd: this.ctx.store.effectiveRoots(node.id)?.cwd,
           prompter: deps.prompter(),
           confirmOutside: async (file) => {
-            // Asked once per card (#187).
-            if (this.confirmedOutside.has(card)) return true;
+            // Asked once per item and path (#187, #210).
+            if (this.confirmedOutside.has(found.confirmKey)) return true;
             const ok = await deps
               .prompter()
               .confirm(
@@ -870,7 +877,7 @@ class ChatPanel implements vscode.Disposable {
                 `${file}\n\nThe agent sent it. Open it anyway?`,
                 'Open',
               );
-            if (ok) this.confirmedOutside.add(card);
+            if (ok) this.confirmedOutside.add(found.confirmKey);
             return ok;
           },
           checked: (file) => {

@@ -15,7 +15,7 @@ const HARNESS = 'mock-files';
 /**
  * #187: files an agent returns are file cards in its message, at their place in the text, and `send_file` posts
  * cards after its tool call. Preview, Open, Save As and Copy Path work; files outside the session's folders ask
- * once per card before they open; http(s) links are never fetched.
+ * once per item and path (#210) before they open; http(s) links are never fetched.
  */
 suite('Chat file cards (integration, #187)', function () {
   this.timeout(90_000);
@@ -175,7 +175,7 @@ suite('Chat file cards (integration, #187)', function () {
     );
     assert.equal(prompter.saveDialogs[0]?.defaultPath, path.join(workspace, 'notes.md'));
 
-    // Outside the folders: asked first; a no opens nothing, a yes is remembered for the card.
+    // Outside the folders: asked first; a no opens nothing, a yes is remembered for the item and path (#210).
     prompter.confirmAnswer = false;
     await click(id, 'shot.png', 'open');
     await waitFor(() => prompter.confirms.length === 1, 10_000, 'asked');
@@ -187,7 +187,7 @@ suite('Chat file cards (integration, #187)', function () {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await click(id, 'shot.png', 'preview');
     await waitFor(() => tabFor(shot), 10_000, 'opened again');
-    assert.equal(prompter.confirms.length, 2, 'asked once per card after a yes');
+    assert.equal(prompter.confirms.length, 2, 'asked once per file after a yes');
 
     // #209: once the user opens a file outside the folders, its card is checked and shows Missing.
     api.chat.open(id);

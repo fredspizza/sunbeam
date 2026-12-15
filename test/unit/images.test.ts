@@ -260,6 +260,7 @@ suite('Image attachments in the chat (#59)', () => {
       type: 'file',
       card: {
         index: 1,
+        ref: 'image.webp',
         name: 'image.webp',
         source: 'embedded',
         icon: 'file-media',

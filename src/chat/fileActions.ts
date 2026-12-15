@@ -1,6 +1,6 @@
 /**
  * File card actions (#187): Preview, Open, Open to the Side, Save As, Reveal in Explorer / the file manager, and
- * Copy Path. Local files outside the session's folders ask once per card before they are opened or revealed, and
+ * Copy Path. Local files outside the session's folders ask once per item and path (#210) before they are opened or revealed, and
  * before the file system is touched (#209);
  * http(s) links open in the browser only on click; embedded content is written to a temporary file to open it.
  */
@@ -44,8 +44,8 @@ export interface FileActionHost {
   /** The save dialog. */
   prompter: Prompter;
   /**
-   * Asks whether a file outside the session's folders may be opened; the panel remembers a yes for the card, so it
-   * asks once per card.
+   * Asks whether a file outside the session's folders may be opened; the panel remembers a yes for the item and
+   * path, so it asks once per file a card shows (#210).
    */
   confirmOutside(file: string): Promise<boolean>;
   /** The user acted on a file outside the session's folders: its card may now show its size or Missing (#209). */

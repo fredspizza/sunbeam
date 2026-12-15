@@ -312,9 +312,26 @@ function pathDetail(file: string, roots: readonly string[]): string {
 }
 
 /** The card for a file block (#187); `index` is its position among its item's cards. */
+/**
+ * What a card shows of its source (#210): the path of a local file, the URI of a link, the name of embedded content.
+ * The webview sends it back with an action, so the host can refuse one whose card now resolves to something else.
+ */
+export function fileSourceRef(source: FileSource): string {
+  switch (source.kind) {
+    case 'file':
+      return source.path;
+    case 'remote':
+    case 'link':
+      return source.uri;
+    case 'embedded':
+      return source.name;
+  }
+}
+
 export function fileCard(ctx: FileCardContext, source: FileSource, index: number): FileCardView {
   const base = {
     index,
+    ref: fileSourceRef(source),
     name: source.name,
     source: source.kind,
     icon: iconFor(source),

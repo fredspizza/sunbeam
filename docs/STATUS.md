@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-14 — File cards: outside-file confirmation per item and path (chat spec §3; #210)
+
+- Chat spec §3 file cards: the "Open it anyway?" yes is remembered per `<itemId>/<path>` instead of per card position,
+  so a `tool_call_update` or v2 message update that swaps a card's file asks again. Each card carries `ref` (path,
+  URI, or embedded name; `fileSourceRef`), and `fileAction` sends it back; `fileCardSource` returns `'changed'` when
+  the card now resolves to something else, and the panel refuses the action (logged, status bar "The file changed;
+  click it again"). Embedded cards are matched by name only (they never ask, so a swap there is harmless).
+
 ### 2026-12-14 — Shown tool calls fold into lines again (chat spec §2; #233)
 
 - Chat spec §2: with tool calls shown, each run is one line (the #81 / #118 lines, restored) that expands to the
@@ -939,8 +947,8 @@ speed / model config / other options and the agent's name and version in Manage 
 Branch: `feature/187-file-cards`. Decisions by the user on 2026-12-12 and 2026-12-14 are recorded on #187: both ACP
 blocks and a `send_file` MCP tool; preview in VS Code editor tabs (no lightbox); images and ordinary files only
 (audio #188, video #189); cards point to the path and keep no copy; a `sunbeam.chat` inline limit; files outside the
-session's folders get a card with a marker, no thumbnail, and a confirmation once per card before opening;
-`send_file` items are standalone transcript items; cards sit inline where their block came.
+session's folders get a card with a marker, no thumbnail, and a confirmation once per card before opening (per item
+and path since #210); `send_file` items are standalone transcript items; cards sit inline where their block came.
 
 - **Model:** `blocksText` (`src/model/adapters/common.ts`) no longer writes `[name](uri)` or embedded text for file
   blocks. Each file attachment gets `sunbeamOffset`, its position in the message text, and `MessageChunk` shifts it
