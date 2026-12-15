@@ -67,6 +67,27 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Speed in the header and row; prompt suggestions (overview §3.1, §3.3, §6.1, §6.3; chat spec §2; #88)
+
+- Verified 2026-12-15: `@agentclientprotocol/codex-acp` 2.16.0 exposes speed as `fast-mode` (select `off` / `fast` /
+  `ultrafast`) and its sandbox and approval levels as the `mode` option (already the Mode button);
+  `@agentclientprotocol/claude-agent-acp` 0.118.0 exposes `fast` (boolean, or select `off` / `on`). ACP:
+  `prompt_suggestions_update` and the `session.promptSuggestions` client capability are a draft (SDK 2.13.2 unstable
+  types).
+- §6.3 and chat spec: the header has a Speed button; a boolean flips with one click (handled in `ChatPanels`, not
+  `sunbeam.changeSetting`, which keeps the On/Off QuickPick for the panels). §6.1: the row description adds the speed
+  value's label when faster than the default (`speedTag` in `model/config.ts`).
+- §3.1/§3.3, §6.3: prompt suggestions as chips above the composer, filling the input on click; new setting
+  `sunbeam.chat.promptSuggestions` (default on).
+- Implementation choices: the capability is sent in `initialize`, so turning the setting on takes effect for agents
+  started afterwards (off hides the chips at once). The v1 driver uses the stable SDK, which does not know the
+  variant: it comes through the unknown-update path (an info log line per update), which already passes it to the
+  adapter. Suggestions are composer text: `resource_link` blocks become Markdown file links, as sent prompts are
+  written. Blank and duplicate suggestions are dropped. The webview hides the chips right after Send, before the
+  host's next update.
+- Out of scope, moved to #253: session goals (`/goal`) and Codex's suggestions. Both are sent only to JetBrains AIR
+  clients (`clientCapabilities._meta.jetbrains.air`), and Sunbeam does not claim to be one.
+
 ### 2026-12-15 — Review button runs Review branch; Review Branch Committee (overview §6.3, §6.6; chat spec §4, §4a; #248)
 
 - Chat spec §4: the composer's Review button sends Review branch at once; the kind QuickPick stays on the palette's

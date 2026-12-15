@@ -116,7 +116,7 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   Escape, when the list scrolls its button, or when the button goes away. Buttons only, on mouse hover only; links
   keep their native `title`. The header and composer are built once and updated in place (a part is rebuilt only
   when what it shows changes), so a tooltip stays up while a turn streams (updates arrive every 30 ms).
-- Header settings (#37): Model, Thought Level and Mode, for the categories the node exposes, with the
+- Header settings (#37): Model, Thought Level, Mode and Speed (#88), for the categories the node exposes, with the
   same values as the Sessions panel rows (Model shows the model in use). On a connected top-level
   session each is a button that opens the Sessions panel's QuickPick (`sunbeam.changeSetting`);
   subagents and disconnected sessions show them as text. When the node has a Model setting, the
@@ -124,7 +124,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   short labels: `Claude Agent · Model: Opus 5.5 ▾ · Thought: High ▾ · Mode: Ask ▾`; the row wraps
   on narrow tabs. Tooltips and screen-reader labels use the full names. Both views read the store,
   so a change made in either, or reported by the agent (`config_option_update`,
-  `current_mode_update`), shows in both.
+  `current_mode_update`), shows in both. A boolean option (Claude Agent's `fast`) flips with one click instead of
+  the On/Off QuickPick (#88).
+- Prompt suggestions (#88): chips (codicon `sparkle` + the text, cut off with an ellipsis; full text in the
+  tooltip) above the attachments, while the input is empty and the session is idle and connected. A click puts the
+  text into the input for editing. Hidden while typing, after Send until the agent's next list, for subagents,
+  temporary and delegate sessions, and when `sunbeam.chat.promptSuggestions` is off.
 
 ### 3. Links out (webview → `postMessage` → extension → `LinkService`)
 
