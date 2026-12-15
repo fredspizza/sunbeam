@@ -138,6 +138,8 @@ export type PresetsHostMessage =
   | { type: 'error'; message: string; form?: string | undefined }
   /** The form was saved; `preset`: its id (a new preset gets one), so the panel keeps it selected. */
   | { type: 'saved'; form: string; preset: string }
+  /** The user confirmed deleting this preset: its editor goes with it, unsaved changes too. */
+  | { type: 'deleting'; harness: string; preset: string }
   /** Unsaved changes from before the panel was closed: the editor opens with them. */
   | { type: 'restoreDraft'; draft: PresetDraft }
   /** The answer to `leave` (#240): what to do with unsaved changes. */

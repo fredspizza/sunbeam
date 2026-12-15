@@ -538,21 +538,26 @@ layout (#240):
   that harness; the order is written to the user list (not while a filter is active). The model groups of #237 were
   dropped for this: they could not show the order.
 - **Editor (right):** header with the name, harness, badges, **Start Session** (opens New Session filled in with the
-  harness and preset as saved, never starts one by itself; an open New Session form is replaced only after a
-  confirmation; off for a disabled harness) and **Delete** (user presets only). Sections: **General** (name,
-  description); **Settings** (the probed settings as in New Session; values the preset sets are marked "Set by this
-  preset"; without a probe result — not loaded, failed, harness disabled — they are read-only and kept, and a note
-  offers **Check Again**); **When a session starts** (the Remote Control checkbox where the harness has a command, the
-  preset's own Remote Control command locked in its place; startup commands as multi-line fields with "Again on
-  reconnect"); **Advanced: \_meta** (read-only, kept, as are keys Sunbeam does not know); **Use this preset**
-  (checkboxes for the default, the harness default and code reviews; they apply at once, not on Save; a new preset
-  has to be saved first; for a disabled harness they can only be cleared, and the extension refuses designating
-  it). A sticky footer shows "Unsaved changes", **Revert** and **Save** (enabled only with changes, disabled until
-  the extension answers). A harness without a user entry is read-only, with the reason.
+  harness and preset as saved, never starts one by itself; checked against the harness list New Session uses, so a
+  workspace list without the preset is refused with the reason and a workspace version that differs is confirmed first;
+  an open New Session form is replaced only after a confirmation; off for a disabled harness) and **Delete** (user
+  presets only). Sections: **General** (name, description); **Settings** (the probed settings as in New Session; values
+  the preset sets are marked "Set by this preset"; without a probe result — not loaded, failed, harness disabled — they
+  are read-only and kept, and a note offers **Check Again**); **When a session starts** (the Remote Control checkbox
+  where the harness has a command, the preset's own Remote Control command locked in its place; startup commands as
+  multi-line fields with "Again on reconnect"); **Advanced: \_meta** (read-only, kept, as are keys Sunbeam does not
+  know); **Use this preset** (checkboxes for the default, the harness default and code reviews; they apply at once, not
+  on Save; a new preset has to be saved first; for a disabled harness they can only be cleared, and the extension
+  refuses designating it). A sticky footer shows "Unsaved changes", **Revert** and **Save** (enabled only with changes,
+  disabled until the extension answers; while a save is in flight the editor is locked, so no edit is made that the save
+  would drop). A harness without a user entry is read-only, with the reason.
 - **Unsaved changes:** selecting another preset (or New Preset) asks **Save / Discard / Cancel** in a modal; Save
   switches only when it succeeds. A state update rebuilds the editor only when it has no unsaved changes. Closing
   the panel cannot ask, so the extension keeps the unsaved changes (in memory, for this window) and reopening the
-  panel restores them in the editor.
+  panel restores them in the editor (drafts are sent at once, not debounced). A preset deleted elsewhere while it
+  has unsaved changes stays in the editor as a new preset (Save keeps it, **Discard** drops it); a harness removed
+  elsewhere keeps the editor open to discard. Banners and designations above the list scroll on their own (at most
+  40% of the height).
 - **Saving:** Save refuses when the preset changed elsewhere since the editor loaded it (Revert loads the new
   version). Saved config options: the values that differ from the agent's own, plus every one the preset set before,
   minus values equal to the harness defaults it did not set itself (unlike Save as Start Option, nothing else is

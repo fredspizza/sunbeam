@@ -610,8 +610,7 @@ export class PresetManager implements vscode.Disposable {
         await this.move(msg.harness, msg.preset, msg.before);
         return;
       case 'startSession':
-        this.checkedRef(msg, true);
-        await this.deps.startSession?.(msg.harness, msg.preset);
+        await this.startSession(msg.harness, msg.preset);
         return;
       case 'leave': {
         const answer = await this.deps
@@ -703,6 +702,46 @@ export class PresetManager implements vscode.Disposable {
       fields,
       setByPreset: own.map((o) => o.configId),
     });
+  }
+
+  /**
+   * Start Session (#240): New Session filled in with the preset. The panel shows the user list, but New Session uses
+   * the effective one (a workspace list may replace it): checked against that first, before an open form is replaced.
+   */
+  private async startSession(harnessId: string, presetId: string | undefined): Promise<void> {
+    this.checkedRef(
+      presetId === undefined ? { harness: harnessId } : { harness: harnessId, preset: presetId },
+      true,
+    );
+    const list = this.userList();
+    const shown = this.defs(typeof list === 'string' ? [] : list).find((d) => d.id === harnessId);
+    const effective = this.deps.registry.get(harnessId);
+    const name = shown?.displayName ?? harnessId;
+    if (!effective || effective.disabled)
+      throw new Refusal(
+        `${name} is not available in this workspace (its settings remove or disable it), so New Session cannot use it here.`,
+      );
+    if (presetId !== undefined) {
+      const mine = shown?.startPresets?.find((p) => p.id === presetId);
+      const theirs = effective.startPresets?.find((p) => p.id === presetId);
+      if (!theirs)
+        throw new Refusal(
+          `This workspace's harness list has no preset "${mine?.label ?? presetId}" for ${name}, so New Session cannot ` +
+            'use it here. Presets saved in this panel apply in your other workspaces.',
+        );
+      if (JSON.stringify(theirs) !== JSON.stringify(mine)) {
+        const ok = await this.deps
+          .prompter()
+          .confirm(
+            `Open New Session with this workspace's "${theirs.label}"?`,
+            `This workspace's settings define the preset "${presetId}" of ${name} differently from your User ` +
+              'settings; New Session uses the workspace version.',
+            'Open New Session',
+          );
+        if (!ok) return;
+      }
+    }
+    await this.deps.startSession?.(harnessId, presetId);
   }
 
   /** Drag and drop (#240): moves a user preset within its harness's user list. */
@@ -880,6 +919,7 @@ export class PresetManager implements vscode.Disposable {
         'Delete',
       );
     if (!ok) return;
+    this.post({ type: 'deleting', harness: harnessId, preset: presetId });
     let cleared: string[] = [];
     await serializedSettingsWrite(async () => {
       const fresh = this.userList();

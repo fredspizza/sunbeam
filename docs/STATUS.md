@@ -635,10 +635,18 @@ starting sessions with it is future work.
   (`awaitingSaved`); unsaved changes are reported to the host as a draft (`draft` / `restoreDraft`) and restored
   when the panel opens again in the same window (a webview cannot veto closing); each harness is a `group` with a
   `listbox` of only its presets.
+- **Third review round:** the editor is a `fieldset` disabled while a save is in flight (no edit the save would
+  drop); drafts are sent on every change, not debounced (a panel closed right after typing, Save or Revert leaves the
+  host up to date); Start Session checks the effective registry (a workspace list that lacks the preset is refused,
+  one that differs is confirmed); a preset deleted elsewhere with unsaved changes becomes a new preset in the editor
+  (Save or Discard), a removed harness keeps the editor to discard, and a restored draft of a deleted preset comes
+  back as a new one. The host tells the panel when the user confirmed a Delete (`deleting`), so only that removal
+  drops the edits. The banners and designations scroll in a box of at most 40% of the height; the new preset's row
+  opens its editor again (narrow layout).
 - **Tests:** unit `managePresets.test.ts` (subtitle, reorder, drop position); integration `presetManager.test.ts`
-  (11 tests: list, filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top
-  pickers, Start Session and its replace confirmation, disabled harness, restored draft, delete, conflicts and review
-  fixes).
+  (13 tests: list, filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top
+  pickers, Start Session and its replace confirmation, the workspace harness list, disabled harness, restored and
+  immediate drafts, delete, conflicts and review fixes, a preset deleted elsewhere).
 - **Not done:** the manual F5 check in the Extension Development Host (also outstanding for #237); the narrow layout is
   checked only in a headless browser screenshot.
 

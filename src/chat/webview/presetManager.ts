@@ -192,6 +192,15 @@ interface OpenForm {
   footer: HTMLElement;
   errorLine: HTMLElement;
   save: HTMLButtonElement;
+  revert: HTMLButtonElement;
+  /** Everything editable: disabled while a save is in flight, so no edit is made that the save would drop. */
+  body: HTMLFieldSetElement;
+  /** Shown above the sections: the preset or harness was removed elsewhere while it had unsaved changes. */
+  notice: HTMLElement;
+  /** The harness as last seen, so the editor stays usable (to discard) when the harness is removed elsewhere. */
+  lastHarness: PresetHarness;
+  /** The label of a preset deleted elsewhere whose unsaved changes this (new) preset keeps. */
+  orphanOf?: string | undefined;
   /** Settings the user picked (config id → value). */
   edited: Record<string, string>;
   /** The fields shown, by config id → value; null while the harness has no probe result. */
@@ -427,9 +436,12 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     save,
   );
   footer.hidden = readOnly;
+  const notice = h('div', { class: 'banner warn notice', role: 'status' });
+  notice.hidden = true;
   const body = h(
-    'div',
+    'fieldset',
     { class: 'editor-body' },
+    notice,
     readOnly && harness.readOnlyReason
       ? h('div', { class: 'banner' }, icon('lock'), ` ${harness.readOnlyReason}`)
       : null,
@@ -498,6 +510,10 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     footer,
     errorLine,
     save,
+    revert,
+    body,
+    notice,
+    lastHarness: harness,
     edited: {},
     fields: null,
     setByPreset: new Set(),
@@ -659,18 +675,46 @@ function renderEditorState(
   );
 }
 
+/** Says why the editor holds changes to something that no longer exists, and offers to discard them. */
+function renderNotice(f: OpenForm): void {
+  const harnessGone = !harnessOf(f.harness);
+  const text = harnessGone
+    ? `${f.lastHarness.name} was removed elsewhere, so these changes cannot be saved unless it comes back.`
+    : f.orphanOf !== undefined
+      ? `"${f.orphanOf}" was deleted elsewhere. Save keeps your changes as a new preset; Discard drops them.`
+      : '';
+  f.notice.hidden = !text;
+  f.notice.replaceChildren(
+    ...(text
+      ? [
+          icon('warning'),
+          h('span', { class: 'banner-text' }, text),
+          h('span', { class: 'spacer' }),
+          button('Discard', 'Drop these unsaved changes', 'discard', () => {
+            form = undefined;
+            selection = undefined;
+            pane = 'list';
+            render();
+          }),
+        ]
+      : []),
+  );
+}
+
 function updateFooter(): void {
   if (!form) return;
   const dirty = isDirty();
   form.footer.classList.toggle('dirty', dirty);
   form.save.disabled = form.saving || !dirty;
+  form.revert.disabled = form.saving;
+  form.body.disabled = form.saving;
   list.querySelector(`.item.selected .dirty-dot`)?.toggleAttribute('hidden', !dirty);
 }
 
 /** Something in the form changed: update the unsaved-changes markers. */
 function changed(): void {
   updateFooter();
-  scheduleDraft();
+  sendDraft();
   scheduleReport();
 }
 
@@ -678,14 +722,11 @@ function changed(): void {
 
 /** The last draft sent to the host (JSON; `null`: none), so an unchanged one is not sent again. */
 let lastDraft = 'null';
-let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
-function scheduleDraft(): void {
-  if (draftTimer) clearTimeout(draftTimer);
-  draftTimer = setTimeout(sendDraft, 250);
-}
-
-/** Tells the host the open editor's unsaved changes (or that there are none), so closing the panel keeps them. */
+/**
+ * Tells the host the open editor's unsaved changes (or that there are none), so closing the panel keeps them. Sent at
+ * once, not debounced: a panel closed right after a keystroke, Save or Revert must leave the host up to date.
+ */
 function sendDraft(): void {
   const f = form;
   const draft: PresetDraft | undefined =
@@ -707,23 +748,34 @@ function sendDraft(): void {
 /** Opens the editor with the changes it had when the panel was closed (when its preset still exists). */
 function restoreDraft(draft: PresetDraft): void {
   const harness = harnessOf(draft.harness);
-  if (!harness || (draft.preset !== undefined && !presetOf(harness, draft.preset)) || isDirty()) {
-    // Nothing to restore it into: the host forgets it.
+  if (!harness || isDirty()) {
+    // Nothing to restore it into: the host forgets it, and the user is told.
+    if (!harness)
+      error = `Your unsaved changes to "${draft.values.label}" were dropped: its harness no longer exists.`;
     lastDraft = '';
-    scheduleDraft();
+    sendDraft();
+    render();
     return;
   }
   // The host holds this one: clearing it (Revert, Save) must be sent even before it was sent again from here.
   lastDraft = JSON.stringify(draft);
-  selection = { harness: draft.harness, preset: draft.preset };
+  // A preset deleted meanwhile: the changes come back as a new preset.
+  const gone = draft.preset !== undefined && !presetOf(harness, draft.preset);
+  selection = { harness: draft.harness, preset: gone ? undefined : draft.preset };
   pane = 'editor';
   rebuild();
   const f = form;
   if (!f) return;
   // The version it was edited from: Save still refuses when the preset changed since.
-  f.version = draft.version;
+  f.version = gone ? '' : draft.version;
   f.apply(draft.values);
   f.edited = { ...draft.edited };
+  if (gone) {
+    // The settings it showed came from the deleted preset; a new preset starts from the harness defaults.
+    f.edited = { ...(draft.values.settings ?? {}), ...draft.edited };
+    f.orphanOf = draft.values.label;
+    f.initial = '';
+  }
   f.footer
     .querySelector('.dirty-state')
     ?.append(h('span', { class: 'hint' }, ' (restored from when the panel was closed)'));
@@ -735,7 +787,7 @@ function saveForm(): void {
   const f = form;
   if (!f || f.saving) return;
   f.saving = true;
-  f.save.disabled = true;
+  updateFooter();
   showFormError('');
   post({
     type: 'save',
@@ -794,6 +846,7 @@ function choosePreset(harness: string, preset: string | undefined): void {
   }
   leaveForm(() => {
     awaitingSaved = undefined;
+    deletedHere = undefined;
     selection = { harness, preset };
     pane = 'editor';
     rebuild();
@@ -857,10 +910,8 @@ document.body.append(
       post({ type: 'openSettingsJson' });
     }),
   ),
-  shadowBanner,
-  errorBanner,
-  notes,
-  roles,
+  // Banners and designations scroll on their own, so many of them never squeeze out the list and editor.
+  h('div', { class: 'upper' }, shadowBanner, errorBanner, notes, roles),
   h('main', { class: 'master-detail' }, list, detail),
 );
 
@@ -1021,6 +1072,17 @@ function makeDraggable(item: HTMLElement, harness: PresetHarness, p: PresetRow):
   });
 }
 
+/** A list row picks on click, Enter and Space. */
+function activate(item: HTMLElement, pick: () => void): void {
+  item.addEventListener('click', pick);
+  item.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pick();
+    }
+  });
+}
+
 function listItem(harness: PresetHarness, p: PresetRow): HTMLElement {
   const key = keyOf(harness.id, p.id);
   const selected = !!selection && keyOf(selection.harness, selection.preset) === key;
@@ -1060,15 +1122,8 @@ function listItem(harness: PresetHarness, p: PresetRow): HTMLElement {
       p.remoteControl ? h('span', { title: 'Starts Remote Control' }, icon('radio-tower')) : null,
     ),
   );
-  const pick = () => {
+  activate(item, () => {
     choosePreset(harness.id, p.id);
-  };
-  item.addEventListener('click', pick);
-  item.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      pick();
-    }
   });
   if (draggable) makeDraggable(item, harness, p);
   return item;
@@ -1113,14 +1168,26 @@ function harnessGroup(harness: PresetHarness): HTMLElement | null {
           {
             class: 'item selected',
             role: 'option',
+            tabindex: '0',
             'aria-selected': 'true',
             'data-row': keyOf(harness.id, undefined),
           },
-          h('span', { class: 'item-text' }, h('span', { class: 'item-name' }, 'New preset')),
+          h(
+            'span',
+            { class: 'item-text' },
+            h('span', { class: 'item-name' }, form?.read().label.trim() || 'New preset'),
+            h('span', { class: 'item-sub' }, 'Not saved yet'),
+          ),
           h('span', { class: 'dirty-dot', hidden: !isDirty() }),
         )
       : null,
   ].filter((x): x is HTMLElement => x !== null);
+  // The new preset's row opens its editor again (narrow layout: after Back), like the other rows.
+  const newRow = newSelected ? options.at(-1) : undefined;
+  if (newRow)
+    activate(newRow, () => {
+      choosePreset(harness.id, undefined);
+    });
   return h(
     'div',
     {
@@ -1167,8 +1234,10 @@ function render(): void {
   list.replaceChildren(
     ...(groups.length ? groups : [h('div', { class: 'empty' }, 'No presets match the filter.')]),
   );
-  const harness = harnessOf(form?.harness);
+  const harness = harnessOf(form?.harness) ?? form?.lastHarness;
   if (form && harness) {
+    if (harnessOf(form.harness)) form.lastHarness = harness;
+    renderNotice(form);
     renderEditorState(form, harness, presetOf(harness, form.preset));
     if (detail.firstChild !== form.root) detail.replaceChildren(form.root);
     updateFooter();
@@ -1181,10 +1250,27 @@ function render(): void {
         h('div', {}, 'Select a preset to edit it, or add a new one.'),
       ),
     );
-  scheduleDraft();
+  sendDraft();
   document.body.classList.toggle('narrow', narrow);
   document.body.dataset['pane'] = narrow ? pane : 'both';
   scheduleReport();
+}
+
+/** The preset the user confirmed deleting: its removal drops the editor even with unsaved changes. */
+let deletedHere: string | undefined;
+
+/** The open editor's preset was deleted elsewhere: it becomes a new preset with the same values and edits. */
+function keepAsNew(f: OpenForm, harness: PresetHarness): void {
+  // The settings shown came from the deleted preset; a new preset starts from the harness defaults.
+  if (f.fields) f.edited = { ...f.fields, ...f.edited };
+  f.orphanOf = presetOf(f.lastHarness, f.preset)?.label ?? f.read().label;
+  f.preset = undefined;
+  f.version = '';
+  f.key = keyOf(harness.id, undefined);
+  f.root.dataset['form'] = f.key;
+  f.initial = '';
+  selection = { harness: harness.id, preset: undefined };
+  if (harness.probed) requestFields(f);
 }
 
 /** A new state: keep the selection and its form unless the preset is gone or changed with no edits here. */
@@ -1198,8 +1284,17 @@ function applyState(next: PresetsState): void {
     if (preset && awaitingSaved === key) awaitingSaved = undefined;
     if (harness && !preset && awaitingSaved === key) {
       // Just saved as a new preset; this state was sent before the save: keep it selected.
+    } else if (
+      form &&
+      isDirty(form) &&
+      deletedHere !== key &&
+      (!harness || (selection.preset !== undefined && !preset))
+    ) {
+      // Deleted elsewhere with unsaved changes here: they are kept (#240 review).
+      if (harness && selection.preset !== undefined) keepAsNew(form, harness);
     } else if (!harness || (selection.preset !== undefined && !preset)) {
-      // Deleted (here or elsewhere): its editor goes too.
+      // Deleted (here, or elsewhere without changes): its editor goes too.
+      if (deletedHere === key) deletedHere = undefined;
       selection = undefined;
       form = undefined;
       pane = 'list';
@@ -1316,6 +1411,8 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
       }
       return;
     case 'error':
+      // A refused delete (changed while confirming) leaves the preset: a later removal elsewhere keeps the edits.
+      deletedHere = undefined;
       if (msg.form !== undefined && form?.key === msg.form) {
         form.saving = false;
         pendingLeave = undefined;
@@ -1332,6 +1429,8 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
       form.saving = false;
       form.edited = {};
       form.initial = snapshot(form);
+      form.orphanOf = undefined;
+      updateFooter();
       const leave = pendingLeave;
       pendingLeave = undefined;
       if (leave) {
@@ -1347,6 +1446,9 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
     }
     case 'restoreDraft':
       restoreDraft(msg.draft);
+      return;
+    case 'deleting':
+      deletedHere = keyOf(msg.harness, msg.preset);
       return;
     case 'leave': {
       const leave = pendingLeave;

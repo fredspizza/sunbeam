@@ -443,7 +443,74 @@ suite('Manage Presets (integration, #237)', function () {
     assert.equal(r.values?.label, 'Kept');
     click(`${E('mock-presets/keep')} button[data-action="revert"]`);
     await until((x) => !x.dirty, 'reverted');
-    await waitFor(() => manager().pendingDraft() === undefined, 5000, 'draft dropped');
+    // Sent at once, not debounced: the host is up to date as soon as the panel shows the change.
+    assert.equal(manager().pendingDraft(), undefined, 'draft dropped');
+
+    // Closing right after an edit keeps it; closing right after Revert does not bring it back.
+    type(`${E('mock-presets/keep')} input[name="description"]`, 'Quick');
+    await until((x) => x.dirty, 'edited');
+    manager().closePanel();
+    await vscode.commands.executeCommand('sunbeam.managePresets');
+    await until((x) => x.dirty && x.values?.description === 'Quick', 'restored at once');
+    click(`${E('mock-presets/keep')} button[data-action="revert"]`);
+    await until((x) => !x.dirty, 'reverted again');
+    manager().closePanel();
+    await vscode.commands.executeCommand('sunbeam.managePresets');
+    const again = await until((x) => !!row(x, 'mock-presets/keep'), 'reopened');
+    assert.equal(again.dirty, false, 'nothing restored');
+  });
+
+  test('Start Session checks the harness list New Session uses (#240 review)', async () => {
+    await open('mock-presets/rc', false);
+    const all =
+      config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+    const mine = all.find((h) => h.id === 'mock-presets')!;
+    try {
+      // A workspace list without the preset: refused with the reason, no form.
+      await config().update(
+        'harnesses',
+        [{ ...mine, presets: (mine.presets ?? []).filter((p) => p.id !== 'rc') }],
+        vscode.ConfigurationTarget.Workspace,
+      );
+      await waitFor(
+        () => !api.registry.get('mock-presets')?.startPresets?.some((p) => p.id === 'rc'),
+        5000,
+        'shadowed',
+      );
+      await until((x) => x.shadowed, 'banner');
+      click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+      await until((x) => x.error.includes('has no preset'), 'refused');
+      assert.equal(api.sessionsPanel.newSessionForms.isOpen, false);
+      // A workspace version that differs: asked first.
+      await config().update(
+        'harnesses',
+        [
+          {
+            ...mine,
+            presets: (mine.presets ?? []).map((p) =>
+              p.id === 'rc' ? { ...p, label: 'Workspace RC' } : p,
+            ),
+          },
+        ],
+        vscode.ConfigurationTarget.Workspace,
+      );
+      await waitFor(
+        () =>
+          api.registry
+            .get('mock-presets')
+            ?.startPresets?.some((p) => p.label === 'Workspace RC') === true,
+        5000,
+        'workspace version',
+      );
+      prompter.confirmAnswer = false;
+      click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+      await waitFor(() => prompter.confirms.length === 1, 5000, 'asked');
+      assert.match(prompter.confirms[0]!.message, /this workspace's "Workspace RC"/);
+      assert.equal(api.sessionsPanel.newSessionForms.isOpen, false);
+    } finally {
+      await config().update('harnesses', undefined, vscode.ConfigurationTarget.Workspace);
+      await waitFor(() => api.registry.get('mock-other') !== undefined, 5000, 'user list back');
+    }
   });
 
   test('delete asks first and clears the designations of the preset', async () => {
@@ -601,5 +668,56 @@ suite('Manage Presets (integration, #237)', function () {
     } finally {
       prompter.confirm = ScriptedPrompter.prototype.confirm.bind(prompter);
     }
+  });
+
+  test('a preset deleted elsewhere keeps the unsaved changes as a new preset (#240 review)', async () => {
+    await open('mock-presets/rc', false);
+    type(`${E('mock-presets/rc')} input[name="description"]`, 'Mine');
+    await until((x) => x.dirty, 'edited');
+    const list =
+      config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+    await config().update(
+      'harnesses',
+      list.map((h) =>
+        h.id === 'mock-presets' ? { ...h, presets: h.presets?.filter((p) => p.id !== 'rc') } : h,
+      ),
+      vscode.ConfigurationTarget.Global,
+    );
+    await until(
+      (x) =>
+        !row(x, 'mock-presets/rc') &&
+        x.editing === 'mock-presets/+new' &&
+        x.dirty &&
+        x.values?.description === 'Mine',
+      'kept as a new preset',
+    );
+    click(`${E('mock-presets/+new')} button[data-action="save"]`);
+    await waitFor(
+      () => userPresets('mock-presets').some((p) => p.description === 'Mine'),
+      10_000,
+      'saved as new',
+    );
+    const saved = userPresets('mock-presets').find((p) => p.description === 'Mine')!;
+    assert.equal(saved.label, 'Changed');
+    await until((x) => x.editing === `mock-presets/${saved.id}` && !x.dirty, 'selected');
+
+    // Discard drops them instead.
+    await open(`mock-presets/${saved.id}`, false);
+    type(`${E(`mock-presets/${saved.id}`)} input[name="description"]`, 'Again');
+    await until((x) => x.dirty, 'edited again');
+    const now =
+      config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+    await config().update(
+      'harnesses',
+      now.map((h) =>
+        h.id === 'mock-presets'
+          ? { ...h, presets: h.presets?.filter((p) => p.id !== saved.id) }
+          : h,
+      ),
+      vscode.ConfigurationTarget.Global,
+    );
+    await until((x) => x.editing === 'mock-presets/+new' && x.dirty, 'kept again');
+    click('button[data-action="discard"]');
+    await until((x) => x.editing === '' && !x.dirty, 'discarded');
   });
 });
