@@ -629,6 +629,18 @@ could not be removed. Decisions (user, recorded on #236):
     archived) sets `archivedWithCaller: false`, and the caller checks no longer archive it again.
   - Tests: unit (`continue` on an archived delegate resumes nothing; an unarchived worktree owner stays shown through
     caller checks and a load).
+- Third review:
+  - **Delete Session with Remove Worktree** (all sessions, now reachable from delegate rows): accepting the removal
+    closed the connection first, so `SessionService.delete` then failed and the session stayed while its worktree was
+    gone. `WorktreeCleanup.deleteSession` asks first, lets the agent delete the session, then removes the worktree
+    from the record kept from before (a failed delete leaves the worktree alone). Spec 07 §2 updated.
+  - **Late launch:** a delegate whose `session/new` finishes after its caller was archived (so the cascade could not
+    see it) is archived with `archivedWithCaller: true` and closed; `start` rejects with "was archived". A caller
+    archived without having been connected is now caught too.
+  - **Fresh start (#152):** `startFresh` copies group, archive state, titles and the delegate info from the record
+    as it is after the new session was created, not from before, so archiving during the reconnect is kept.
+  - Tests: unit (caller archived during launch; archive during a fresh start) and integration (`phase7.test.ts`:
+    Delete Session with Remove Worktree deletes the session and removes the worktree).
 
 ## #170 — Flaky Git integration test: upstream commit from stale Git extension state ✅
 

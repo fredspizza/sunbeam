@@ -256,8 +256,9 @@ toggle, filter), shows at the root like any session. Once a window has restored 
 is archived is archived too, and one whose caller is missing is forgotten, or archived while it owns a worktree
 Sunbeam created (its record is what Worktree Cleanup needs; #236); one the user unarchives then stays shown. Archiving
 a delegate whose turn runs (also while it still reconnects) asks first and ends the turn as cancelled, and the
-caller's `continue` refuses an archived delegate. Delegates raise the usual attention signals (§8);
-their cost is never added to the caller's.
+caller's `continue` refuses an archived delegate. A delegate whose launch finishes after its caller was archived is
+archived with it, and one started fresh in place of a never-prompted delegate (#152) keeps the latest archive state.
+Delegates raise the usual attention signals (§8); their cost is never added to the caller's.
 
 **Expanded children** (#103, #203, #215): the session's subagent rows, then its delegate rows, directly under the
 session row (no Subagents or Delegates category nodes). The settings and working directory are in the Session Info
