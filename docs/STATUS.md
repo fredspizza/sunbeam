@@ -619,6 +619,11 @@ raw `_meta` is editable; settings are read-only until the harness probe has a re
     the settings (the harness may come back); deleting a preset in the panel clears its designations.
   - Disabled harnesses are listed (dimmed) so their presets can still be edited, but cannot load settings.
   - No built-in presets exist today; one would show **Customize** (saves a user copy with its id) and no Delete.
+- **Review fixes (PR #238):** an edit keeps the preset's own Remote Control command (`/remote-control laptop`, its
+  re-run choice) and adds a bare one only when it had none; Save sends a setting whose fields reply has not come back
+  yet; the defaults row's harness-default mark comes from the host, so a stale `harnessDefaultPresets` entry can be
+  cleared; Delete refuses when the preset changed while the confirmation was open; a fields request without a probe
+  result is answered with a note (the config options are kept).
 - **Tests:** unit `managePresets.test.ts` (grouping, remove, designations and fallbacks), `newSessionForm.test.ts`
   (the default and harness default presets selected on open, fallbacks, prefill), `temporarySessions.test.ts`
   (review presets first); integration `presetManager.test.ts` (menu entry, add with probed settings, edit keeping

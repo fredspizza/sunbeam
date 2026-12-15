@@ -421,6 +421,7 @@ export class PresetManager implements vscode.Disposable {
         defaultsSummary: describeStartOptions(def.startDefaults),
         defaultsIsDefault: isDefault(d, { harness: def.id }),
         defaultsIsReview: isReview(d, { harness: def.id }),
+        defaultsIsHarnessDefault: !Object.hasOwn(d.harnessDefaults, def.id),
         remoteControl: !!def.remoteControlCommand,
         probed: result !== undefined,
         ...(probeNote ? { probeNote } : {}),
@@ -550,7 +551,19 @@ export class PresetManager implements vscode.Disposable {
     const list = this.userList();
     const def = this.defs(typeof list === 'string' ? [] : list).find((d) => d.id === msg.harness);
     const result = this.probeResult(msg.harness);
-    if (!def || !result) return;
+    if (!def || !result) {
+      // Answered anyway, so the form does not wait for ever; its config options are kept as they are.
+      this.post({
+        type: 'fields',
+        form: msg.form,
+        request: msg.request,
+        fields: [],
+        note: def
+          ? `The settings of ${def.displayName} are not loaded, so they are kept as they are.`
+          : 'That harness no longer exists.',
+      });
+      return;
+    }
     const fields = settingsFields({
       result,
       start: resolveStartOptions(def, msg.preset).configOptions,
@@ -644,18 +657,21 @@ export class PresetManager implements vscode.Disposable {
       .map((c) => ({ text: c.text.trim(), rerunOnReconnect: c.rerunOnReconnect }))
       .filter((c) => c.text);
     if (command) {
+      const isRemoteControl = (c: { text: string; rerunOnReconnect: boolean }) =>
+        hasRemoteControl({ configOptions: [], startupCommands: [c] }, command);
+      // The form leaves the command out of the editable list; one typed there anyway is dropped.
+      startupCommands = startupCommands.filter((c) => !isRemoteControl(c));
       // The defaults run it already: a second copy would send it twice (as Save as Start Option does, #222).
       const fromDefaults = !!def.startDefaults && hasRemoteControl(def.startDefaults, command);
-      startupCommands = withRemoteControl(
-        { configOptions: [], startupCommands },
-        command,
-        false,
-      ).startupCommands;
-      startupCommands = withRemoteControl(
-        { configOptions: [], startupCommands },
-        command,
-        values.remoteControl && !fromDefaults,
-      ).startupCommands;
+      if (values.remoteControl && !fromDefaults) {
+        // The preset's own form (`/remote-control laptop`, its re-run choice) stays as it was; a bare one is added
+        // only when it had none.
+        const kept = existing?.startupCommands.filter(isRemoteControl) ?? [];
+        startupCommands = kept.length
+          ? [...startupCommands, ...kept]
+          : withRemoteControl({ configOptions: [], startupCommands }, command, true)
+              .startupCommands;
+      }
     }
     const raw = presetToRaw(id, label, description, {
       configOptions,
@@ -687,6 +703,7 @@ export class PresetManager implements vscode.Disposable {
     ].filter(isString);
     const withoutIt = withoutUserPreset(list, harnessId, presetId);
     if (typeof withoutIt === 'string') throw new Refusal(withoutIt);
+    const confirmed = this.userPresetJson(list, harnessId, presetId);
     const builtinReturns = !!this.defs(withoutIt)
       .find((x) => x.id === harnessId)
       ?.startPresets?.some((p) => p.id === presetId);
@@ -710,6 +727,11 @@ export class PresetManager implements vscode.Disposable {
     await serializedSettingsWrite(async () => {
       const fresh = this.userList();
       if (typeof fresh === 'string') throw new Refusal(fresh);
+      // Only the preset the user confirmed is deleted (as Manage Harnesses' Remove, #160 review).
+      if (this.userPresetJson(fresh, harnessId, presetId) !== confirmed)
+        throw new Refusal(
+          `"${preset.label}" changed while you were confirming, so nothing was deleted. Try again.`,
+        );
       const next = withoutUserPreset(fresh, harnessId, presetId);
       if (typeof next === 'string') throw new Refusal(next);
       await vscode.workspace
@@ -725,6 +747,15 @@ export class PresetManager implements vscode.Disposable {
       void vscode.window.showInformationMessage(
         `Deleted the preset "${preset.label}". It was ${roles.join(' and ')}; that is cleared now.`,
       );
+  }
+
+  /** The user preset as stored (JSON), to tell whether it changed meanwhile. */
+  private userPresetJson(list: readonly unknown[], harnessId: string, presetId: string) {
+    return JSON.stringify(
+      userPresets(list, harnessId).findLast(
+        (p) => isString(p['id']) && p['id'].trim() === presetId,
+      ),
+    );
   }
 
   // ---------------- test seams ----------------

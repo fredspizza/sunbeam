@@ -52,6 +52,8 @@ export interface PresetHarness {
   /** The "harness defaults only" row is the global default / a review preset. */
   defaultsIsDefault: boolean;
   defaultsIsReview: boolean;
+  /** No default preset is set for the harness (a stale one counts as set, so it can be cleared). */
+  defaultsIsHarnessDefault: boolean;
   /** The harness offers a Remote Control checkbox (#222). */
   remoteControl: boolean;
   /** Settings (model, effort, mode, …) can be edited: the harness probe has a result. */
@@ -85,7 +87,14 @@ export interface PresetForm {
 export type PresetsHostMessage =
   | { type: 'state'; state: PresetsState; testMode: boolean }
   /** The settings fields for an open form (answer to `fields`). */
-  | { type: 'fields'; form: string; request: number; fields: SettingField[] }
+  /** `note`: why there are no settings to edit now (the form keeps the preset's config options as they are). */
+  | {
+      type: 'fields';
+      form: string;
+      request: number;
+      fields: SettingField[];
+      note?: string | undefined;
+    }
   /** An action failed; `form` names the open form that shows it. */
   | { type: 'error'; message: string; form?: string | undefined }
   /** The form was saved: close it. */

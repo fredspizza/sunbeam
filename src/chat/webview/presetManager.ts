@@ -172,6 +172,14 @@ function renderFields(form: OpenForm, fields: SettingField[]): void {
   scheduleReport();
 }
 
+/** No settings to edit now: the form keeps the preset's config options (`fields` null) and says why. */
+function showSettingsNote(form: OpenForm, note: string): void {
+  form.fields = null;
+  form.edited = {};
+  form.settings.replaceChildren(h('div', { class: 'muted', 'data-settings-note': '' }, note));
+  scheduleReport();
+}
+
 function requestFields(form: OpenForm): void {
   form.request = ++requests;
   post({
@@ -213,7 +221,8 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
   const read = (): PresetForm => ({
     label: label.value,
     description: description.value,
-    settings: form.fields ? { ...form.fields } : null,
+    // A choice whose fields reply has not come back yet still counts.
+    settings: form.fields ? { ...form.fields, ...form.edited } : null,
     commands: [...commands.querySelectorAll('.command-row')].map((r) => ({
       text: r.querySelector<HTMLInputElement>('.command-text')?.value ?? '',
       rerunOnReconnect: r.querySelector<HTMLInputElement>('input[name="rerun"]')?.checked === true,
@@ -435,7 +444,6 @@ function presetRow(harness: PresetHarness, group: string, p: PresetRow): HTMLEle
 }
 
 function harnessSection(harness: PresetHarness): HTMLElement {
-  const isHarnessDefault = !harness.groups.some((g) => g.presets.some((p) => p.isHarnessDefault));
   const add = button(
     'Add Preset',
     harness.writable
@@ -461,7 +469,7 @@ function harnessSection(harness: PresetHarness): HTMLElement {
         { harness: harness.id },
         {
           isDefault: harness.defaultsIsDefault,
-          isHarnessDefault,
+          isHarnessDefault: harness.defaultsIsHarnessDefault,
           isReview: harness.defaultsIsReview,
         },
       ),
@@ -628,8 +636,10 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
       }
       return;
     case 'fields':
-      if (openForm?.key === msg.form && openForm.request === msg.request)
-        renderFields(openForm, msg.fields);
+      if (openForm?.key === msg.form && openForm.request === msg.request) {
+        if (msg.note !== undefined) showSettingsNote(openForm, msg.note);
+        else renderFields(openForm, msg.fields);
+      }
       return;
     case 'error':
       if (msg.form !== undefined && openForm?.key === msg.form) showFormError(msg.message);

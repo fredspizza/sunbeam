@@ -72,7 +72,17 @@ suite('Manage Presets (integration, #237)', function () {
           args: launch.args,
           env: launch.env,
           remoteControlCommand: '/remote-control',
-          presets: [{ id: 'keep', label: 'Keep', meta: { a: 1 }, extra: 'kept' }],
+          presets: [
+            { id: 'keep', label: 'Keep', meta: { a: 1 }, extra: 'kept' },
+            {
+              id: 'rc',
+              label: 'RC',
+              startupCommands: [
+                '/hello',
+                { text: '/remote-control laptop', rerunOnReconnect: false },
+              ],
+            },
+          ],
         },
         {
           id: 'mock-other',
@@ -262,5 +272,80 @@ suite('Manage Presets (integration, #237)', function () {
     const f = await form.open();
     assert.notEqual(f.fields.harness.value, '');
     api.sessionsPanel.newSessionForms.dispose();
+  });
+
+  test('review fixes: Remote Control kept as written, stale harness default cleared, delete of a changed preset refused', async () => {
+    type RawCommand = string | { text: string; rerunOnReconnect?: boolean };
+    const commands = () =>
+      (
+        userPresets('mock-presets').find((p) => p.id === 'rc') as
+          (RawPreset & { startupCommands?: RawCommand[] }) | undefined
+      )?.startupCommands;
+    // An edit keeps `/remote-control laptop` and its re-run choice.
+    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
+    await until((x) => x.editing === 'mock-presets/rc' && 'model' in x.fields, 'edit form');
+    type('[data-form="mock-presets/rc"] input[name="label"]', 'RC laptop');
+    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await waitFor(
+      () => userPresets('mock-presets').find((p) => p.id === 'rc')?.label === 'RC laptop',
+      10_000,
+      'renamed',
+    );
+    assert.deepEqual(commands(), ['/hello', '/remote-control laptop']);
+    // Clearing the box removes it.
+    await until((x) => !x.editing, 'form closed');
+    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
+    await until((x) => x.editing === 'mock-presets/rc', 'edit form again');
+    type('[data-form="mock-presets/rc"] input[name="remoteControl"]', 'false');
+    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await waitFor(() => commands()?.length === 1, 10_000, 'Remote Control removed');
+    assert.deepEqual(commands(), ['/hello']);
+
+    // A harness default that points to a deleted preset: the defaults row is not marked, so it can be chosen.
+    await config().update(
+      'harnessDefaultPresets',
+      { 'mock-presets': 'gone' },
+      vscode.ConfigurationTarget.Global,
+    );
+    await until((x) => row(x, 'mock-presets/')?.isHarnessDefault === false, 'stale not marked');
+    click('[data-row="mock-presets/"] button[data-action="harness-default"]');
+    await waitFor(
+      () =>
+        config().get('harnessDefaultPresets') !== undefined &&
+        JSON.stringify(config().get('harnessDefaultPresets')) === '{}',
+      10_000,
+      'stale default cleared',
+    );
+
+    // The preset changes elsewhere while Delete asks: nothing is deleted.
+    prompter.confirm = async (message: string, detail: string) => {
+      prompter.confirms.push({ message, detail });
+      const list =
+        config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+      await config().update(
+        'harnesses',
+        list.map((h) =>
+          h.id === 'mock-presets'
+            ? {
+                ...h,
+                presets: h.presets?.map((p) => (p.id === 'rc' ? { ...p, label: 'Changed' } : p)),
+              }
+            : h,
+        ),
+        vscode.ConfigurationTarget.Global,
+      );
+      return true;
+    };
+    try {
+      click('[data-row="mock-presets/rc"] button[data-action="delete"]');
+      const r = await until(
+        (x) => x.error.includes('changed while you were confirming'),
+        'refused',
+      );
+      assert.ok(r.error);
+      assert.equal(userPresets('mock-presets').find((p) => p.id === 'rc')?.label, 'Changed');
+    } finally {
+      prompter.confirm = ScriptedPrompter.prototype.confirm.bind(prompter);
+    }
   });
 });
