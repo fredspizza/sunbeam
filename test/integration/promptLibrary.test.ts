@@ -252,43 +252,53 @@ suite('Prompt Library (integration, #131)', function () {
   test('Enter during IME composition in Name or Description does not save (#133)', async () => {
     const named = (name: string) =>
       api.promptLibrary.current().prompts.find((p) => p.name === name);
-    api.promptLibraryEditors.open();
-    await waitFor(() => api.promptLibraryEditors.rendered() !== undefined, 10_000, 'editor');
-    api.promptLibraryEditors.test(undefined, { type: 'testBody', tab: 'default', text: 'x' });
-    // A valid name first, so a Save would succeed (and close the editor).
-    api.promptLibraryEditors.test(undefined, { type: 'testField', field: 'name', value: 'IME' });
-    for (const field of ['name', 'description'] as const) {
+    try {
+      api.promptLibraryEditors.open();
+      await waitFor(() => api.promptLibraryEditors.rendered() !== undefined, 10_000, 'editor');
+      api.promptLibraryEditors.test(undefined, { type: 'testBody', tab: 'default', text: 'x' });
+      // A valid name first, so a Save would succeed (and close the editor).
+      api.promptLibraryEditors.test(undefined, { type: 'testField', field: 'name', value: 'IME' });
+      for (const field of ['name', 'description'] as const) {
+        api.promptLibraryEditors.test(undefined, {
+          type: 'testKey',
+          field,
+          key: 'Enter',
+          isComposing: true,
+        });
+      }
+      // Test messages run in order: once this field shows, both composing Enters were handled.
+      api.promptLibraryEditors.test(undefined, {
+        type: 'testField',
+        field: 'description',
+        value: 'marker',
+      });
+      await waitFor(
+        () => api.promptLibraryEditors.rendered()?.description === 'marker',
+        5000,
+        'keys handled',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.ok(api.promptLibraryEditors.isOpen(), 'still open');
+      assert.equal(named('IME'), undefined, 'nothing saved');
+
       api.promptLibraryEditors.test(undefined, {
         type: 'testKey',
-        field,
+        field: 'name',
         key: 'Enter',
-        isComposing: true,
+        isComposing: false,
       });
+      await waitFor(() => !api.promptLibraryEditors.isOpen(), 5000, 'saved by a plain Enter');
+      await waitFor(() => named('IME') !== undefined, 5000, 'prompt saved');
+    } finally {
+      // #133 review: a failed step must not leave the editor or the prompt to later tests.
+      if (api.promptLibraryEditors.isOpen())
+        api.promptLibraryEditors.test(undefined, {
+          type: 'testClick',
+          selector: '[data-action="cancel"]',
+        });
+      const left = named('IME');
+      if (left) await api.promptLibrary.delete(left.id);
     }
-    // Test messages run in order: once this field shows, both composing Enters were handled.
-    api.promptLibraryEditors.test(undefined, {
-      type: 'testField',
-      field: 'description',
-      value: 'marker',
-    });
-    await waitFor(
-      () => api.promptLibraryEditors.rendered()?.description === 'marker',
-      5000,
-      'keys handled',
-    );
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.ok(api.promptLibraryEditors.isOpen(), 'still open');
-    assert.equal(named('IME'), undefined, 'nothing saved');
-
-    api.promptLibraryEditors.test(undefined, {
-      type: 'testKey',
-      field: 'name',
-      key: 'Enter',
-      isComposing: false,
-    });
-    await waitFor(() => !api.promptLibraryEditors.isOpen(), 5000, 'saved by a plain Enter');
-    await waitFor(() => named('IME') !== undefined, 5000, 'prompt saved');
-    await api.promptLibrary.delete(named('IME')!.id);
   });
 
   test('a built-in can be edited and reset to its default', async () => {
@@ -411,71 +421,105 @@ suite('Prompt Library (integration, #131)', function () {
 
   test('a user prompt hidden by a repository prompt needs a confirmation; removing the folder reloads (#133)', async () => {
     const dir = path.join(workspace, '.sunbeam', 'prompts');
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'team.md'), '---\nname: Team prompt\n---\nOurs.\n');
-    await fs.writeFile(
-      path.join(dir, 'team-branch.md'),
-      '---\nname: Review branch\n---\nTeam review of {{branch}}.\n',
-    );
-    await waitFor(
-      () =>
-        api.promptLibrary.forBuiltin('review-branch')?.source === 'workspace' &&
-        api.promptLibrary.current().prompts.some((p) => p.name === 'Team prompt'),
-      10_000,
-      'repository prompts read',
-    );
-    const mine = () =>
+    const teamPrompts = () =>
       api.promptLibrary
         .current()
-        .prompts.find((p) => p.source === 'user' && p.name === 'team PROMPT');
-
-    api.promptLibraryEditors.open();
-    await waitFor(() => api.promptLibraryEditors.rendered() !== undefined, 10_000, 'editor');
-    api.promptLibraryEditors.test(undefined, {
-      type: 'testField',
-      field: 'name',
-      value: 'team PROMPT',
-    });
-    api.promptLibraryEditors.test(undefined, { type: 'testBody', tab: 'default', text: 'Mine.' });
-    const save = () => {
-      api.promptLibraryEditors.test(undefined, {
-        type: 'testClick',
-        selector: '[data-action="save"]',
-      });
+        .prompts.filter((p) => p.source === 'user' && p.name.toLowerCase() === 'team prompt');
+    const mine = () => teamPrompts().find((p) => p.name === 'team PROMPT');
+    const editors = () => api.promptLibraryEditors;
+    const click = (key: string | undefined, action: string) => {
+      editors().test(key, { type: 'testClick', selector: `[data-action="${action}"]` });
     };
-    prompter.confirmAnswer = false;
-    save();
-    await waitFor(() => prompter.confirms.length === 1, 5000, 'asked');
-    assert.match(prompter.confirms[0]!.message, /repository prompt "Team prompt" replaces/);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.ok(api.promptLibraryEditors.isOpen(), 'kept open when not confirmed');
-    assert.equal(mine(), undefined, 'not saved');
+    let id: string | undefined;
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'team.md'), '---\nname: Team prompt\n---\nOurs.\n');
+      await fs.writeFile(
+        path.join(dir, 'team-branch.md'),
+        '---\nname: Review branch\n---\nTeam review of {{branch}}.\n',
+      );
+      await waitFor(
+        () =>
+          api.promptLibrary.forBuiltin('review-branch')?.source === 'workspace' &&
+          api.promptLibrary.current().prompts.some((p) => p.name === 'Team prompt'),
+        10_000,
+        'repository prompts read',
+      );
 
-    prompter.confirmAnswer = true;
-    save();
-    await waitFor(() => !api.promptLibraryEditors.isOpen(), 5000, 'saved after confirmation');
-    assert.equal(prompter.confirms.length, 2);
-    await waitFor(() => mine()?.shadowedBy !== undefined, 5000, 'saved, hidden here');
+      editors().open();
+      await waitFor(() => editors().rendered() !== undefined, 10_000, 'editor');
+      // An error from an earlier Save goes away with the next one (#133 review).
+      click(undefined, 'save');
+      await waitFor(
+        () => (editors().rendered()?.error ?? '').includes('Enter a name'),
+        5000,
+        'empty name refused',
+      );
+      editors().test(undefined, { type: 'testField', field: 'name', value: 'team PROMPT' });
+      editors().test(undefined, { type: 'testBody', tab: 'default', text: 'Mine.' });
+      prompter.confirmAnswer = false;
+      click(undefined, 'save');
+      await waitFor(() => prompter.confirms.length === 1, 5000, 'asked');
+      assert.match(prompter.confirms[0]!.message, /repository prompt "Team prompt" replaces/);
+      await waitFor(() => editors().rendered()?.error === '', 5000, 'old error cleared');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.ok(editors().isOpen(), 'kept open when not confirmed');
+      assert.equal(mine(), undefined, 'not saved');
 
-    // Re-saving it under the same name asks nothing.
-    const id = mine()!.id;
-    api.promptLibraryEditors.open(id);
-    await waitFor(() => api.promptLibraryEditors.rendered(id) !== undefined, 10_000, 'editor');
-    api.promptLibraryEditors.test(id, { type: 'testBody', tab: 'default', text: 'Mine too.' });
-    api.promptLibraryEditors.test(id, { type: 'testClick', selector: '[data-action="save"]' });
-    await waitFor(() => !api.promptLibraryEditors.isOpen(id), 5000, 're-saved');
-    assert.equal(prompter.confirms.length, 2, 'no new confirmation');
+      // Another prompt takes the name while the user is asked: the Save checks again (#133 review).
+      prompter.confirmWith = async () => {
+        await api.promptLibrary.save(undefined, {
+          name: 'Team prompt',
+          description: '',
+          body: 'Other.',
+          overrides: {},
+        });
+        return true;
+      };
+      click(undefined, 'save');
+      await waitFor(
+        () => (editors().rendered()?.error ?? '').includes('already exists'),
+        5000,
+        'refused after the confirmation',
+      );
+      assert.ok(editors().isOpen());
+      assert.equal(mine(), undefined, 'not saved');
+      for (const p of teamPrompts()) await api.promptLibrary.delete(p.id);
 
-    // The whole folder goes (`rm -r`, a branch switch): the built-in and the user prompt are back.
-    await fs.rm(dir, { recursive: true });
-    await waitFor(
-      () =>
-        api.promptLibrary.forBuiltin('review-branch')?.source === 'builtin' &&
-        mine()?.shadowedBy === undefined,
-      10_000,
-      'library reloaded',
-    );
-    await api.promptLibrary.delete(id);
+      prompter.confirmWith = undefined;
+      prompter.confirmAnswer = true;
+      click(undefined, 'save');
+      await waitFor(() => !editors().isOpen(), 5000, 'saved after confirmation');
+      assert.equal(prompter.confirms.length, 3);
+      await waitFor(() => mine()?.shadowedBy !== undefined, 5000, 'saved, hidden here');
+
+      // Re-saving it under the same name asks nothing.
+      id = mine()!.id;
+      editors().open(id);
+      await waitFor(() => editors().rendered(id) !== undefined, 10_000, 'editor');
+      editors().test(id, { type: 'testBody', tab: 'default', text: 'Mine too.' });
+      click(id, 'save');
+      await waitFor(() => !editors().isOpen(id), 5000, 're-saved');
+      assert.equal(prompter.confirms.length, 3, 'no new confirmation');
+
+      // The whole folder goes (`rm -r`, a branch switch): the built-in and the user prompt are back.
+      await fs.rm(dir, { recursive: true });
+      await waitFor(
+        () =>
+          api.promptLibrary.forBuiltin('review-branch')?.source === 'builtin' &&
+          mine()?.shadowedBy === undefined,
+        10_000,
+        'library reloaded',
+      );
+    } finally {
+      // #133 review: a failed step must not leave the repository prompts or the user prompt to later tests.
+      prompter.confirmWith = undefined;
+      if (editors().isOpen()) click(undefined, 'cancel');
+      if (id !== undefined && editors().isOpen(id)) click(id, 'cancel');
+      for (const p of teamPrompts()) await api.promptLibrary.delete(p.id);
+      await fs.rm(dir, { recursive: true, force: true });
+      await api.promptLibrary.reloadWorkspace();
+    }
   });
 
   test('overlapping saves and deletes are all kept (#184)', async () => {

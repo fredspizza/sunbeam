@@ -341,6 +341,8 @@ export class PromptLibraryEditors implements vscode.Disposable {
         return;
       }
       case 'save': {
+        // A second Save while one asks or writes would check the name against a library without the first.
+        if (editor.confirming || editor.saving) return;
         const id = editor.key === NEW ? undefined : editor.key;
         const existing = id === undefined ? undefined : library.get(id);
         const target: LibraryEditorTarget =
@@ -357,7 +359,6 @@ export class PromptLibraryEditors implements vscode.Disposable {
         // #133: a repository prompt of that name would hide this one here; save only when the user agrees.
         const replacement = repositoryReplacement(library.current(), msg.fields.name, target, id);
         if (replacement) {
-          if (editor.confirming) return;
           editor.confirming = true;
           let ok: boolean;
           try {
@@ -372,6 +373,12 @@ export class PromptLibraryEditors implements vscode.Disposable {
             editor.confirming = false;
           }
           if (!ok || editor.closed) return;
+          // The library may have changed while the user was asked (a reload, another editor's save).
+          const now = nameError(library.current(), msg.fields.name, target, id);
+          if (now) {
+            editor.post({ type: 'error', message: now });
+            return;
+          }
         }
         const name = msg.fields.name.trim();
         const saving = library

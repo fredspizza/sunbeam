@@ -197,12 +197,10 @@ export class PromptLibrary implements vscode.Disposable {
         this.scheduleReload();
       };
       // #133: removing (or restoring) the whole `.sunbeam/prompts` or `.sunbeam` folder (`rm -r`, a branch
-      // switch) is often reported only as the folder's own event, which the `*.md` glob does not match.
+      // switch) is often reported only as the folder's own event, which the `*.md` glob does not match. A delete
+      // and re-create in quick succession can reach us as one change event, so changes count too.
       const folders = vscode.workspace.createFileSystemWatcher(
         new vscode.RelativePattern(folder, `{.sunbeam,${WORKSPACE_PROMPTS_DIR}}`),
-        false,
-        true,
-        false,
       );
       this.watchers.push(
         watcher,
@@ -211,6 +209,7 @@ export class PromptLibrary implements vscode.Disposable {
         watcher.onDidDelete(reload),
         folders,
         folders.onDidCreate(reload),
+        folders.onDidChange(reload),
         folders.onDidDelete(reload),
       );
     }

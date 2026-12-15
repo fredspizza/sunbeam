@@ -216,6 +216,13 @@ suite('Prompt Library: repository prompts (#131)', () => {
     // An ignored repository prompt (an untrusted replacement of a required one) hides nothing.
     assert.equal(repositoryReplacement(l, 'Review commit', 'user'), undefined);
     assert.ok(l.ignored.some((i) => i.name === 'Review commit'));
+    // A required prompt renamed to it: in an untrusted workspace the repository prompt is the one ignored
+    // (#133 review); in a trusted one it replaces the required prompt.
+    assert.equal(repositoryReplacement(l, 'Team prompt', 'user', 'review-branch'), undefined);
+    assert.equal(
+      repositoryReplacement(other, 'Team prompt', 'user', 'review-branch')?.name,
+      'Team prompt',
+    );
   });
 
   test('replacing a required prompt needs a trusted workspace; other repository prompts do not', () => {

@@ -11,6 +11,8 @@ export class ScriptedPrompter implements Prompter {
     undefined;
   inputValue: string | undefined;
   confirmAnswer = true;
+  /** May answer later (a promise), to act while the confirmation is open (#133 review). */
+  confirmWith: ((message: string) => boolean | Promise<boolean>) | undefined;
   chooseWith: (message: string, actions: string[]) => string | undefined = (_m, actions) =>
     actions[0];
   pickManyWith: (items: PickItem[]) => PickItem[] | undefined = (items) =>
@@ -34,6 +36,7 @@ export class ScriptedPrompter implements Prompter {
     this.chooseWith = (_m, actions) => actions[0];
     this.pickManyWith = (items) => items.filter((i) => i.picked && !i.separator);
     this.confirmAnswer = true;
+    this.confirmWith = undefined;
     this.inputValue = undefined;
     this.browseValue = undefined;
     this.browseFileValue = undefined;
@@ -53,7 +56,7 @@ export class ScriptedPrompter implements Prompter {
   }
   confirm(message: string, detail: string): Promise<boolean> {
     this.confirms.push({ message, detail });
-    return Promise.resolve(this.confirmAnswer);
+    return Promise.resolve(this.confirmWith ? this.confirmWith(message) : this.confirmAnswer);
   }
   choose(message: string, detail: string, actions: string[]): Promise<string | undefined> {
     this.choices.push({ message, detail, actions });

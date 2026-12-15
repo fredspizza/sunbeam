@@ -646,6 +646,11 @@ Branch: `fix/133-prompt-library-followups`. Requirements recorded in #133.
 - **Tests:** unit `repositoryReplacement`; integration: composing Enter does not save, plain Enter does; the
   confirmation (declined, accepted, not asked on re-save); `fs.rm` of `.sunbeam/prompts` brings the built-in back.
   Both integration tests were checked to fail without their fix.
+- **Review Branch Committee findings (Claude, Antigravity, Codex):** the folder watcher also reloads on change events
+  (a quick delete and re-create can arrive as one); Save ignores a second Save while it asks or writes, checks the
+  name again after the confirmation, and clears the earlier error line; renaming a required built-in to a repository
+  prompt's name in an untrusted workspace asks nothing (the repository prompt is the one ignored there;
+  `EffectiveLibrary.trusted`); both integration tests clean up in `finally`. Test seam: `ScriptedPrompter.confirmWith`.
 
 ## #246 — VSIX missing `dist/presetManager.css` ✅
 

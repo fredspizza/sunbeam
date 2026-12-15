@@ -385,6 +385,8 @@ function show(next: LibraryEditorInit): void {
 
 function save(): void {
   if (!init) return;
+  // #133 review: a Save the host declines (a refused confirmation) must not leave an earlier error showing.
+  setError('');
   const overrides: Record<string, string> = {};
   for (const tab of tabOrder) if (tab !== DEFAULT_TAB) overrides[tab] = textOf(tab);
   const target = targetSelect.value;
