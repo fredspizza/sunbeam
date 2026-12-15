@@ -1,10 +1,11 @@
 // Packaging gate (`npm run package:check`):
 // 1. production build;
-// 2. `vsce ls` must list only allowlisted files (keep in sync with .vscodeignore);
+// 2. `vsce ls` must list only allowlisted files (keep in sync with .vscodeignore), and every built bundle and
+//    stylesheet in dist/ (#246: a webview's CSS left out of .vscodeignore ships the webview unstyled);
 // 3. bundle size budgets;
 // 4. `vsce package` must succeed without warnings.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -25,6 +26,8 @@ const BUDGETS = {
   'dist/harnessManager.js': 128 * 1024,
   // Quota panel (#183): a small side bar view.
   'dist/quotaPanel.js': 64 * 1024,
+  // Manage Presets (#237, #240): list and editor, no CodeMirror.
+  'dist/presetManager.js': 128 * 1024,
 };
 
 /** Files allowed in the VSIX (paths relative to the extension root). */
@@ -79,6 +82,14 @@ for (const file of files) {
   if (!ALLOWLIST.some((re) => re.test(file))) failures.push(`not allowlisted in the VSIX: ${file}`);
 }
 console.log(`VSIX contents (${files.length} files): ${files.join(', ')}`);
+// Everything the build wrote that the extension loads must ship: a stylesheet missing from .vscodeignore would leave
+// its webview unstyled without any error.
+const packaged = new Set(files);
+for (const name of readdirSync(path.join(root, 'dist'))) {
+  const file = `dist/${name}`;
+  if (/\.(js|css)$/.test(name) && !packaged.has(file))
+    failures.push(`built but not in the VSIX (add it to .vscodeignore): ${file}`);
+}
 
 // 3. Size budgets.
 for (const [file, limit] of Object.entries(BUDGETS)) {

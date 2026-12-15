@@ -607,6 +607,14 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #246 — VSIX missing `dist/presetManager.css` ✅
+
+Branch: `fix/package-preset-css`. Installed builds showed Manage Presets (#237, #240) without any styles:
+`.vscodeignore` is an allowlist and never listed `dist/presetManager.css`. `scripts/package-check.mjs` allowlisted it
+but only rejected extra files. Now the file is packaged, and the check fails for any built `dist/*.js` or
+`dist/*.css` that the VSIX leaves out (checked by removing the line: it names the file). `dist/presetManager.js` got
+a 128 KB size budget. Tests run from `dist/` in the repository, so they never saw the gap.
+
 ## #240 — Manage Presets: master-detail redesign ✅
 
 Branch: `manage-presets-redesign`. The #237 panel was a long page of rows with inline forms; it is now a list beside an
