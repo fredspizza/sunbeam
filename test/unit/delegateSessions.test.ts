@@ -13,7 +13,7 @@ import { RecordPersistence, RECORDS_KEY, TranscriptCache } from '../../src/model
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
-import { delegateOf, type SessionRecord } from '../../src/model/types';
+import { delegateOf, type SessionLive, type SessionRecord } from '../../src/model/types';
 import {
   MemoryLogger,
   MemorySink,
@@ -353,6 +353,31 @@ suite('Delegate sessions (#29, mock agent)', function () {
     assert.deepEqual(delegatesOf(r.store, deleted.id), []);
   });
 
+  test('a caller archived while its delegate launches takes the new delegate along, archived (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const service = r.service;
+    const startSession = service.startSession.bind(service);
+    let launched: string | undefined;
+    // Archived before the delegate is in the store: the cascade cannot see it yet.
+    service.startSession = async (...args: Parameters<typeof startSession>) => {
+      await service.setArchived(caller.id, true);
+      const s = await startSession(...args);
+      launched = s.id;
+      return s;
+    };
+    await assert.rejects(r.delegates.start(start(caller.id)), /caller session was archived/);
+    const late = r.store.getSession(launched!)!;
+    assert.equal(late.record.archived, true, 'archived with its caller');
+    assert.equal(delegateOf(late.record)?.archivedWithCaller, true);
+    assert.equal(late.connected, false, 'closed');
+    assert.equal(r.delegates.isRunning(late.id), false);
+    // Unarchiving the caller brings it back, like a delegate that was there already.
+    await r.service.setArchived(caller.id, false);
+    assert.equal(r.store.getSession(late.id)?.record.archived, false);
+  });
+
   test('a caller that was connected at the request but closed before start gets no delegate', async () => {
     r = rig(kv, path.join(dir, '.cache'));
     const caller = await r.service.startSession('temp-no-marker', dir);
@@ -418,6 +443,41 @@ suite('Delegate sessions (#29, mock agent)', function () {
     );
     assert.deepEqual(sent, ['/setup', 'Again.'], 'startup commands once, before the prompt');
     assert.equal(r.delegates.lastResult(result.delegateId)?.state, 'done');
+  });
+
+  test('archiving a never-prompted delegate while it is started fresh keeps the archive (#236)', async () => {
+    r = rig(kv, path.join(dir, '.cache'));
+    r.delegates.restored();
+    const caller = await r.service.startSession('temp-no-marker', dir);
+    const { delegateId, done } = await r.delegates.start(start(caller.id));
+    await done;
+    r.store.updateRecord(delegateId, { neverPrompted: true });
+    // The user archives it while the new session in its place is being created.
+    const internals = r.service as unknown as {
+      createSession: (...args: unknown[]) => Promise<SessionLive>;
+    };
+    const create = internals.createSession.bind(r.service);
+    let archivedDuring = false;
+    internals.createSession = async (...args: unknown[]) => {
+      if (!archivedDuring) {
+        archivedDuring = true;
+        await r!.service.setArchived(delegateId, true);
+      }
+      return create(...args);
+    };
+    const result = await r.delegates.continue(delegateId, 'Again.');
+    assert.ok(archivedDuring, 'archived during the fresh start');
+    assert.equal(result.state, 'cancelled');
+    const freshId = r.delegates.currentId(delegateId);
+    assert.notEqual(freshId, delegateId, 'a new session took its place');
+    const fresh = r.store.getSession(freshId)!;
+    assert.equal(fresh.record.archived, true, 'the archive carried over');
+    assert.equal(delegateOf(fresh.record)?.callerId, caller.id);
+    await waitFor(() => !r!.store.getSession(freshId)?.connected, 5000, 'not left running');
+    const sent = fresh.transcript.flatMap((t) =>
+      t.kind === 'message' && t.role === 'user' ? [t.text] : [],
+    );
+    assert.equal(sent.includes('Again.'), false, 'the prompt was never sent');
   });
 
   test('an agent that ignores the cancel is shut down after the grace period', async () => {
