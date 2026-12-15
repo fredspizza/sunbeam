@@ -478,6 +478,11 @@ export type TranscriptItem =
       attachments?: unknown[] | undefined;
       /** A user message sent into the running turn (#84), shown with a "Steered" tag. */
       steered?: boolean | undefined;
+      /**
+       * A generated prompt (#231: the slash-command fallback, a review, a fix of review findings): the chat shows
+       * it collapsed under this name. Not known for a message the agent replays.
+       */
+      title?: string | undefined;
     }
   | { kind: 'toolCall'; toolCallId: string }
   | { kind: 'plan'; planId: string; removed?: boolean | undefined }
@@ -639,6 +644,8 @@ export interface QueuedPrompt {
   id: string;
   text: string;
   attachments: PromptAttachment[];
+  /** A generated prompt's name (#231): its message shows collapsed. */
+  title?: string | undefined;
 }
 
 export interface SessionLive extends SessionData {

@@ -147,6 +147,11 @@ export class SessionStore {
   private readonly echoes = new Map<string, string>();
   /** v2 steered prompts (#84) whose `user_message` has not arrived yet: message IDs per session. */
   private readonly steeredIds = new Map<string, Set<string>>();
+  /**
+   * v2 generated prompts (#231) whose `user_message` has not arrived yet: the name the next new user message of
+   * the session takes (the agent reports the message ID only once the turn ends).
+   */
+  private readonly pendingTitles = new Map<string, string>();
   /** Top-level sessions whose history is being replayed (`session/load`, v2 resume with replay). */
   private readonly replaying = new Set<string>();
   /**
@@ -397,6 +402,7 @@ export class SessionStore {
     s.turnStart = undefined;
     this.echoes.delete(id);
     this.steeredIds.delete(id);
+    this.pendingTitles.delete(id);
     // A restarted session starts with no modified files and no current plan, whatever the mode (#41, #43).
     s.modifiedFiles.clear();
     this.trackers.delete(id);
@@ -567,11 +573,16 @@ export class SessionStore {
   // ---------------- prompt queue ----------------
 
   /** Queues a prompt typed while the session was busy; returns its id. */
-  enqueuePrompt(id: string, text: string, attachments: PromptAttachment[]): string | undefined {
+  enqueuePrompt(
+    id: string,
+    text: string,
+    attachments: PromptAttachment[],
+    title?: string,
+  ): string | undefined {
     const s = this.getSession(id);
     if (!s) return undefined;
     const queuedId = `q${++this.queueSeq}`;
-    s.queuedPrompts.push({ id: queuedId, text, attachments });
+    s.queuedPrompts.push({ id: queuedId, text, attachments, ...(title ? { title } : {}) });
     this.changed(id, 'queue');
     return queuedId;
   }
@@ -815,6 +826,7 @@ export class SessionStore {
             text: e.text,
             ...(e.attachments ? { attachments: e.attachments } : {}),
             ...(this.takeSteered(id, e.role, e.messageId) ? { steered: true } : {}),
+            ...this.takeTitle(id, e.role),
           });
         }
         this.changed(id, 'transcript');
@@ -827,6 +839,7 @@ export class SessionStore {
           target.text = e.text;
           target.attachments = e.attachments;
           if (steered) target.steered = true;
+          if (e.title) target.title = e.title;
         } else {
           this.pushTranscript(node, {
             kind: 'message',
@@ -835,6 +848,7 @@ export class SessionStore {
             text: e.text,
             ...(e.attachments ? { attachments: e.attachments } : {}),
             ...(steered ? { steered: true } : {}),
+            ...(e.title ? { title: e.title } : this.takeTitle(id, e.role)),
           });
         }
         this.changed(id, 'transcript');
@@ -1099,6 +1113,39 @@ export class SessionStore {
     if (idx < 0) return;
     node.transcript.splice(idx, 1);
     this.changed(id, 'transcript');
+  }
+
+  /**
+   * Names the session's next new user message (#231): a v2 agent reports the prompt it was sent as a
+   * `user_message`. `undefined` drops a name no message took (the prompt failed).
+   */
+  expectTitle(id: string, title: string | undefined): void {
+    if (title) this.pendingTitles.set(id, title);
+    else this.pendingTitles.delete(id);
+  }
+
+  /**
+   * Names a v2 user message by its ID (#231), once the agent reports it (a steer response). Not seen yet: the
+   * pending name of `expectTitle` stays for it.
+   */
+  nameMessage(id: string, messageId: string, title: string): void {
+    const node = this.nodes.get(id);
+    if (!node) return;
+    const target = this.findMessage(node, 'user', messageId, false);
+    if (!target) return;
+    if (this.pendingTitles.get(id) === title) this.pendingTitles.delete(id);
+    if (target.title === title) return;
+    target.title = title;
+    this.changed(id, 'transcript');
+  }
+
+  /** The pending name (#231) for a new live user message; replayed history never takes it. */
+  private takeTitle(id: string, role: string): { title?: string } {
+    if (role !== 'user' || this.replaying.has(id)) return {};
+    const title = this.pendingTitles.get(id);
+    if (title === undefined) return {};
+    this.pendingTitles.delete(id);
+    return { title };
   }
 
   private takeSteered(id: string, role: string, messageId: string | undefined): boolean {

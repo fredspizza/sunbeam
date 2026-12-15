@@ -707,6 +707,39 @@ suite('SessionService against the mock agent', function () {
     });
   }
 
+  for (const v2 of [false, true]) {
+    test(`generated prompts v${v2 ? 2 : 1}: sent and queued prompts keep their name (#231)`, async () => {
+      r = rig(dir, 'steer', v2);
+      const session = await r.service.startSession('mock', dir);
+      const titled = () => {
+        r!.store.flush();
+        return (r!.store.get(session.id)?.transcript ?? []).flatMap((t) =>
+          t.kind === 'message' && t.role === 'user' ? [`${t.text}:${t.title ?? '-'}`] : [],
+        );
+      };
+      const turn = r.service.submit(session.id, 'update the tests', [], { title: 'Review' });
+      await waitFor(
+        () => titled().includes('update the tests:Review'),
+        5000,
+        'the sent prompt is named',
+      );
+      await r.service.submit(session.id, 'queued for later', [], { title: 'Fix review finding' });
+      await r.service.steer(session.id, 'only update v2', [], { title: 'Steered prompt' });
+      await turn;
+      await waitFor(
+        () => titled().some((m) => m.startsWith('queued for later')),
+        10_000,
+        'the queue drained',
+      );
+      assert.deepEqual(titled(), [
+        'update the tests:Review',
+        'only update v2:Steered prompt',
+        'queued for later:Fix review finding',
+      ]);
+      await r.service.cancel(session.id).catch(() => undefined);
+    });
+  }
+
   test('steering: an idle agent answers promptRequired and the input is sent as a prompt (#84)', async () => {
     r = rig(dir, 'steer');
     const session = await r.service.startSession('mock', dir);

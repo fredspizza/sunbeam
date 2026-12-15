@@ -482,7 +482,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       const resolved = await promptRunner.resolve(id, match.prompt, {
         parameters: match.parameters,
       });
-      return resolved === undefined ? 'cancelled' : { text: resolved };
+      return resolved === undefined ? 'cancelled' : { text: resolved, title: match.prompt.name };
     },
     cancelTemporary: (runId) => temps.cancel(runId),
     testMode: context.extensionMode === vscode.ExtensionMode.Test,

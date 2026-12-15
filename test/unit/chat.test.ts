@@ -246,7 +246,7 @@ suite('chat view model', () => {
     );
   });
 
-  test('Steer is offered while a turn runs and the agent can steer; steered prompts are tagged (#84)', () => {
+  test('Steer is offered while a turn runs and the agent can steer; steered prompts are tagged (#84), generated ones named (#231)', () => {
     const { store, ctx } = setup();
     const node = store.getSession('s')!;
     assert.equal(chatView(ctx, node).composer.canSteer, false, 'idle');
@@ -263,13 +263,15 @@ suite('chat view model', () => {
     store.apply('s', [
       { type: 'MessageUpsert', role: 'user', messageId: 'u1', text: 'go' },
       { type: 'MessageUpsert', role: 'user', messageId: 'u2', text: 'only v2', steered: true },
+      { type: 'MessageUpsert', role: 'user', messageId: 'u3', text: 'long', title: 'Review' },
     ]);
     const users = chatItems(ctx, node).flatMap((i) =>
-      i.kind === 'user' ? [[i.text, i.steered === true]] : [],
+      i.kind === 'user' ? [[i.text, i.steered === true, i.title]] : [],
     );
     assert.deepEqual(users, [
-      ['go', false],
-      ['only v2', true],
+      ['go', false, undefined],
+      ['only v2', true, undefined],
+      ['long', false, 'Review'],
     ]);
   });
 

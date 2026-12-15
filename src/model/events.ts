@@ -55,6 +55,8 @@ export type InternalEvent =
       attachments?: unknown[] | undefined;
       /** A user message sent into the running turn (#84). */
       steered?: boolean | undefined;
+      /** A generated prompt (#231): shown collapsed under this name. */
+      title?: string | undefined;
     }
   | { type: 'ToolCallUpsert'; toolCallId: string; patch: ToolCallPatch; replace: boolean }
   | { type: 'ToolCallContentChunk'; toolCallId: string; content: unknown }

@@ -400,6 +400,46 @@ suite('Steering and async questions (#84)', () => {
     assert.equal(turnActive({ state: 'idle', pendingRequests: [] }), false);
   });
 
+  test('generated prompts (#231): a v1 message carries its name; v2 takes the pending name once, never in a replay', () => {
+    const { store } = newStore();
+    store.addSession(record('root'), { connected: true });
+    const user = (messageId: string, text: string, title?: string): InternalEvent => ({
+      type: 'MessageUpsert',
+      role: 'user',
+      messageId,
+      text,
+      ...(title ? { title } : {}),
+    });
+    const titles = () =>
+      (store.get('root')?.transcript ?? []).flatMap((t) =>
+        t.kind === 'message' ? [`${t.messageId}:${t.title ?? '-'}`] : [],
+      );
+    store.apply('root', [user('local-1', 'review it', 'Review changes')]);
+    store.expectTitle('root', 'Fix review finding');
+    store.apply('root', [{ type: 'MessageUpsert', role: 'agent', messageId: 'a', text: 'hm' }]);
+    store.apply('root', [user('m2', 'fix it')]);
+    store.apply('root', [user('m3', 'typed')]);
+    assert.deepEqual(titles(), ['local-1:Review changes', 'a:-', 'm2:Fix review finding', 'm3:-']);
+    // Withdrawn: nothing takes it.
+    store.expectTitle('root', 'Gone');
+    store.expectTitle('root', undefined);
+    store.apply('root', [{ type: 'MessageChunk', role: 'user', messageId: 'm4', text: 'x' }]);
+    // A steer response names its message by ID, before or after it arrives.
+    store.apply('root', [user('m5', 'steered')]);
+    store.nameMessage('root', 'm5', 'Review changes');
+    assert.deepEqual(titles().slice(-2), ['m4:-', 'm5:Review changes']);
+    // A replayed message never takes a pending name.
+    store.expectTitle('root', 'Pending');
+    store.beginReconnect('root', 'replay');
+    store.expectTitle('root', 'Pending');
+    store.apply('root', [user('r1', 'old prompt')]);
+    store.endReplay('root', true);
+    assert.deepEqual(titles(), ['r1:-']);
+    // Queued prompts keep their name.
+    store.enqueuePrompt('root', 'later', [], 'Review changes');
+    assert.equal(store.getSession('root')?.queuedPrompts[0]?.title, 'Review changes');
+  });
+
   test('markSteered tags the v2 user message whether it arrives before or after the response', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true });

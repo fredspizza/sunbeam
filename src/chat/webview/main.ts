@@ -43,7 +43,6 @@ import {
   type RenderedScroll,
   type RenderedSuggestions,
   type RenderedTheme,
-  type RenderedToolGroup,
   type WebviewMessage,
 } from './protocol';
 import {
@@ -55,15 +54,8 @@ import {
 } from './promptHistory';
 import { copyText, MARKDOWN_CHANGED } from './markdown';
 import { renderItem, statusPill, type RenderContext } from './render';
-import { BOTTOM_SLOP, distanceFromBottom, followingHides, ScrollPin } from './scrollPin';
-import {
-  foldedIds,
-  groupKeyAction,
-  groupState,
-  groupSummary,
-  toolGroups,
-  type ToolRow,
-} from './toolGroups';
+import { BOTTOM_SLOP, distanceFromBottom, ScrollPin } from './scrollPin';
+import { hiddenWithToolCalls, type ToolRow } from './toolVisibility';
 import { customIcon, isCustomIcon } from './customIcons';
 import { installTooltips, tooltipOf } from './tooltip';
 
@@ -110,10 +102,13 @@ list.append(empty);
 let view: ChatView | undefined;
 const elements = new Map<string, HTMLElement>();
 let order: string[] = [];
-/** What grouping hidden tool calls needs of each item (#81), by id. */
+/** What hiding tool calls needs of each item (#81, #231), by id. */
 const rows = new Map<string, ToolRow>();
-/** Hidden tool calls (#81): one line per run of tool calls, keyed by the run's first tool call. */
-const groupLines = new Map<string, HTMLElement>();
+/**
+ * Tool calls shown while tool calls are hidden (#231): a walkthrough's command reveals its card (#73). Forgotten
+ * when the setting changes.
+ */
+const revealedTools = new Set<string>();
 
 // Follow new content while the view is at the bottom (#30). The observer catches every growth, including
 // growth after an update: `content-visibility: auto` items getting their real height, details being opened,
@@ -447,13 +442,12 @@ function upsertItems(items: ChatItem[]): void {
     rows.set(
       item.id,
       item.kind === 'tool'
-        ? { id: item.id, kind: item.kind, status: item.status, title: item.title }
+        ? { id: item.id, kind: item.kind, status: item.status }
         : item.kind === 'permission'
           ? {
               id: item.id,
               kind: item.kind,
               status: item.outcome !== undefined ? 'answered' : 'pending',
-              title: item.title,
             }
           : { id: item.id, kind: item.kind },
     );
@@ -495,8 +489,9 @@ function applyOrder(ids: string[]): void {
   for (const id of ids) {
     const el = elements.get(id);
     if (!el) continue;
-    // Group lines (#81) sit between items; `applyToolVisibility` places them.
-    const expected = nextItem(previous ? previous.nextElementSibling : list.firstElementChild);
+    const expected: Element | null = previous
+      ? previous.nextElementSibling
+      : list.firstElementChild;
     if (expected !== el) {
       if (previous) previous.after(el);
       else list.prepend(el);
@@ -508,131 +503,23 @@ function applyOrder(ids: string[]): void {
   if (!empty.isConnected) list.append(empty);
 }
 
-function nextItem(el: Element | null): Element | null {
-  let e = el;
-  while (e?.classList.contains('tool-group')) e = e.nextElementSibling;
-  return e;
-}
+/** Whether tool calls were shown at the last render; undefined before the first one. */
+let toolsShown: boolean | undefined;
 
 /**
- * Open state of a hidden tool call group (#118), kept with the cards' (`ctx.open`), by tool call: the toggle sets it
- * for the run's first one, which wins; each render copies it to the others (`groupState`).
- */
-const groupKey = (firstId: string) => `toolGroup/${firstId}`;
-
-function toggleGroup(line: HTMLElement): void {
-  if (line.dataset['foldable'] !== 'true') return;
-  const key = groupKey(line.dataset['group'] ?? '');
-  const open = !(ctx.open.get(key) ?? false);
-  ctx.open.set(key, open);
-  const before = line.getBoundingClientRect().top;
-  // Its offset in the content: the cards are added below it, so it does not change.
-  const top = before - list.getBoundingClientRect().top + list.scrollTop;
-  applyToolVisibility();
-  // Opening adds the run's cards below the line. Following the bottom would then jump past a long run and scroll
-  // the line the user just clicked out of view: stop following and keep the line where it was. A run that fits
-  // keeps following.
-  if (open && pin.pinned && followingHides(top, metrics())) {
-    pin.unpin();
-    list.scrollTop += line.getBoundingClientRect().top - before;
-  }
-  reportRendered();
-}
-
-/**
- * Shown or hidden tool calls (#81), over the whole history. Hidden: each run of consecutive tool calls and
- * permission requests (#162) is one line before the run, the tool running now (cut to fit) or, when none runs,
- * "N tool calls, P permissions, M failures"; failed tool calls and pending permission requests keep their card.
- * A line expands (#118) to show all of its run's cards, failed ones included.
+ * Shown or hidden tool calls (#81, #231), over the whole history, like walkthroughs and plans: shown, each card
+ * collapsed or expanded as left; hidden, they leave no trace. Permission requests waiting for an answer (#162)
+ * stay, as does a card a walkthrough revealed (#73).
  */
 function applyToolVisibility(): void {
-  const hide = view?.showToolCalls === false;
-  // Hidden walkthroughs and plan cards (#120, #122) leave no trace, so they do not split a run either.
-  const groups = hide
-    ? toolGroups(order.flatMap((id) => rows.get(id) ?? []).filter((r) => !cardHidden(r.kind)))
-    : [];
-  const keep = new Set<string>();
-  for (const g of groups) {
-    const first = elements.get(g.ids[0] ?? '');
-    if (!first) continue;
-    const firstId = first.dataset['id'] ?? '';
-    keep.add(firstId);
-    let line = groupLines.get(firstId);
-    if (!line) {
-      line = h('div', {
-        class: 'item tool-group',
-        'data-kind': 'toolGroup',
-        'data-group': firstId,
-      });
-      const target = line;
-      line.addEventListener('click', () => {
-        toggleGroup(target);
-      });
-      const onKey = (e: KeyboardEvent) => {
-        if (target.dataset['foldable'] !== 'true') return;
-        const action = groupKeyAction(e.type, e.key, e.repeat);
-        if (action === 'ignore') return;
-        e.preventDefault(); // Space would scroll the list
-        if (action === 'toggle') toggleGroup(target);
-      };
-      line.addEventListener('keydown', onKey);
-      line.addEventListener('keyup', onKey);
-      groupLines.set(firstId, line);
-      resizes.observe(line);
-    }
-    const stored = groupState(g.ids, (id) => ctx.open.get(groupKey(id)));
-    const expanded = stored ?? false;
-    // Kept under each of the run's tool calls, so it survives the run starting at another one (trimmed history).
-    if (stored !== undefined) for (const id of g.ids) ctx.open.set(groupKey(id), stored);
-    const text = g.running ?? groupSummary(g);
-    // Waiting for the user's answer to a permission request (#162) is not work in progress: no spinner.
-    const state = g.waiting ? 'waiting' : g.running ? 'running' : 'done';
-    const foldable = g.foldable;
-    // Rebuilt only when its text, state or toggle changes, so the spinner keeps turning; a toggle swaps only the chevron.
-    if (
-      line.dataset['text'] !== text ||
-      line.dataset['state'] !== state ||
-      line.dataset['foldable'] !== String(foldable)
-    ) {
-      line.dataset['text'] = text;
-      line.dataset['state'] = state;
-      line.dataset['foldable'] = String(foldable);
-      line.dataset['builds'] = String(Number(line.dataset['builds'] ?? 0) + 1);
-      line.replaceChildren(
-        ...(foldable ? [icon('chevron-right', 'chevron')] : []),
-        icon(state === 'waiting' ? 'shield' : state === 'running' ? 'loading~spin' : 'tools'),
-        h('span', { class: 'tool-group-text' }, text),
-      );
-      line.removeAttribute('aria-expanded'); // set below, with the chevron of the new content
-    }
-    if (foldable) {
-      if (line.getAttribute('role') !== 'button') line.setAttribute('role', 'button');
-      if (line.getAttribute('tabindex') !== '0') line.setAttribute('tabindex', '0');
-      if (line.getAttribute('aria-expanded') !== String(expanded)) {
-        line.setAttribute('aria-expanded', String(expanded));
-        const chevron = line.querySelector('.chevron');
-        chevron?.classList.toggle('codicon-chevron-down', expanded);
-        chevron?.classList.toggle('codicon-chevron-right', !expanded);
-      }
-      const tip = `${text} (${expanded ? 'hide' : 'show'} the tool calls)`;
-      if (tooltipOf(line) !== tip) line.title = tip;
-    } else {
-      line.removeAttribute('role');
-      line.removeAttribute('tabindex');
-      line.removeAttribute('aria-expanded');
-      delete line.dataset['tooltip'];
-      if (line.title !== text) line.title = text;
-    }
-    if (first.previousElementSibling !== line) first.before(line);
-  }
-  for (const [id, line] of groupLines) {
-    if (keep.has(id)) continue;
-    resizes.unobserve(line);
-    line.remove();
-    groupLines.delete(id);
-  }
-  const folded = foldedIds(groups, rows, (firstId) => ctx.open.get(groupKey(firstId)) ?? false);
-  for (const [id, el] of elements) el.classList.toggle('tool-hidden', folded.has(id));
+  const shown = view?.showToolCalls !== false;
+  if (toolsShown !== shown) revealedTools.clear();
+  toolsShown = shown;
+  for (const [id, el] of elements)
+    el.classList.toggle(
+      'tool-hidden',
+      !shown && !revealedTools.has(id) && hiddenWithToolCalls(rows.get(id)),
+    );
 }
 
 /** Whether items of `kind` are hidden by their setting: walkthroughs (#120) and plan cards (#122). */
@@ -1552,14 +1439,10 @@ function scrollToItem(itemId: string): void {
     elements.get(itemId) ??
     document.querySelector(`[data-key="${CSS.escape(itemId)}"]`)?.closest('.item');
   if (!(el instanceof HTMLElement)) return;
-  if (el.classList.contains('tool-hidden')) {
-    // Hidden tool calls (#81): open the run's group (#118) so the card itself shows.
-    let line = el.previousElementSibling;
-    while (line && !line.classList.contains('tool-group')) line = line.previousElementSibling;
-    if (line instanceof HTMLElement) {
-      ctx.open.set(groupKey(line.dataset['group'] ?? ''), true);
-      applyToolVisibility();
-    }
+  if (el.classList.contains('tool-hidden') && el.dataset['id']) {
+    // Hidden tool calls (#231): show this card only, until the setting changes.
+    revealedTools.add(el.dataset['id']);
+    applyToolVisibility();
   }
   scrollToElement(el);
 }
@@ -1641,36 +1524,6 @@ function renderedTheme(): RenderedTheme {
 }
 
 /** Test mode: the hidden tool calls' lines (#81), in order. */
-function renderedToolGroups(): RenderedToolGroup[] {
-  return [...list.querySelectorAll<HTMLElement>(':scope > .tool-group')].map((line) => {
-    const text = line.querySelector<HTMLElement>('.tool-group-text');
-    const chevron = line.querySelector('.chevron');
-    return {
-      text: line.dataset['text'] ?? '',
-      running: line.dataset['state'] === 'running',
-      interactive: line.getAttribute('role') === 'button',
-      expanded: line.getAttribute('aria-expanded') === 'true',
-      chevron: !chevron
-        ? 'none'
-        : chevron.classList.contains('codicon-chevron-down')
-          ? 'down'
-          : 'right',
-      tooltip: tooltipOf(line),
-      builds: Number(line.dataset['builds'] ?? 0),
-      // One line, cut with an ellipsis rather than wrapped.
-      oneLine:
-        line.getBoundingClientRect().height <
-        (parseFloat(getComputedStyle(line).fontSize) || 13) * 2,
-      truncated: text ? text.scrollWidth > text.clientWidth : false,
-      // The run's tool call ids, for checking it sits right before them.
-      before:
-        line.nextElementSibling instanceof HTMLElement
-          ? (line.nextElementSibling.dataset['id'] ?? '')
-          : '',
-    };
-  });
-}
-
 /** Test mode: the composer's button row (#91). */
 function renderedComposer(): RenderedComposer {
   const button = (b: HTMLButtonElement): RenderedComposerButton => {
@@ -1817,7 +1670,9 @@ function reportRendered(): void {
                     ? el.querySelector<HTMLDetailsElement>('.elicitation-qa')?.open
                     : el.dataset['kind'] === 'permission'
                       ? el.querySelector<HTMLDetailsElement>(':scope > .card > details')?.open
-                      : undefined,
+                      : el.dataset['kind'] === 'user'
+                        ? el.querySelector<HTMLDetailsElement>('.prompt-fold')?.open
+                        : undefined,
               oneLine:
                 el.dataset['kind'] === 'tool' || el.dataset['kind'] === 'permission'
                   ? summaryOneLine(el)
@@ -1845,7 +1700,6 @@ function reportRendered(): void {
       (el) => `${el.dataset['setting'] ?? ''}: ${el.dataset['value'] ?? ''}`,
     ),
     theme: renderedTheme(),
-    toolGroups: renderedToolGroups(),
     toolToggle: renderedToggle('toggle-tool-calls'),
     walkthroughToggle: renderedToggle('toggle-walkthroughs'),
     planToggle: renderedToggle('toggle-plans'),
