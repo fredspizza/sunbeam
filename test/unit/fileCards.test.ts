@@ -16,6 +16,8 @@ import {
   type FileFacts,
   FileFactsCache,
   fileSource,
+  capPreviewTexts,
+  PREVIEW_ITEM_MAX_CHARS,
   PREVIEW_TEXT_MAX_BYTES,
   previewKind,
   safeFileName,
@@ -41,13 +43,13 @@ import { MemoryLogger } from '../support/fakes';
 const PNG = 'iVBORw0KGgo=';
 const LINK = { type: 'resource_link', uri: 'file:///repo/out/report.md', name: 'report.md' };
 
-function newStore(): SessionStore {
+function newStore(cwd = '/repo'): SessionStore {
   const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
   store.addSession(
     {
       id: 's',
       harnessId: 'mock',
-      cwd: '/repo',
+      cwd,
       additionalDirectories: [],
       archived: false,
       createdAt: '2026-01-01T00:00:00.000Z',
@@ -726,23 +728,44 @@ suite('File cards (#187)', () => {
     assert.equal(previewKind('logo.svg', undefined), undefined);
     assert.equal(previewKind('report.pdf', undefined), undefined, 'PDF is #242');
     assert.equal(previewKind('bundle.zip', undefined), undefined);
+    // Secret-bearing files keep only the card (#241 review), whatever their MIME type.
+    for (const name of [
+      '.env',
+      '.env.local',
+      'prod.env',
+      '.envrc',
+      '.npmrc',
+      '.netrc',
+      'credentials.json',
+      'id_ed25519',
+      'server.key',
+      'cert.pem',
+    ])
+      assert.equal(previewKind(name, 'text/plain'), undefined, name);
+    assert.equal(previewKind('environment.ts', undefined), 'text', 'not a secret by name');
 
-    const link = (uri: string, name: string) => fileSource({ type: 'resource_link', uri, name })!;
-    const md = link('file:///repo/out/a.md', 'a.md');
-    const ts = link('file:///repo/src/x.ts', 'x.ts');
-    const out = link('file:///tmp/a.md', 'a.md');
+    const link = (file: string) =>
+      fileSource({ type: 'resource_link', uri: fileUri(file), name: path.basename(file) })!;
+    const A = abs('repo', 'out', 'a.md');
+    const X = abs('repo', 'src', 'x.ts');
+    const OUT = abs('tmp', 'a.md');
+    const SHOT = abs('repo', 'shot.png');
+    const PDF = abs('repo', 'r.pdf');
+    const md = link(A);
+    const ts = link(X);
+    const out = link(OUT);
     const texts = {
-      '/repo/out/a.md': { text: '# Hi', truncated: false },
-      '/repo/src/x.ts': { text: 'let x = 1;', truncated: true },
-      '/tmp/a.md': { text: 'secret', truncated: false },
+      [A]: { text: '# Hi', truncated: false },
+      [X]: { text: 'let x = 1;', truncated: true },
+      [OUT]: { text: 'secret', truncated: false },
     };
     const reads: string[] = [];
-    const sizes = { '/repo/out/a.md': 4, '/repo/src/x.ts': 10, '/tmp/a.md': 6 };
+    const sizes = { [A]: 4, [X]: 10, [OUT]: 6 };
     const ctx = (
       preview: boolean,
       f = facts(sizes, {}, new Set(), [], texts, reads),
     ): Parameters<typeof fileCard>[0] => ({
-      roots: ['/repo'],
+      roots: [abs('repo')],
       limitBytes: 1000,
       facts: f,
       preview,
@@ -772,26 +795,15 @@ suite('File cards (#187)', () => {
     assert.deepEqual(stats, [], 'no stat outside');
 
     // Over the limit: flagged, nothing read.
-    const big = fileCard(
-      ctx(true, facts({ '/repo/out/a.md': 5000 }, {}, undefined, [], texts, reads)),
-      md,
-      0,
-    );
+    const big = fileCard(ctx(true, facts({ [A]: 5000 }, {}, undefined, [], texts, reads)), md, 0);
     assert.equal(big.tooLarge, true);
     assert.equal(big.text, undefined);
     assert.deepEqual(reads, [], 'no text read over the limit');
     // A large text file on a card that is not a send_file card is not flagged (#211).
-    assert.equal(
-      fileCard(ctx(false, facts({ '/repo/out/a.md': 5000 })), md, 0).tooLarge,
-      undefined,
-    );
+    assert.equal(fileCard(ctx(false, facts({ [A]: 5000 })), md, 0).tooLarge, undefined);
 
     // Missing: card only.
-    const gone = fileCard(
-      ctx(true, facts({ '/repo/out/a.md': null }, {}, undefined, [], texts, reads)),
-      md,
-      0,
-    );
+    const gone = fileCard(ctx(true, facts({ [A]: null }, {}, undefined, [], texts, reads)), md, 0);
     assert.equal(gone.missing, true);
     assert.equal(gone.text, undefined);
     assert.deepEqual(reads, []);
@@ -802,31 +814,26 @@ suite('File cards (#187)', () => {
     assert.deepEqual(reads, []);
 
     // An image keeps its thumbnail, marked as a preview; other types keep only the card.
-    const png = link('file:///repo/shot.png', 'shot.png');
-    const shot = fileCard(
-      ctx(true, facts({ '/repo/shot.png': 10 }, { '/repo/shot.png': 'k' })),
-      png,
-      0,
-    );
+    const png = link(SHOT);
+    const shot = fileCard(ctx(true, facts({ [SHOT]: 10 }, { [SHOT]: 'k' })), png, 0);
     assert.equal(shot.preview, 'image');
     assert.equal(shot.image?.key, 'k');
-    const pdf = fileCard(
-      ctx(true, facts({ '/repo/r.pdf': 10 })),
-      link('file:///repo/r.pdf', 'r.pdf'),
-      0,
-    );
+    const pdf = fileCard(ctx(true, facts({ [PDF]: 10 })), link(PDF), 0);
     assert.equal(pdf.preview, undefined);
     assert.equal(pdf.text, undefined);
   });
 
   test('send_file items preview their files; tool call cards do not (#241)', () => {
-    const store = newStore();
-    const texts = { '/repo/out/report.md': { text: '# Report', truncated: false } };
+    const repo = abs('repo');
+    const store = newStore(repo);
+    const report = path.join(repo, 'out', 'report.md');
+    const link = { type: 'resource_link', uri: fileUri(report), name: 'report.md' };
+    const texts = { [report]: { text: '# Report', truncated: false } };
     const ctx: ChatContext = {
       store,
       harnessDisplayName: () => 'Mock',
       images: new ImageRegistry(),
-      fileFacts: facts({ '/repo/out/report.md': 8 }, {}, undefined, [], texts),
+      fileFacts: facts({ [report]: 8 }, {}, undefined, [], texts),
     };
     store.apply('s', [
       {
@@ -836,12 +843,12 @@ suite('File cards (#187)', () => {
         patch: {
           title: 'Read',
           status: 'completed',
-          content: [{ type: 'content', content: LINK }],
+          content: [{ type: 'content', content: link }],
           locations: [],
         },
       },
     ]);
-    assert.ok(store.addSentFiles('s', [LINK]));
+    assert.ok(store.addSentFiles('s', [link]));
     const items = chatItems(ctx, store.get('s')!);
     const tool = items.find((i) => i.kind === 'tool');
     assert.ok(tool?.kind === 'tool');
@@ -852,6 +859,35 @@ suite('File cards (#187)', () => {
     assert.ok(files?.kind === 'files');
     assert.equal(files.files[0]?.preview, 'markdown');
     assert.equal(files.files[0].text, '# Report');
+  });
+
+  test('one send_file item carries at most PREVIEW_ITEM_MAX_CHARS of preview text (#241 review)', () => {
+    const card = (index: number, chars: number): FileCardView => ({
+      index,
+      ref: `file:${String(index)}`,
+      name: `f${String(index)}.txt`,
+      source: 'file',
+      icon: 'file',
+      preview: 'text',
+      text: 'x'.repeat(chars),
+      truncated: true,
+    });
+    const capped = capPreviewTexts([card(0, 60), card(1, 50), card(2, 5), card(3, 0)], 100);
+    assert.deepEqual(
+      capped.map((c) => [c.text?.length, c.truncated, c.previewOmitted]),
+      [
+        [60, true, undefined],
+        [undefined, undefined, true],
+        [undefined, undefined, true],
+        [undefined, undefined, true],
+      ],
+      'later cards lose their text once one does not fit',
+    );
+    // Cards without preview text are left alone.
+    const image: FileCardView = { ...card(4, 0), preview: 'image' };
+    delete image.text;
+    assert.deepEqual(capPreviewTexts([image], 0), [image]);
+    assert.ok(PREVIEW_ITEM_MAX_CHARS >= 2 * PREVIEW_TEXT_MAX_BYTES, 'two full previews fit');
   });
 
   test('preview text cache: reads inside the roots, cuts long files, refuses binary and outside (#241)', async () => {
@@ -897,6 +933,15 @@ suite('File cards (#187)', () => {
       assert.equal(cache.text(outside, [dir], 1e7), undefined, 'refused outside');
       // Over the limit: never read.
       assert.equal(cache.text(small, [dir], 4), undefined);
+      // A file that grew after its stat (#241 review): only what the stat said, marked truncated.
+      const grown = path.join(dir, 'grown.txt');
+      await fs.writeFile(grown, 'abc');
+      cache.stat(grown);
+      await settle();
+      await fs.appendFile(grown, 'é and more');
+      assert.equal(cache.text(grown, [dir], 1e7), undefined, 'read started');
+      await settle();
+      assert.deepEqual(cache.text(grown, [dir], 1e7), { text: 'abc', truncated: true });
       // Rendering again settles: no more changes.
       const before = changes;
       read();

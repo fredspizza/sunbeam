@@ -41,6 +41,7 @@ import { delegateTurnLabel } from '../views/delegatePresentation';
 import { base64Bytes } from '../model/images';
 import { fileOffset } from '../model/adapters/common';
 import {
+  capPreviewTexts,
   DEFAULT_INLINE_LIMIT_MB,
   fileCard,
   fileSource,
@@ -1042,7 +1043,10 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           id,
           kind: 'files',
           ...(t.caption ? { caption: t.caption } : {}),
-          files: sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i, true)),
+          // One item's preview texts stay within a budget: items are serialized on every update.
+          files: capPreviewTexts(
+            sentFileBlocks(t.files).map((f, i) => cardOf(ctx, roots, f, i, true)),
+          ),
         });
         break;
       case 'divider':

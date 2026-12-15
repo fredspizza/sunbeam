@@ -196,20 +196,26 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
     thumbnail,
     card.text !== undefined && (card.preview === 'markdown' || card.preview === 'text')
       ? filePreview(ctx, itemId, card, card.preview, card.text)
-      : card.text !== undefined
-        ? collapsible(
-            ctx,
-            `${itemId}/file${String(card.index)}`,
-            false,
-            [icon('file-text'), ' Content'],
-            [
-              renderCode([{ lang: '', text: card.text }], (code) => {
-                ctx.post({ type: 'copy', text: code });
-              }),
-            ],
-            'file-card-text',
+      : card.previewOmitted
+        ? h(
+            'div',
+            { class: 'muted file-preview-note', 'data-preview-omitted': '' },
+            'Not previewed: this message already shows a lot of text. Open the file to see it.',
           )
-        : null,
+        : card.text !== undefined
+          ? collapsible(
+              ctx,
+              `${itemId}/file${String(card.index)}`,
+              false,
+              [icon('file-text'), ' Content'],
+              [
+                renderCode([{ lang: '', text: card.text }], (code) => {
+                  ctx.post({ type: 'copy', text: code });
+                }),
+              ],
+              'file-card-text',
+            )
+          : null,
   );
 }
 
@@ -217,6 +223,8 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
 const PREVIEW_LINES = 20;
 /** Markdown at least this long is capped too, even in few (long) lines. */
 const PREVIEW_MARKDOWN_CHARS = 2000;
+/** A collapsed text preview shows at most this many characters, also in few (long) lines (#241 review). */
+const PREVIEW_TEXT_CHARS = 4000;
 
 /**
  * A `send_file` card's content (#241): rendered Markdown cut off at a fixed height, or the first lines of a text file,
@@ -233,7 +241,8 @@ function filePreview(
   const key = `${itemId}/preview${String(card.index)}`;
   const lines = text.split('\n');
   const long =
-    lines.length > PREVIEW_LINES || (kind === 'markdown' && text.length > PREVIEW_MARKDOWN_CHARS);
+    lines.length > PREVIEW_LINES ||
+    text.length > (kind === 'markdown' ? PREVIEW_MARKDOWN_CHARS : PREVIEW_TEXT_CHARS);
   const expanded = long && (ctx.open.get(key) ?? false);
   const capped = long && !expanded;
   const onCopy = (code: string) => {
@@ -244,8 +253,14 @@ function filePreview(
   else {
     const dot = card.name.lastIndexOf('.');
     const lang = dot < 0 ? '' : card.name.slice(dot + 1).toLowerCase();
-    const shown = capped ? lines.slice(0, PREVIEW_LINES).join('\n') : text;
-    body = renderCode([{ lang, text: shown }], onCopy, { title: 'Copy text', text });
+    const shown = capped
+      ? lines.slice(0, PREVIEW_LINES).join('\n').slice(0, PREVIEW_TEXT_CHARS)
+      : text;
+    // Copies all the host read, which for a truncated file is only its start: the title says so.
+    body = renderCode([{ lang, text: shown }], onCopy, {
+      title: card.truncated ? 'Copy shown text (the start of the file)' : 'Copy text',
+      text,
+    });
   }
   const el = h(
     'div',

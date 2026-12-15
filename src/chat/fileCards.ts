@@ -259,12 +259,23 @@ function isMarkdown(name: string, mimeType: string | undefined): boolean {
 }
 
 /** Plain text files besides code and Markdown that `send_file` previews show (#241). */
-const PLAIN_TEXT = /\.(txt|text|log|csv|tsv|diff|patch|ini|cfg|conf|properties|env)$/i;
+const PLAIN_TEXT = /\.(txt|text|log|csv|tsv|diff|patch|ini|cfg|conf|properties)$/i;
 /** HTML and SVG are not previewed as text: a safe rendered preview is #243. */
 const NOT_PREVIEWED = /\.(html?|svg)$/i;
+/**
+ * Files that usually hold secrets keep only the card, so nothing shows on screen without a click (#241 review):
+ * `.env` and `*.env*`, `.envrc`, package-manager and netrc credentials, `credentials*`, keys and certificates.
+ */
+const SECRET_FILE =
+  /(^\.env(\..*)?$|\.env$|^\.envrc$|^\.(npmrc|pypirc|netrc|pgpass)$|^credentials|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|jks|keystore)$)/i;
 
 /** The largest part of a text file a `send_file` preview reads and shows (#241); the rest stays in the file. */
 export const PREVIEW_TEXT_MAX_BYTES = 256 * 1024;
+/**
+ * The most preview text one `send_file` item carries (#241 review): chat items are serialized on every update, so
+ * later cards past this get no text and say why.
+ */
+export const PREVIEW_ITEM_MAX_CHARS = 512 * 1024;
 
 /** How a `send_file` card shows its content inline (#241); undefined for types that keep only the card. */
 export function previewKind(
@@ -272,6 +283,7 @@ export function previewKind(
   mimeType: string | undefined,
 ): FilePreviewKind | undefined {
   if (imageType(name, mimeType)) return 'image';
+  if (SECRET_FILE.test(path.basename(name))) return undefined;
   if (NOT_PREVIEWED.test(name) || mimeType === 'text/html' || mimeType === 'image/svg+xml')
     return undefined;
   if (isMarkdown(name, mimeType)) return 'markdown';
@@ -489,6 +501,30 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
   }
 }
 
+/**
+ * Keeps one item's preview texts within `PREVIEW_ITEM_MAX_CHARS` (#241 review): cards in order keep their text while
+ * it fits; a card past the budget loses it and is marked `previewOmitted`.
+ */
+export function capPreviewTexts(
+  cards: readonly FileCardView[],
+  maxChars = PREVIEW_ITEM_MAX_CHARS,
+): FileCardView[] {
+  let left = maxChars;
+  let over = false;
+  return cards.map((card) => {
+    if (!card.preview || card.text === undefined) return card;
+    if (!over && card.text.length <= left) {
+      left -= card.text.length;
+      return card;
+    }
+    over = true;
+    const rest = { ...card };
+    delete rest.text;
+    delete rest.truncated;
+    return { ...rest, previewOmitted: true };
+  });
+}
+
 /** Stat results are re-checked after this long, missing files sooner. */
 const FOUND_TTL_MS = 30_000;
 const MISSING_TTL_MS = 3_000;
@@ -670,10 +706,12 @@ async function readPreviewText(
       return undefined;
     const handle = await fs.open(absPath, 'r');
     try {
-      const buffer = Buffer.alloc(Math.min(bytes, PREVIEW_TEXT_MAX_BYTES) + 1);
+      const shown = Math.min(bytes, PREVIEW_TEXT_MAX_BYTES);
+      const buffer = Buffer.alloc(shown + 1);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      const truncated = bytesRead > PREVIEW_TEXT_MAX_BYTES;
-      const data = buffer.subarray(0, Math.min(bytesRead, PREVIEW_TEXT_MAX_BYTES));
+      // More than the stat said (the file grew since) or than a preview shows: only the start, cut cleanly.
+      const truncated = bytesRead > shown;
+      const data = buffer.subarray(0, Math.min(bytesRead, shown));
       if (data.includes(0)) return undefined;
       // `stream` holds back an incomplete character at the end instead of decoding it as U+FFFD.
       const text = new TextDecoder('utf-8').decode(data, { stream: truncated });

@@ -266,6 +266,8 @@ export interface FileCardView {
   preview?: FilePreviewKind | undefined;
   /** `text` is the start of a larger file (`PREVIEW_TEXT_MAX_BYTES`, #241). */
   truncated?: boolean | undefined;
+  /** A preview whose text was left out: its item already carries `PREVIEW_ITEM_MAX_CHARS` (#241 review). */
+  previewOmitted?: boolean | undefined;
 }
 
 /** How a `send_file` card shows its content (#241). */
