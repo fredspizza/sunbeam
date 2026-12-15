@@ -163,6 +163,40 @@ suite('ProtocolAdapterV1', () => {
     });
   });
 
+  test('prompt suggestions (#88): text, resource links as file links, blanks and duplicates dropped', () => {
+    assert.deepEqual(
+      one(
+        u('prompt_suggestions_update', {
+          suggestions: [
+            { prompt: [text('Run the tests')] },
+            {
+              prompt: [
+                text('Review '),
+                { type: 'resource_link', uri: 'file:///w/a.ts', name: 'a.ts' },
+              ],
+            },
+            { prompt: [text('  ')] },
+            { prompt: [text('Run the tests')] },
+            'junk',
+            { prompt: 'junk' },
+          ],
+        }),
+      ),
+      {
+        type: 'PromptSuggestionsReplaced',
+        suggestions: ['Run the tests', 'Review [a.ts](file:///w/a.ts)'],
+      },
+    );
+    assert.deepEqual(one(u('prompt_suggestions_update', { suggestions: [] })), {
+      type: 'PromptSuggestionsReplaced',
+      suggestions: [],
+    });
+    assert.deepEqual(one(u('prompt_suggestions_update', {})), {
+      type: 'PromptSuggestionsReplaced',
+      suggestions: [],
+    });
+  });
+
   test('usage: v1 is a snapshot — omitted cost means unknown', () => {
     assert.deepEqual(
       one(u('usage_update', { used: 1, size: 10, cost: { amount: 0.5, currency: 'USD' } })),

@@ -102,5 +102,7 @@ export type InternalEvent =
   /** One base64 chunk of terminal output (v2 `terminal_output_chunk`); decoded per terminal, streaming. */
   | { type: 'TerminalOutputChunk'; terminalId: string; dataBase64: string }
   | { type: 'CommandsChanged'; commands: AvailableCommand[] }
+  /** #88: `prompt_suggestions_update` (draft ACP): the whole list, most likely first; empty withdraws it. */
+  | { type: 'PromptSuggestionsReplaced'; suggestions: string[] }
   | { type: 'ReplayComplete' }
   | { type: 'Unknown'; variant: string; raw: unknown };

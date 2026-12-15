@@ -47,6 +47,7 @@ export type ChangeKey =
   | 'pending'
   | 'transcript'
   | 'commands'
+  | 'suggestions'
   | 'record'
   | 'connection'
   | 'worktree'
@@ -1088,6 +1089,12 @@ export class SessionStore {
           this.changed(id, 'commands');
           return;
         }
+      case 'PromptSuggestionsReplaced':
+        // Agents should not replay them; any that arrive with history are stale (#88).
+        if (this.isReplayingTree(id)) return;
+        node.promptSuggestions = e.suggestions.length ? e.suggestions : undefined;
+        this.changed(id, 'suggestions');
+        return;
       case 'ReplayComplete':
         // v2: the root's marker ends its replay; children have their own markers (nothing to do for them).
         if (node.kind === 'session') this.endReplay(id, true);
@@ -1409,6 +1416,11 @@ export class SessionStore {
   private beginTurn(node: SessionNode): void {
     if (node.turnStart || this.isReplayingTree(node.id)) return;
     node.turnStart = turnStart(node.plans, node.usage);
+    // #88: suggestions answer the last turn; agents withdraw them on a new prompt, but not all do.
+    if (node.promptSuggestions) {
+      node.promptSuggestions = undefined;
+      this.changed(node.id, 'suggestions');
+    }
   }
 
   /** The turn-end item, with the turn's walkthrough (#73) when the turn did work. Replayed turns get none. */

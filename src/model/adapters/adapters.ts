@@ -55,6 +55,20 @@ function toolCallPatch(u: Raw): ToolCallPatch {
   return patch;
 }
 
+/**
+ * #88: each suggestion's `prompt` content as composer text (resource links become file links, like sent prompts).
+ * Malformed or blank entries are dropped, and so are duplicates.
+ */
+function normalizeSuggestions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const texts = raw.flatMap((s: unknown) => {
+    if (!isRecord(s)) return [];
+    const text = blocksPlainText(s['prompt']).trim();
+    return text ? [text] : [];
+  });
+  return [...new Set(texts)];
+}
+
 /** Mappings identical in v1 and v2. Returns undefined for variants it does not handle. */
 function adaptShared(u: Raw, logger: Logger): InternalEvent[] | undefined {
   const variant = u['sessionUpdate'] as string;
@@ -87,6 +101,10 @@ function adaptShared(u: Raw, logger: Logger): InternalEvent[] | undefined {
       ];
     case 'available_commands_update':
       return [{ type: 'CommandsChanged', commands: normalizeCommands(u['availableCommands']) }];
+    case 'prompt_suggestions_update':
+      return [
+        { type: 'PromptSuggestionsReplaced', suggestions: normalizeSuggestions(u['suggestions']) },
+      ];
     case 'session_info_update':
       return [
         { type: 'TitleChanged', title: patchStr(u['title']), updatedAt: patchStr(u['updatedAt']) },

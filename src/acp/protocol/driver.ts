@@ -33,6 +33,8 @@ export interface DriverOptions {
   bytes: ByteStreams;
   services: ClientServices;
   clientInfo: { name: string; title: string; version: string };
+  /** #88: advertise the `session.promptSuggestions` client capability (draft ACP). */
+  promptSuggestions: boolean;
   onUpdate(event: SessionUpdateEvent): void;
   /** `quota/status_update` (a full snapshot). */
   onQuota(snapshot: QuotaSnapshot): void;

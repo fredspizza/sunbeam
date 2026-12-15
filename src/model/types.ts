@@ -558,6 +558,11 @@ export interface SessionData {
   toolCalls: Map<string, ToolCall>;
   modifiedFiles: Map<string, ModifiedFile>;
   commands: AvailableCommand[];
+  /**
+   * Prompts the agent predicts the user sends next (#88, `prompt_suggestions_update`), as composer text, most
+   * likely first. Not part of history: replayed updates are ignored and a new turn clears them.
+   */
+  promptSuggestions?: string[] | undefined;
   pendingRequests: PendingRequest[];
   /** Permission / elicitation requests of this node, pending and answered (by key). */
   interactions: Map<string, Interaction>;

@@ -81,6 +81,7 @@ const V2_KNOWN_UPDATES: ReadonlySet<string> = new Set([
   'plan_update',
   'plan_removed',
   'available_commands_update',
+  'prompt_suggestions_update',
   'config_option_update',
   'session_info_update',
   'usage_update',
@@ -278,6 +279,7 @@ export function createV2Driver(o: DriverOptions): ProtocolDriver {
         capabilities: {
           auth: { terminal: {} },
           elicitation: { form: {}, url: {} },
+          ...(o.promptSuggestions ? { session: { promptSuggestions: {} } } : {}),
         },
       };
       initializing = true;

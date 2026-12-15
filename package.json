@@ -1873,6 +1873,11 @@
           "default": true,
           "markdownDescription": "Show plan cards in the chat. When off, plan cards are not shown at all; the Session Info panel still shows the plan. Turned back on, they show collapsed. The chat's header button toggles it."
         },
+        "sunbeam.chat.promptSuggestions": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the follow-up prompts an agent suggests after a turn as chips above the chat's prompt box. Clicking one puts it in the prompt box to edit or send. Sunbeam asks the agent for suggestions when it starts the agent (the ACP `session.promptSuggestions` capability), so turning this on takes effect for agents started afterwards; turning it off hides them at once."
+        },
         "sunbeam.chat.inlineContentLimit": {
           "type": "number",
           "default": 5,

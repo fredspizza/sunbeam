@@ -155,6 +155,10 @@ export class ConnectionManager implements vscode.Disposable {
       processCwd: processCwdFor(launch, sessionCwd),
       preferV2,
       clientInfo: this.options.clientInfo,
+      // Probes only read settings; they never show a chat.
+      promptSuggestions:
+        !options?.probe &&
+        vscode.workspace.getConfiguration('sunbeam').get<boolean>('chat.promptSuggestions', true),
       trafficLog,
       files: this.options.files,
       broker: options?.probe ? () => this.probeBroker : () => this.broker,

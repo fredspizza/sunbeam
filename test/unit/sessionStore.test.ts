@@ -88,6 +88,23 @@ suite('StateDeriver', () => {
 });
 
 suite('SessionStore', () => {
+  test('prompt suggestions (#88): replaced, cleared by a new turn, ignored while replaying', () => {
+    const { store } = newStore();
+    store.addSession(record('root'), { connected: true });
+    const s = () => store.getSession('root')!;
+    store.apply('root', [{ type: 'PromptSuggestionsReplaced', suggestions: ['a', 'b'] }]);
+    assert.deepEqual(s().promptSuggestions, ['a', 'b']);
+    store.apply('root', [{ type: 'PromptSuggestionsReplaced', suggestions: [] }]);
+    assert.equal(s().promptSuggestions, undefined, 'an empty list withdraws them');
+    store.apply('root', [{ type: 'PromptSuggestionsReplaced', suggestions: ['a'] }]);
+    store.setPromptInFlight('root', true);
+    assert.equal(s().promptSuggestions, undefined, 'a new turn clears them');
+    store.setPromptInFlight('root', false);
+    store.beginReconnect('root', 'replay');
+    store.apply('root', [{ type: 'PromptSuggestionsReplaced', suggestions: ['stale'] }]);
+    assert.equal(s().promptSuggestions, undefined, 'not part of history');
+  });
+
   test('subagents: nesting, patch semantics, separate inheritance of roots', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true });
