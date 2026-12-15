@@ -99,7 +99,7 @@ suite('Chat file cards (integration, #187)', function () {
         arguments: { paths: [shot], caption: 'The screenshot' },
       }),
     );
-    await waitFor(() => cards(id).length === 5, 10_000, 'five file cards');
+    await waitFor(() => cards(id).length === 7, 10_000, 'seven file cards');
 
     // send_file's card comes first (after its tool call), then the message's cards in text order.
     assert.deepEqual(
@@ -110,6 +110,8 @@ suite('Chat file cards (integration, #187)', function () {
         ['notes.md', 'embedded'],
         ['spec.pdf', 'remote'],
         ['gone.txt', 'file'],
+        ['remote.png', 'link'],
+        ['away.txt', 'file'],
       ],
     );
     const node = api.store.getSession(id)!;
@@ -127,6 +129,10 @@ suite('Chat file cards (integration, #187)', function () {
       'missing',
     );
     assert.deepEqual(card(id, 'gone.txt')?.actions, ['file-copyPath']);
+    // #209: a file URI naming a host is a link to copy, never looked at; a file outside the folders is not checked
+    // until the user acts on it.
+    assert.deepEqual(card(id, 'remote.png')?.actions, ['file-copyPath']);
+    assert.deepEqual(card(id, 'away.txt')?.flags, ['Outside session folders']);
     assert.deepEqual(card(id, 'spec.pdf')?.actions, ['file-open', 'file-copyPath']);
     assert.deepEqual(card(id, 'notes.md')?.actions, [
       'file-preview',
@@ -182,5 +188,18 @@ suite('Chat file cards (integration, #187)', function () {
     await click(id, 'shot.png', 'preview');
     await waitFor(() => tabFor(shot), 10_000, 'opened again');
     assert.equal(prompter.confirms.length, 2, 'asked once per card after a yes');
+
+    // #209: once the user opens a file outside the folders, its card is checked and shows Missing.
+    api.chat.open(id);
+    await waitFor(() => card(id, 'away.txt') !== undefined, 10_000, 'chat shown again');
+    assert.equal(card(id, 'away.txt')?.flags.includes('Missing'), false, 'not checked before');
+    await click(id, 'away.txt', 'open');
+    await waitFor(() => prompter.confirms.length === 3, 10_000, 'asked for away.txt');
+    api.chat.open(id);
+    await waitFor(
+      () => card(id, 'away.txt')?.flags.includes('Missing') === true,
+      10_000,
+      'checked after the user acted',
+    );
   });
 });
