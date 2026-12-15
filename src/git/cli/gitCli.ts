@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 
-class GitCliError extends Error {
+/** A git run that failed: its stderr and exit code (undefined when git did not exit by itself). */
+export class GitCliError extends Error {
   constructor(
     message: string,
     readonly stderr: string,

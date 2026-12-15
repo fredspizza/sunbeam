@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import {
+  commonDirOf,
   parseUntracked,
+  parseUpstream,
   resolveMergeBase,
   scmStatus,
   shownBase,
@@ -190,6 +193,29 @@ suite('merge-base resolution (overview §7)', () => {
       ['/r/new.txt', '/r/dir/with space "q".txt', '/r/nested-repo'],
       'NUL-separated, unquoted, relative to the root; an embedded repository loses its slash',
     );
+  });
+
+  test('upstream from `git rev-parse @{upstream} --abbrev-ref @{upstream}` (#170)', () => {
+    const sha = 'a'.repeat(40);
+    assert.deepEqual(
+      parseUpstream(`${sha}\norigin/main\n`),
+      { name: 'origin/main', sha },
+      'remote',
+    );
+    assert.deepEqual(parseUpstream(`${sha}\nother\n`), { name: 'other', sha }, 'local upstream');
+    assert.equal(parseUpstream(''), undefined, 'none');
+    assert.equal(parseUpstream(`${sha}\n`), undefined, 'no name');
+    assert.equal(parseUpstream('@{upstream}\norigin/main\n'), undefined, 'not a sha');
+  });
+
+  test('common git dir of a repository or linked worktree (#170)', () => {
+    // Built with `path.resolve`: on Windows the results are drive-qualified with backslashes.
+    const gitDir = path.resolve('/r/.git');
+    const worktreeGitDir = path.join(gitDir, 'worktrees', 'w');
+    const absolute = path.resolve('/abs/.git');
+    assert.equal(commonDirOf(gitDir, undefined), gitDir, 'main repository');
+    assert.equal(commonDirOf(worktreeGitDir, '../..\n'), gitDir, 'relative commondir');
+    assert.equal(commonDirOf(worktreeGitDir, `${absolute}\n`), absolute, 'absolute commondir');
   });
 });
 

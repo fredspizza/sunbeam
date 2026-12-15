@@ -474,8 +474,10 @@ suite('Code review (integration, #82)', function () {
       });
     api.chat.attach(id, { uri: file, name: 'math.ts' });
     await waitFor(() => rendered()?.attachments.length === 1, 5000, 'chip shown again');
+    // This question, not the first one: until it is asked, `cancel` would answer nothing (#170).
+    const asked = prompter.picks.length;
     api.chat.sendPrompt(id, '/review-commit');
-    await waitFor(() => prompter.picks.length > 0, 5000, 'commit question open');
+    await waitFor(() => prompter.picks.length > asked, 5000, 'commit question open');
     api.chat.testInput(id, 'another draft');
     await waitFor(() => rendered()?.input === 'another draft', 5000, 'draft typed');
     cancel();
