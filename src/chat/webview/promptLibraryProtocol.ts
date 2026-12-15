@@ -40,6 +40,14 @@ export type LibraryEditorHostMessage =
   /** Test mode only. */
   | { type: 'testClick'; seq: number; selector: string }
   | { type: 'testField'; seq: number; field: 'name' | 'description'; value: string }
+  /** #133: a keydown in Name or Description, e.g. the Enter that confirms an input method's composition. */
+  | {
+      type: 'testKey';
+      seq: number;
+      field: 'name' | 'description';
+      key: string;
+      isComposing: boolean;
+    }
   /** Sets the text of a tab (`default` or a harness id), opening it first. */
   | { type: 'testBody'; seq: number; tab: string; text: string }
   | { type: 'testAddOverride'; seq: number; harnessId: string };

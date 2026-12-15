@@ -34,6 +34,8 @@ export interface EffectiveLibrary {
   /** Every prompt, sorted by name; shadowed user-level prompts included (`shadowedBy`). */
   prompts: LibraryPrompt[];
   ignored: IgnoredPrompt[];
+  /** The workspace is trusted: repository prompts may replace required ones. */
+  trusted: boolean;
 }
 
 const USER_PREFIX = 'user:';
@@ -218,7 +220,7 @@ export function effectiveLibrary(input: {
     });
   }
   prompts.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  return { prompts, ignored };
+  return { prompts, ignored, trusted: input.trusted };
 }
 
 /** The prompts the composer offers: not hidden by a repository prompt. */
@@ -277,6 +279,26 @@ export function nameError(
   return clash
     ? `A ${target === 'workspace' ? 'repository' : 'user'} prompt named "${clash.name}" already exists.`
     : undefined;
+}
+
+/**
+ * #133: the active repository prompt that would hide a user-level prompt saved as `name` in this workspace, or
+ * undefined. Only a new clash counts: a new prompt, or one renamed to that name (`exceptId` is the prompt being
+ * edited). Ignored repository prompts are not in `lib.prompts`, so they never count, and neither does one that
+ * would replace a required prompt renamed to its name in an untrusted workspace: `effectiveLibrary` ignores it then.
+ */
+export function repositoryReplacement(
+  lib: EffectiveLibrary,
+  name: string,
+  target: 'user' | 'workspace',
+  exceptId?: string,
+): LibraryPrompt | undefined {
+  if (target !== 'user') return undefined;
+  const k = key(name);
+  const editing = exceptId === undefined ? undefined : lib.prompts.find((p) => p.id === exceptId);
+  if (editing && key(editing.name) === k) return undefined;
+  if (editing?.required && !lib.trusted) return undefined;
+  return lib.prompts.find((p) => p.source === 'workspace' && !p.shadowedBy && key(p.name) === k);
 }
 
 /**
