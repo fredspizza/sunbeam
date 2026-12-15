@@ -214,6 +214,16 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     end), drawn like an
     agent message with the caption and the cards. Sunbeam keeps these items itself: they are in the transcript
     cache, and a history replay puts each back after its tool call (or at the end).
+  - `send_file` previews (#241): `send_file` cards show their content inline without a click, stacked in the order
+    sent; other file cards keep the thumbnail and "Content" section above. Images: a large preview as wide as the
+    chat column allows (not scaled up), up to 400 px high, that runs Preview on click. Markdown: rendered, cut off at
+    400 px once it is longer than 20 lines or 2,000 characters, with "Show more" / "Show less". Text and code (by
+    extension or a `text/*` or JSON MIME type): the first 20 lines highlighted by extension, with "Show more" /
+    "Show less". Expanded or not survives re-renders, not a reload. The host reads at most the first 256 KB of a
+    text file (binary content, a NUL byte, is not shown); a longer file says that only its start is shown. The
+    #187/#209/#211 rules hold: only files inside the session's roots (symlinks resolved), within
+    `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). HTML,
+    SVG, PDF and other types keep only the card (HTML #243, PDF #242).
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
   embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
   selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.

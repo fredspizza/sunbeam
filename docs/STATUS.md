@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — `send_file` previews inline (chat spec §2; #241)
+
+- Chat spec §2 file cards: `send_file` cards show images large, Markdown rendered and text/code highlighted inline,
+  capped at 400 px / 20 lines with "Show more"; other file cards are unchanged. HTML and PDF are follow-ups #243, #242.
+
 ### 2026-12-15 — Manage Presets (overview §6.6, §8 Settings; chat spec §4a; spec 07 §1; AGENTS.md; #237)
 
 - Overview: new §6.6 Manage Presets (an allowed webview, user decision #237, recorded in AGENTS.md); §8 Settings:
@@ -593,6 +598,32 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #241 — `send_file`: image previews and content inline in the chat ✅
+
+Branch: `feat/241-send-file-previews`. Decisions (user, recorded in #241 on 2026-12-15): `send_file` cards only (not
+`resource_link` / `resource` blocks in messages and tool calls); a fixed maximum height, no setting; several files
+stacked; expanded and capped by default, "Show more" not kept across a reload; text previews show ~20 lines; PDF and
+HTML are follow-ups #242 and #243.
+
+- **Host (`src/chat/fileCards.ts`):** `FileCardContext.preview` (set by `chatPresentation` for `files` items only).
+  `previewKind` picks `image`, `markdown` or `text` (code extensions, `.txt`/`.log`/`.csv`/…, `text/*`, JSON). For
+  text, `FileFacts.text` reads the file like a thumbnail: only after a stat, inside the roots with symlinks resolved
+  (`isAllowedPath`), within the inline limit; cached by path, mtime, limit and roots (16 entries, the ones rendered in
+  the last 10 s are kept). On a `send_file` card a text file over the limit is flagged "Too large to show" (#211
+  extended to what such a card shows inline).
+- **Webview (`render.ts`, `chat.css`):** `filePreview` renders Markdown or highlighted code with a Show more toggle
+  kept in `ctx.open`; images get `file-preview-image` (max 400 px high). The rendered-state test hook reports
+  `preview`, `previewText` and `previewMore` per card.
+- **Implementation choices:** the host reads at most 256 KB of a text file (`PREVIEW_TEXT_MAX_BYTES`), not the whole
+  inline limit (5 MB), because chat items are stringified on every render; a longer file says "Only the start of the
+  file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG are not previewed even as
+  source (#243). Images are not scaled up past their size. Markdown is capped by a line or length heuristic (20 lines
+  or 2,000 characters), not by measuring the rendered height.
+- **Tests:** unit (`test/unit/fileCards.test.ts`: types, outside/over the limit/missing/unknown read nothing, scope to
+  `send_file`, the cache on real files with truncation, binary and a symlink out of the roots); integration
+  (`test/integration/chatFiles.test.ts`: a mock agent's `send_file` with a PNG, a Markdown and a TypeScript file shows
+  all three previews without a click, and Show more shows the rest).
 
 ## #237 — Manage Presets: edit start presets, choose default and review presets ✅
 
