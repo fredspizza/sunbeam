@@ -14,6 +14,7 @@ import {
   nameError,
   parseUserLibrary,
   promptForBuiltin,
+  repositoryReplacement,
   resetBuiltin,
   saveUserPrompt,
   type UserLibraryState,
@@ -186,6 +187,35 @@ suite('Prompt Library: repository prompts (#131)', () => {
     const shipped = l.prompts.find((p) => p.id === 'review-branch')!;
     assert.equal(shipped.shadowedBy, workspacePromptId(file('review branch').file));
     assert.ok(!activePrompts(l).includes(shipped));
+  });
+
+  test('a user prompt named like an active repository prompt needs a confirmation (#133)', () => {
+    const user = saveUserPrompt(EMPTY_USER_LIBRARY, 'user:1', content('Team prompt'));
+    const l = effectiveLibrary({
+      user,
+      workspace: [file('Team prompt'), file('Review commit')],
+      trusted: false,
+    });
+    const ws = l.prompts.find((p) => p.source === 'workspace' && p.name === 'Team prompt')!;
+    // A new user prompt, or a rename to that name: the repository prompt is named, whatever the case.
+    assert.equal(repositoryReplacement(l, ' team PROMPT ', 'user'), ws);
+    const other = effectiveLibrary({
+      user: saveUserPrompt(user, 'user:2', content('Other')),
+      workspace: [file('Team prompt')],
+      trusted: true,
+    });
+    assert.equal(
+      repositoryReplacement(other, 'Team prompt', 'user', 'user:2')?.name,
+      'Team prompt',
+    );
+    // Re-saving a prompt that already had the name is not a new clash.
+    assert.equal(repositoryReplacement(l, 'team prompt', 'user', 'user:1'), undefined);
+    // Repository targets are checked by nameError; unrelated names are fine.
+    assert.equal(repositoryReplacement(l, 'Team prompt', 'workspace'), undefined);
+    assert.equal(repositoryReplacement(l, 'Mine', 'user'), undefined);
+    // An ignored repository prompt (an untrusted replacement of a required one) hides nothing.
+    assert.equal(repositoryReplacement(l, 'Review commit', 'user'), undefined);
+    assert.ok(l.ignored.some((i) => i.name === 'Review commit'));
   });
 
   test('replacing a required prompt needs a trusted workspace; other repository prompts do not', () => {

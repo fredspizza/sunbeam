@@ -14,7 +14,7 @@ import {
   type RenderedLibraryEditor,
 } from '../chat/webview/promptLibraryProtocol';
 import { type ProposalOutcome } from '../mcp/ui/uiControl';
-import { nameError } from '../prompts/libraryModel';
+import { nameError, repositoryReplacement } from '../prompts/libraryModel';
 import { type PromptLibrary } from '../prompts/PromptLibrary';
 import { sourceLabel } from '../prompts/presentation';
 import { PROMPT_VARIABLES } from '../prompts/variables';
@@ -144,6 +144,10 @@ class EditorPanel {
   proposal: Proposal | undefined;
   /** A Save still writing the prompt: closing the editor meanwhile must not report the proposal cancelled. */
   saving: Promise<ProposalOutcome> | undefined;
+  /** #133: Save is asking whether a repository prompt may hide this one; a second Save meanwhile is ignored. */
+  confirming = false;
+  /** The panel was closed; a confirmation answered afterwards saves nothing. */
+  closed = false;
   private readonly testMessages = new Map<number, LibraryEditorHostMessage>();
   private testSeq = 0;
 
@@ -248,6 +252,7 @@ export class PromptLibraryEditors implements vscode.Disposable {
       if (this.panels.get(editor.key) === editor) this.panels.delete(editor.key);
       // Nothing more goes to the webview (a Save failing after the close would post its error).
       editor.ready = false;
+      editor.closed = true;
       const proposal = editor.proposal;
       if (!proposal) return;
       // Closed while a Save is writing (#158 review): the write decides, so the agent hears "saved" when it was.
@@ -348,6 +353,25 @@ export class PromptLibraryEditors implements vscode.Disposable {
         if (problem) {
           editor.post({ type: 'error', message: problem });
           return;
+        }
+        // #133: a repository prompt of that name would hide this one here; save only when the user agrees.
+        const replacement = repositoryReplacement(library.current(), msg.fields.name, target, id);
+        if (replacement) {
+          if (editor.confirming) return;
+          editor.confirming = true;
+          let ok: boolean;
+          try {
+            ok = await this.deps
+              .prompter()
+              .confirm(
+                `The repository prompt "${replacement.name}" replaces this prompt in this workspace.`,
+                'Your prompt is saved and used in other workspaces, but here the prompt from .sunbeam/prompts is used instead. Save anyway?',
+                'Save',
+              );
+          } finally {
+            editor.confirming = false;
+          }
+          if (!ok || editor.closed) return;
         }
         const name = msg.fields.name.trim();
         const saving = library

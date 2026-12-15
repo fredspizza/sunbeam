@@ -410,6 +410,8 @@ resetButton.addEventListener('click', () => {
 for (const input of [nameInput, descriptionInput]) {
   input.addEventListener('input', scheduleReport);
   input.addEventListener('keydown', (e) => {
+    // #133: the Enter that confirms an input method's composition is not a Save.
+    if (e.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       save();
@@ -455,6 +457,17 @@ function handleTest(msg: Extract<LibraryEditorHostMessage, { seq: number }>): vo
       input.value = msg.value;
       break;
     }
+    case 'testKey': {
+      const input = msg.field === 'name' ? nameInput : descriptionInput;
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: msg.key,
+          isComposing: msg.isComposing,
+          cancelable: true,
+        }),
+      );
+      break;
+    }
     case 'testBody':
       selectTab(msg.tab);
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: msg.text } });
@@ -479,6 +492,7 @@ window.addEventListener('message', (e: MessageEvent<LibraryEditorHostMessage>) =
       return;
     case 'testClick':
     case 'testField':
+    case 'testKey':
     case 'testBody':
     case 'testAddOverride':
       handleTest(msg);

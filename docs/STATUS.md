@@ -630,6 +630,23 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #133 — Prompt Library: small follow-ups from the #131 review ✅
+
+Branch: `fix/133-prompt-library-followups`. Requirements recorded in #133.
+
+- **IME:** Enter (and Cmd/Ctrl+S) in the editor's Name or Description field is ignored while `isComposing`, as in
+  the chat composer. Test seam `testKey` dispatches a synthetic `keydown` with `isComposing`.
+- **Hidden user prompt (user decision: allow after a confirmation):** saving a user-level prompt whose name
+  matches an active repository prompt (case-insensitively) asks in a modal (`Prompter.confirm`); cancelling keeps
+  the editor open and saves nothing. Asked only for a new clash (a new prompt or a rename), not when re-saving a
+  prompt that already had the name; ignored repository prompts do not count (`repositoryReplacement` in
+  `libraryModel.ts`). A second Save while asking is ignored; closing the editor while asking saves nothing.
+- **Folder removal:** a second watcher on `{.sunbeam,.sunbeam/prompts}` (create/delete) reloads the library when
+  the whole folder goes or comes back.
+- **Tests:** unit `repositoryReplacement`; integration: composing Enter does not save, plain Enter does; the
+  confirmation (declined, accepted, not asked on re-save); `fs.rm` of `.sunbeam/prompts` brings the built-in back.
+  Both integration tests were checked to fail without their fix.
+
 ## #246 — VSIX missing `dist/presetManager.css` ✅
 
 Branch: `fix/package-preset-css`. Installed builds showed Manage Presets (#237, #240) without any styles:
@@ -2537,8 +2554,8 @@ and editor tab menus.
 `npm run check:full` passed: 413 unit tests, 151 integration tests, the packaging gate (`dist/promptLibrary.js`
 325.3 KB of 512 KB) and the VSIX smoke test. Not tried by hand in the Extension Development Host.
 
-Follow-ups from the review (P3): #133 (Enter during IME composition in the editor saves; a user prompt named like a
-repository prompt is hidden; deleting the whole `.sunbeam/prompts` folder may not reload the library).
+Follow-ups from the review (P3, done): #133 (Enter during IME composition in the editor saves; a user prompt named
+like a repository prompt is hidden; deleting the whole `.sunbeam/prompts` folder may not reload the library).
 
 ## #73 — Chat: per-turn walkthrough card ✅
 

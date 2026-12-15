@@ -280,6 +280,24 @@ export function nameError(
 }
 
 /**
+ * #133: the active repository prompt that would hide a user-level prompt saved as `name` in this workspace, or
+ * undefined. Only a new clash counts: a new prompt, or one renamed to that name (`exceptId` is the prompt being
+ * edited). Ignored repository prompts are not in `lib.prompts`, so they never count.
+ */
+export function repositoryReplacement(
+  lib: EffectiveLibrary,
+  name: string,
+  target: 'user' | 'workspace',
+  exceptId?: string,
+): LibraryPrompt | undefined {
+  if (target !== 'user') return undefined;
+  const k = key(name);
+  const editing = exceptId === undefined ? undefined : lib.prompts.find((p) => p.id === exceptId);
+  if (editing && key(editing.name) === k) return undefined;
+  return lib.prompts.find((p) => p.source === 'workspace' && !p.shadowedBy && key(p.name) === k);
+}
+
+/**
  * Saves a user-level prompt: an edited built-in under its id (unedited again when it equals the shipped text),
  * or the user's own prompt (`user:` id).
  */

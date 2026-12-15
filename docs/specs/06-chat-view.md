@@ -425,9 +425,12 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     Default** in the editor (with confirmation) discards the edit.
   - Repository prompts: `.sunbeam/prompts/*.md` in each workspace folder, one file per prompt: front matter
     (`name`, `description`) and the default body, then each override after a
-    `<!-- sunbeam:override <harness id> -->` line. Watched for changes. A repository prompt wins a name clash with
+    `<!-- sunbeam:override <harness id> -->` line. Watched for changes, including the removal or creation of the
+    whole `.sunbeam/prompts` or `.sunbeam` folder (#133). A repository prompt wins a name clash with
     a user-level prompt; replacing a required one works only in a trusted workspace. Unreadable files and
-    duplicate names are listed as not used, with the reason.
+    duplicate names are listed as not used, with the reason. Saving a user-level prompt under the name of an
+    active repository prompt (new, or renamed to it) asks first, since the repository prompt hides it in this
+    workspace (user decision, #133).
 - **Variables:** `{{branch}}`, `{{base}}` (the base branch, else the merge-base SHA), `{{mergeBase}}`,
   `{{commit}}`, `{{file}}` (relative to the session's folder), `{{selection}}` (the editor's selected text),
   `{{findings}}` (the findings-format block; a prompt using it is a review turn), `{{input}}` (#134: the prompt
