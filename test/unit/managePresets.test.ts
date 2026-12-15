@@ -12,58 +12,119 @@ import {
   withHarnessDefault,
   withReview,
 } from '../../src/harness/presetDesignations';
-import { withoutUserPreset, withUserPreset } from '../../src/harness/presetSettings';
-import { groupByModel, NO_MODEL_LABEL, presetModel } from '../../src/views/presetsPresentation';
+import {
+  withoutUserPreset,
+  withUserPreset,
+  withUserPresetMoved,
+} from '../../src/harness/presetSettings';
+import { type ConfigOption } from '../../src/model/types';
+import { AGENT_DEFAULTS_LABEL, presetSubtitle } from '../../src/views/presetsPresentation';
 
-const preset = (id: string, label: string, model?: string) => ({
+const option = (
+  id: string,
+  name: string,
+  category: string,
+  choices: [string, string][],
+  type = 'select',
+) => ({
   id,
-  label,
-  configOptions: model ? [{ configId: 'model', value: model }] : [],
+  name,
+  category: category as ConfigOption['category'],
+  type,
+  currentValue: undefined,
+  choices: choices.map(([value, n]) => ({ value, name: n })),
+  grouped: false,
 });
 
 suite('Manage Presets (#237)', () => {
-  suite('grouping', () => {
-    test('by model: no model first, then by display name; presets by label', () => {
-      const groups = groupByModel({
-        id: 'claude-agent',
-        name: 'Claude Agent',
-        presets: [
-          preset('b', 'beta', 'sonnet'),
-          preset('plain', 'Plain'),
-          preset('a', 'Alpha', 'sonnet'),
-          preset('o', 'Opus deep', 'opus'),
-        ],
-        model: {
-          configId: 'model',
-          choices: [
-            { value: 'opus', name: 'Opus' },
-            { value: 'sonnet', name: 'Sonnet' },
-          ],
-        },
-      });
-      assert.deepEqual(
-        groups.map((g) => [g.model, g.label, g.presets.map((p) => p.id)]),
-        [
-          [undefined, NO_MODEL_LABEL, ['plain']],
-          ['opus', 'Opus', ['o']],
-          ['sonnet', 'Sonnet', ['a', 'b']],
-        ],
+  suite('list subtitle (#240)', () => {
+    const options: ConfigOption[] = [
+      option('model', 'Model', 'model', [['opus', 'Opus 5.5']]),
+      option('effort', 'Effort', 'thought_level', [['high', 'High']]),
+      option('fast', 'Fast mode', 'other', [], 'boolean'),
+    ];
+    test('the agent’s names: the model alone, others as "Name: Choice"; commands counted', () => {
+      assert.equal(
+        presetSubtitle(
+          {
+            configOptions: [
+              { configId: 'model', value: 'opus' },
+              { configId: 'effort', value: 'high' },
+              { configId: 'fast', value: 'true' },
+            ],
+            startupCommands: [{ text: '/remote-control' }, { text: '/hello' }],
+          },
+          options,
+          (t) => t.startsWith('/remote-control'),
+        ),
+        'Opus 5.5 · Effort: High · Fast mode: On · Remote Control · 1 command',
       );
     });
-
-    test('the probe’s model option id; raw values without a probe', () => {
-      const p = { id: 'x', label: 'X', configOptions: [{ configId: 'llm', value: 'm1' }] };
-      assert.equal(presetModel(p, 'llm'), 'm1');
-      assert.equal(presetModel(p, undefined), undefined);
-      assert.equal(presetModel(preset('y', 'Y', 'gpt'), undefined), 'gpt');
-      const groups = groupByModel({ id: 'c', name: 'C', presets: [preset('y', 'Y', 'gpt')] });
-      assert.deepEqual(
-        groups.map((g) => g.label),
-        ['gpt'],
+    test('without a probe: config ids and raw values; nothing set: agent defaults', () => {
+      assert.equal(
+        presetSubtitle(
+          {
+            configOptions: [{ configId: 'model', value: 'gpt' }],
+            startupCommands: [{ text: 'a' }, { text: 'b' }],
+          },
+          undefined,
+        ),
+        'model: gpt · 2 commands',
       );
-      // A boolean "model" value is no model.
-      const odd = { id: 'z', label: 'Z', configOptions: [{ configId: 'model', value: true }] };
-      assert.equal(presetModel(odd, undefined), undefined);
+      assert.equal(
+        presetSubtitle({ configOptions: [], startupCommands: [] }, options),
+        AGENT_DEFAULTS_LABEL,
+      );
+      // A value the agent no longer offers is shown as it is.
+      assert.equal(
+        presetSubtitle(
+          { configOptions: [{ configId: 'model', value: 'old' }], startupCommands: [] },
+          options,
+        ),
+        'old',
+      );
+    });
+  });
+
+  suite('reordering user presets (#240)', () => {
+    const list = [
+      { id: 'other' },
+      { id: 'codex', x: 1, presets: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] },
+    ];
+    const ids = (next: unknown[] | string) =>
+      typeof next === 'string'
+        ? next
+        : (next[1] as { presets: { id: string }[] }).presets.map((p) => p.id).join(',');
+    test('moves before another preset, or to the end; keeps the rest of the entry', () => {
+      assert.equal(ids(withUserPresetMoved(list, 'codex', 'c', 'a')), 'c,a,b');
+      assert.equal(ids(withUserPresetMoved(list, 'codex', 'a', 'c')), 'b,a,c');
+      assert.equal(ids(withUserPresetMoved(list, 'codex', 'a', undefined)), 'b,c,a');
+      const next = withUserPresetMoved(list, 'codex', 'a', undefined);
+      assert.ok(typeof next !== 'string');
+      assert.deepEqual(next[0], { id: 'other' });
+      assert.equal((next[1] as { x: number }).x, 1);
+      // The input is not changed.
+      assert.equal(ids(list), 'a,b,c');
+    });
+    test('refuses unknown presets and duplicates', () => {
+      assert.match(String(withUserPresetMoved(list, 'codex', 'zz', 'a')), /No preset "zz"/);
+      assert.match(String(withUserPresetMoved(list, 'codex', 'a', 'zz')), /No preset "zz"/);
+      assert.match(String(withUserPresetMoved(list, 'nope', 'a', undefined)), /No preset "a"/);
+      assert.match(
+        String(withUserPresetMoved([...list, { id: 'codex' }], 'codex', 'a', undefined)),
+        /2 entries/,
+      );
+      assert.match(
+        String(
+          withUserPresetMoved(
+            [{ id: 'codex', presets: [{ id: 'a' }, { id: 'a' }] }],
+            'codex',
+            'a',
+            undefined,
+          ),
+        ),
+        /same id/,
+      );
     });
   });
 

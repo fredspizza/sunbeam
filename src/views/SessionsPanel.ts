@@ -721,6 +721,14 @@ export class SessionsPanel implements vscode.Disposable {
     );
   }
 
+  /** #240: the New Session form filled in with a harness and preset (Start Session in Manage Presets). */
+  async newSessionWithPreset(harnessId: string, presetId: string | undefined): Promise<void> {
+    await this.newSessionForms.open((plan) => this.submitPlan(plan), {
+      harnessId,
+      ...(presetId !== undefined ? { presetId } : {}),
+    });
+  }
+
   /**
    * `sunbeam.newSessionFromSession` (#33): the form, prefilled from a session that is not connected;
    * the new session replaces it.

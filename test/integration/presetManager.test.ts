@@ -12,13 +12,14 @@ const EXTENSION_ID = 'soliscode.sunbeam';
 interface RawPreset {
   id: string;
   label?: string;
+  description?: string;
   configOptions?: Record<string, unknown>;
 }
 
 /**
- * #237: Manage Presets — the Sessions panel menu entry, add / edit / delete a preset (grouped by model, settings from
- * the harness probe), the default, harness default and review designations, and what New Session and Run With… do
- * with them.
+ * #237: Manage Presets — the Sessions panel menu entry, add / edit / delete a preset (settings from the harness
+ * probe), the default, harness default and review designations, and what New Session and Run With… do with them.
+ * #240: the master-detail layout — selection, unsaved changes, drag and drop, Start Session.
  */
 suite('Manage Presets (integration, #237)', function () {
   this.timeout(60_000);
@@ -111,6 +112,20 @@ suite('Manage Presets (integration, #237)', function () {
     prompter.reset();
   });
 
+  const E = (key: string) => `[data-form="${key}"]`;
+  const select = (key: string) => {
+    click(`.item[data-row="${key}"]`);
+  };
+  /** Selects a preset and waits for its editor (with the probe's settings when `fields`). */
+  const open = async (key: string, fields = true) => {
+    select(key);
+    return until(
+      (x) => x.editing === key && !x.dirty && (!fields || 'model' in x.fields),
+      `editor of ${key}`,
+    );
+  };
+  const refValue = (harness: string, preset?: string) => JSON.stringify([harness, preset ?? null]);
+
   test('the Sessions panel ... menu has Manage Presets right below Manage Harnesses', async () => {
     const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as {
       contributes: { menus: Record<string, { command: string; group?: string; when?: string }[]> };
@@ -124,27 +139,33 @@ suite('Manage Presets (integration, #237)', function () {
     await vscode.commands.executeCommand('sunbeam.managePresets');
     const r = await until((x) => !!row(x, 'mock-presets/keep'), 'preset rows');
     assert.ok(manager().isOpen());
-    assert.equal(row(r, 'mock-presets/keep')?.group, 'Agent’s default model');
-    assert.deepEqual(row(r, 'mock-presets/keep')?.actions, [
-      'edit',
-      'delete',
-      'default',
-      'harness-default',
-      'review',
-    ]);
-    assert.ok(row(r, 'mock-other/'), 'the harness defaults row of a harness without presets');
+    // #240: one list in settings order, a subtitle for each preset; user presets can be dragged.
+    assert.deepEqual(
+      r.rows.filter((x) => x.key.startsWith('mock-presets/')).map((x) => x.key),
+      ['mock-presets/keep', 'mock-presets/rc'],
+    );
+    assert.equal(row(r, 'mock-presets/keep')?.subtitle, 'Agent defaults');
+    assert.equal(row(r, 'mock-presets/rc')?.subtitle, 'Remote Control · 1 command');
+    assert.equal(row(r, 'mock-presets/keep')?.movable, true);
+    assert.equal(r.editing, '', 'nothing selected yet');
     assert.deepEqual(r.untitledButtons, [], 'every button has a tooltip');
+
+    // The filter narrows the list.
+    type('input[name="filter"]', 'remote');
+    await until((x) => x.rows.length === 1 && x.rows[0]?.key === 'mock-presets/rc', 'filtered');
+    type('input[name="filter"]', '');
+    await until((x) => x.rows.length === 2, 'filter cleared');
   });
 
-  test('add a preset: settings from the probe, saved to the user list, grouped by its model', async () => {
+  test('add a preset: settings from the probe, saved to the user list, stays selected', async () => {
     click('[data-harness="mock-presets"] button[data-action="add"]');
     await until((x) => x.editing === 'mock-presets/+new' && 'model' in x.fields, 'form fields');
-    type('[data-form="mock-presets/+new"] input[name="label"]', 'Sonnet fast');
-    type('[data-form="mock-presets/+new"] select[name="setting-model"]', 'sonnet');
-    await until((x) => x.fields['model'] === 'sonnet', 'model chosen');
-    type('[data-form="mock-presets/+new"] select[name="setting-fast"]', 'true');
+    type(`${E('mock-presets/+new')} input[name="label"]`, 'Sonnet fast');
+    type(`${E('mock-presets/+new')} select[name="setting-model"]`, 'sonnet');
+    await until((x) => x.fields['model'] === 'sonnet' && x.dirty, 'model chosen');
+    type(`${E('mock-presets/+new')} select[name="setting-fast"]`, 'true');
     await until((x) => x.fields['fast'] === 'true', 'fast chosen');
-    click('[data-form="mock-presets/+new"] button[data-action="save"]');
+    click(`${E('mock-presets/+new')} button[data-action="save"]`);
     await waitFor(
       () => userPresets('mock-presets').some((p) => p.id === 'sonnet-fast'),
       10_000,
@@ -156,24 +177,27 @@ suite('Manage Presets (integration, #237)', function () {
       label: 'Sonnet fast',
       configOptions: { model: 'sonnet', fast: true },
     });
-    const r = await until((x) => !!row(x, 'mock-presets/sonnet-fast') && !x.editing, 'row');
-    assert.equal(row(r, 'mock-presets/sonnet-fast')?.group, 'Sonnet');
+    const r = await until(
+      (x) => x.editing === 'mock-presets/sonnet-fast' && !x.dirty,
+      'the new preset is selected',
+    );
+    assert.match(row(r, 'mock-presets/sonnet-fast')?.subtitle ?? '', /sonnet/i);
+    assert.equal(r.rows.at(-1)?.key, 'mock-presets/sonnet-fast', 'added at the end');
   });
 
   test('edit keeps the id, _meta and unknown keys; secret-looking commands are refused', async () => {
-    click('[data-row="mock-presets/keep"] button[data-action="edit"]');
-    await until((x) => x.editing === 'mock-presets/keep' && 'model' in x.fields, 'edit form');
-    type('[data-form="mock-presets/keep"] input[name="label"]', 'Kept');
-    click('[data-form="mock-presets/keep"] button[data-action="add-command"]');
+    await open('mock-presets/keep');
+    type(`${E('mock-presets/keep')} input[name="label"]`, 'Kept');
+    click(`${E('mock-presets/keep')} button[data-action="add-command"]`);
     type(
-      '[data-form="mock-presets/keep"] .command-row textarea[name="command"]',
+      `${E('mock-presets/keep')} .command-row textarea[name="command"]`,
       `/login ghp_${'a'.repeat(36)}`,
     );
-    click('[data-form="mock-presets/keep"] button[data-action="save"]');
+    click(`${E('mock-presets/keep')} button[data-action="save"]`);
     await until((x) => x.error.includes('secret'), 'secret refused');
     assert.equal(userPresets('mock-presets').find((p) => p.id === 'keep')?.label, 'Keep');
-    type('[data-form="mock-presets/keep"] .command-row textarea[name="command"]', '/hello');
-    click('[data-form="mock-presets/keep"] button[data-action="save"]');
+    type(`${E('mock-presets/keep')} .command-row textarea[name="command"]`, '/hello');
+    click(`${E('mock-presets/keep')} button[data-action="save"]`);
     await waitFor(
       () => userPresets('mock-presets').find((p) => p.id === 'keep')?.label === 'Kept',
       10_000,
@@ -184,17 +208,88 @@ suite('Manage Presets (integration, #237)', function () {
       { extra: 'kept', id: 'keep', label: 'Kept', meta: { a: 1 }, startupCommands: ['/hello'] },
       'nothing pinned that the user did not change',
     );
+    const r = await until((x) => row(x, 'mock-presets/keep')?.label === 'Kept' && !x.dirty, 'row');
+    assert.equal(r.error, '');
+    assert.equal(r.editing, 'mock-presets/keep', 'still selected');
+  });
+
+  test('unsaved changes: switching asks Save / Discard / Cancel; Revert discards', async () => {
+    await open('mock-presets/keep');
+    type(`${E('mock-presets/keep')} input[name="description"]`, 'Draft');
+    await until((x) => x.dirty, 'dirty');
+    // Cancel: stays.
+    prompter.chooseWith = () => undefined;
+    select('mock-presets/rc');
+    await waitFor(() => prompter.choices.length === 1, 5000, 'asked');
+    assert.match(prompter.choices[0]!.message, /Save the changes to "Kept"/);
+    await until((x) => x.editing === 'mock-presets/keep' && x.dirty, 'kept open');
+    // Discard: switches, nothing written.
+    prompter.chooseWith = () => 'Discard';
+    select('mock-presets/rc');
+    await until((x) => x.editing === 'mock-presets/rc' && !x.dirty, 'switched');
+    assert.equal(userPresets('mock-presets').find((p) => p.id === 'keep')?.description, undefined);
+    // Save: written, then switches.
+    await open('mock-presets/keep');
+    type(`${E('mock-presets/keep')} input[name="description"]`, 'Saved on leave');
+    await until((x) => x.dirty, 'dirty again');
+    prompter.chooseWith = () => 'Save';
+    select('mock-presets/rc');
+    await until((x) => x.editing === 'mock-presets/rc', 'switched after saving');
+    assert.equal(
+      userPresets('mock-presets').find((p) => p.id === 'keep')?.description,
+      'Saved on leave',
+    );
+    // Revert.
+    type(`${E('mock-presets/rc')} input[name="label"]`, 'Changed');
+    await until((x) => x.dirty, 'dirty rc');
+    click(`${E('mock-presets/rc')} button[data-action="revert"]`);
+    const r = await until((x) => x.editing === 'mock-presets/rc' && !x.dirty, 'reverted');
+    assert.equal(row(r, 'mock-presets/rc')?.label, 'RC');
+  });
+
+  test('drag and drop reorders user presets', async () => {
+    manager().test({
+      type: 'testDrag',
+      from: '.item[data-row="mock-presets/sonnet-fast"]',
+      to: '.item[data-row="mock-presets/keep"]',
+      after: false,
+    });
+    await waitFor(
+      () =>
+        userPresets('mock-presets')
+          .map((p) => p.id)
+          .join() === 'sonnet-fast,keep,rc',
+      10_000,
+      'moved first',
+    );
+    manager().test({
+      type: 'testDrag',
+      from: '.item[data-row="mock-presets/sonnet-fast"]',
+      to: '.item[data-row="mock-presets/rc"]',
+      after: true,
+    });
+    await waitFor(
+      () =>
+        userPresets('mock-presets')
+          .map((p) => p.id)
+          .join() === 'keep,rc,sonnet-fast',
+      10_000,
+      'moved last',
+    );
     const r = await until(
-      (x) => row(x, 'mock-presets/keep')?.label === 'Kept' && !x.editing,
-      'row',
+      (x) =>
+        x.rows.filter((y) => y.key.startsWith('mock-presets/')).at(-1)?.key ===
+        'mock-presets/sonnet-fast',
+      'list follows',
     );
     assert.equal(r.error, '');
   });
 
   test('designations: written to the settings; New Session and Run With… follow them', async () => {
-    click('[data-row="mock-presets/sonnet-fast"] button[data-action="default"]');
-    click('[data-row="mock-presets/keep"] button[data-action="harness-default"]');
-    click('[data-row="mock-presets/sonnet-fast"] button[data-action="review"]');
+    await open('mock-presets/sonnet-fast');
+    type(`${E('mock-presets/sonnet-fast')} input[name="use-default"]`, 'true');
+    type(`${E('mock-presets/sonnet-fast')} input[name="use-review"]`, 'true');
+    type(`select[name="harness-default"][data-harness="mock-presets"]`, 'keep');
     const r = await until(
       (x) =>
         !!row(x, 'mock-presets/sonnet-fast')?.isDefault &&
@@ -204,6 +299,7 @@ suite('Manage Presets (integration, #237)', function () {
     );
     assert.equal(r.defaultLabel, 'Mock Presets · Sonnet fast');
     assert.deepEqual(r.reviewLabels, ['Mock Presets · Sonnet fast']);
+    assert.equal(r.dirty, false, 'designations are not form edits');
     assert.deepEqual(config().get('defaultPreset'), {
       harness: 'mock-presets',
       preset: 'sonnet-fast',
@@ -232,19 +328,41 @@ suite('Manage Presets (integration, #237)', function () {
       presetLabel: 'Sonnet fast',
     });
     assert.equal(prompter.picks.length, 0, 'not asked');
-    // Two: they are listed first.
-    click('[data-row="mock-other/"] button[data-action="review"]');
+    // Two (one of them a harness with its defaults, added at the top): they are listed first.
+    type('select[name="add-review"]', refValue('mock-other'));
     await until((x) => x.reviewLabels.length === 2, 'second review preset');
     await api.temporaryRuns.pickTarget('no-session', 'Review', { review: true });
     assert.deepEqual(
       prompter.picks[0]!.slice(0, 2).map((i) => i.description),
       ['review preset', 'review preset'],
     );
+    // The default picker at the top writes the same setting.
+    type('select[name="default-preset"]', refValue('mock-presets', 'keep'));
+    await waitFor(
+      () => config().get<{ preset?: string }>('defaultPreset')?.preset === 'keep',
+      10_000,
+      'default from the picker',
+    );
+    type('select[name="default-preset"]', refValue('mock-presets', 'sonnet-fast'));
+    await until((x) => !!row(x, 'mock-presets/sonnet-fast')?.isDefault, 'default back');
+  });
+
+  test('Start Session opens New Session filled in with the preset', async () => {
+    await open('mock-presets/rc', false);
+    click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+    const form = new FormDriver(api);
+    const f = await form.until(
+      (x) => x.fields.harness.value === 'mock-presets' && x.fields.preset.value === 'rc',
+      'New Session filled in',
+    );
+    assert.equal(f.fields.harness.value, 'mock-presets');
+    api.sessionsPanel.newSessionForms.dispose();
   });
 
   test('delete asks first and clears the designations of the preset', async () => {
+    await open('mock-presets/sonnet-fast', false);
     prompter.confirmAnswer = false;
-    click('[data-row="mock-presets/sonnet-fast"] button[data-action="delete"]');
+    click(`${E('mock-presets/sonnet-fast')} button[data-action="delete"]`);
     await waitFor(() => prompter.confirms.length === 1, 5000, 'asked');
     assert.match(prompter.confirms[0]!.detail, /default preset and a review preset/);
     assert.ok(
@@ -253,7 +371,7 @@ suite('Manage Presets (integration, #237)', function () {
     );
 
     prompter.confirmAnswer = true;
-    click('[data-row="mock-presets/sonnet-fast"] button[data-action="delete"]');
+    click(`${E('mock-presets/sonnet-fast')} button[data-action="delete"]`);
     await waitFor(
       () => !userPresets('mock-presets').some((p) => p.id === 'sonnet-fast'),
       10_000,
@@ -263,6 +381,7 @@ suite('Manage Presets (integration, #237)', function () {
       (x) => !row(x, 'mock-presets/sonnet-fast') && x.reviewLabels.length === 1,
       'row gone, designations cleared',
     );
+    assert.equal(r.editing, '', 'its editor closed');
     assert.equal(config().get('defaultPreset'), null, 'default cleared');
     assert.deepEqual(config().get('reviewPresets'), [{ harness: 'mock-other' }]);
     assert.deepEqual(config().get('harnessDefaultPresets'), { 'mock-presets': 'keep' }, 'kept');
@@ -281,11 +400,11 @@ suite('Manage Presets (integration, #237)', function () {
         userPresets('mock-presets').find((p) => p.id === 'rc') as
           (RawPreset & { startupCommands?: RawCommand[] }) | undefined
       )?.startupCommands;
+    const rc = E('mock-presets/rc');
     // An edit keeps `/remote-control laptop` and its re-run choice.
-    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
-    await until((x) => x.editing === 'mock-presets/rc' && 'model' in x.fields, 'edit form');
-    type('[data-form="mock-presets/rc"] input[name="label"]', 'RC laptop');
-    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await open('mock-presets/rc');
+    type(`${rc} input[name="label"]`, 'RC laptop');
+    click(`${rc} button[data-action="save"]`);
     await waitFor(
       () => userPresets('mock-presets').find((p) => p.id === 'rc')?.label === 'RC laptop',
       10_000,
@@ -297,18 +416,19 @@ suite('Manage Presets (integration, #237)', function () {
       'Remote Control as written and where it was; line breaks kept',
     );
     // Clearing the box removes it.
-    await until((x) => !x.editing, 'form closed');
-    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
-    await until((x) => x.editing === 'mock-presets/rc', 'edit form again');
-    type('[data-form="mock-presets/rc"] input[name="remoteControl"]', 'false');
-    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await until((x) => !x.dirty && row(x, 'mock-presets/rc')?.label === 'RC laptop', 'saved');
+    type(`${rc} input[name="remoteControl"]`, 'false');
+    click(`${rc} button[data-action="save"]`);
     await waitFor(() => commands()?.length === 1, 10_000, 'Remote Control removed');
     assert.deepEqual(commands(), ['First line\nsecond line']);
 
-    // The preset changes elsewhere while its form is open: Save refuses instead of overwriting it.
-    await until((x) => !x.editing, 'form closed after the second save');
-    click('[data-row="mock-presets/rc"] button[data-action="edit"]');
-    await until((x) => x.editing === 'mock-presets/rc', 'edit form, third time');
+    // The preset changes elsewhere while it has unsaved changes here: Save refuses instead of overwriting it.
+    await until(
+      (x) => !x.dirty && row(x, 'mock-presets/rc')?.subtitle === '1 command',
+      'saved again',
+    );
+    type(`${rc} input[name="label"]`, 'Mine');
+    await until((x) => x.dirty, 'edited');
     const list =
       config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
     await config().update(
@@ -323,35 +443,38 @@ suite('Manage Presets (integration, #237)', function () {
       ),
       vscode.ConfigurationTarget.Global,
     );
-    type('[data-form="mock-presets/rc"] input[name="label"]', 'Mine');
-    click('[data-form="mock-presets/rc"] button[data-action="save"]');
+    await until((x) => row(x, 'mock-presets/rc')?.label === 'Elsewhere' && x.dirty, 'edits kept');
+    click(`${rc} button[data-action="save"]`);
     await until((x) => x.error.includes('changed elsewhere'), 'conflict refused');
     assert.equal(userPresets('mock-presets').find((p) => p.id === 'rc')?.label, 'Elsewhere');
-    click('[data-form="mock-presets/rc"] button[data-action="cancel-edit"]');
-    await until((x) => !x.editing, 'cancelled');
+    click(`${rc} button[data-action="revert"]`);
+    await until((x) => !x.dirty, 'reverted');
 
     // A double click on Save saves one new preset.
     click('[data-harness="mock-other"] button[data-action="add"]');
     await until((x) => x.editing === 'mock-other/+new', 'new form');
-    type('[data-form="mock-other/+new"] input[name="label"]', 'Twice');
-    click('[data-form="mock-other/+new"] button[data-action="save"]');
-    click('[data-form="mock-other/+new"] button[data-action="save"]');
+    type(`${E('mock-other/+new')} input[name="label"]`, 'Twice');
+    click(`${E('mock-other/+new')} button[data-action="save"]`);
+    click(`${E('mock-other/+new')} button[data-action="save"]`);
     await waitFor(
       () => userPresets('mock-other').some((p) => p.label === 'Twice'),
       10_000,
       'saved',
     );
-    await until((x) => !x.editing, 'form closed after saving');
+    await until(
+      (x) => x.editing.startsWith('mock-other/twice') && !x.dirty,
+      'selected after saving',
+    );
     assert.equal(userPresets('mock-other').filter((p) => p.label === 'Twice').length, 1);
 
-    // A harness default that points to a deleted preset: the defaults row is not marked, so it can be chosen.
+    // A harness default that points to a deleted preset: a warning that clears it.
     await config().update(
       'harnessDefaultPresets',
       { 'mock-presets': 'gone' },
       vscode.ConfigurationTarget.Global,
     );
-    await until((x) => row(x, 'mock-presets/')?.isHarnessDefault === false, 'stale not marked');
-    click('[data-row="mock-presets/"] button[data-action="harness-default"]');
+    await until((x) => !x.rows.some((y) => y.isHarnessDefault), 'stale not marked');
+    click('button[data-action="clear-stale"]');
     await waitFor(
       () =>
         config().get('harnessDefaultPresets') !== undefined &&
@@ -361,6 +484,7 @@ suite('Manage Presets (integration, #237)', function () {
     );
 
     // The preset changes elsewhere while Delete asks: nothing is deleted.
+    await open('mock-presets/rc', false);
     prompter.confirm = async (message: string, detail: string) => {
       prompter.confirms.push({ message, detail });
       const list =
@@ -380,7 +504,7 @@ suite('Manage Presets (integration, #237)', function () {
       return true;
     };
     try {
-      click('[data-row="mock-presets/rc"] button[data-action="delete"]');
+      click(`${rc} button[data-action="delete"]`);
       const r = await until(
         (x) => x.error.includes('changed while you were confirming'),
         'refused',

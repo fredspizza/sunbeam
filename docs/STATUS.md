@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-15 — Manage Presets master-detail layout (overview §6.6; #240)
+
+- §6.6 rewritten for the list + editor layout: designations strip at the top, list grouped by harness in New Session
+  order (the #237 model groups are dropped, so drag and drop can show the order), editor with Start Session, Use this
+  preset, sticky Save/Revert, Save / Discard / Cancel before switching, narrow layout. The default preset is described
+  as what New Session is filled in with (and, in future, what Sunbeam starts sessions with), not what sessions start
+  with.
+
 ### 2026-12-15 — Manage Presets (overview §6.6, §8 Settings; chat spec §4a; spec 07 §1; AGENTS.md; #237)
 
 - Overview: new §6.6 Manage Presets (an allowed webview, user decision #237, recorded in AGENTS.md); §8 Settings:
@@ -593,6 +601,37 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #240 — Manage Presets: master-detail redesign ✅
+
+Branch: `manage-presets-redesign`. The #237 panel was a long page of rows with inline forms; it is now a list beside an
+editor, following an approved mock-up. Decisions by the user on 2026-12-15, recorded on #240: switching away from
+unsaved changes asks Save / Discard / Cancel; Start Session opens New Session filled in (never starts a session
+directly); drag and drop to reorder presets is in scope (keyboard navigation beyond Tab and Duplicate are not);
+narrow panels show the list or the editor with a Back button. The default preset only fills in New Session; Sunbeam
+starting sessions with it is future work.
+
+- **Host:** `PresetManager` sends rows in `startPresets` order with a `subtitle` (`presetSubtitle` in
+  `presetsPresentation.ts`, replacing `groupByModel`) and `movable`, the pickers' `choices`, `defaultRef`, `reviews`,
+  each harness's `harnessDefaultLabel`, and stale notes with a `clear` action. New messages: `move`
+  (`withUserPresetMoved` in `presetSettings.ts`), `startSession` (`SessionsPanel.newSessionWithPreset`;
+  `FormPrefill.folder` is now optional), `leave` (the Save / Discard / Cancel modal through the `Prompter`), and
+  `saved` carries the id. `fields` replies list the config ids the preset sets (`setByPreset`).
+- **Webview:** rewritten (`presetManager.ts`, own `presetManager.css`; no longer uses `harnessManager.css`). The editor
+  keeps its DOM across state updates and is rebuilt only for another selection or when the preset changed and has no
+  unsaved changes. Save sends the version the editor was built from (a newer one from the state would have let a save
+  overwrite a change made elsewhere; caught by the integration test).
+- **Own decisions:** only user presets that are not copies of built-in ones can be dragged, and only within their
+  harness (New Session lists built-in presets first, then the user's own in their order). Designation checkboxes apply
+  at once and are not part of Save. Delete is an icon button in the editor header instead of an overflow menu
+  (Duplicate is out of scope, so the menu would hold one item). The harness's "harness defaults only" choice moved from
+  a list row to the pickers ("Harness defaults" in the default, review and harness-default dropdowns). A conflict
+  refusal now says to use Revert.
+- **Tests:** unit `managePresets.test.ts` (subtitle, reorder); integration `presetManager.test.ts` (9 tests: list,
+  filter, add, edit, unsaved-changes prompt, drag and drop, designations from the editor and the top pickers, Start
+  Session, delete, conflicts and review fixes).
+- **Not done:** the manual F5 check in the Extension Development Host (also outstanding for #237); the narrow layout is
+  checked only in a headless browser screenshot.
 
 ## #237 — Manage Presets: edit start presets, choose default and review presets ✅
 
