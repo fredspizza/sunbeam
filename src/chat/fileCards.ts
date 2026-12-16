@@ -3,7 +3,7 @@
  * reads ACP blocks into a `FileSource`, builds the card a webview shows, and keeps the asynchronous file facts
  * (size, existence, image thumbnails) behind synchronous lookups so the chat can render without waiting.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { base64Bytes } from '../model/images';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import { type ImageRegistry } from './imageRegistry';
-import { base64Length, imageMimeForName, isImageMime } from './webview/images';
+import {
+  base64Length,
+  extensionForMime,
+  imageDataUri,
+  imageMimeForName,
+  isImageMime,
+} from './webview/images';
 import { type FileCardView, type FilePreviewKind, type ImageView } from './webview/protocol';
 
 /** The default inline limit (`sunbeam.chat.inlineContentLimit`, MB): the #59 image limit, 5 MB of base64. */
@@ -235,19 +241,49 @@ export async function disposeEmbeddedFiles(): Promise<void> {
   if (dir) await fs.rm(await dir, { recursive: true, force: true }).catch(() => undefined);
 }
 
-/** Writes embedded content under the private folder; the same content and name reuse the file written before. */
+/**
+ * Writes embedded content under the private folder; the same content and name reuse the file written before. The
+ * bytes go to an exclusive temp name first and are renamed into place, so the file is never seen half-written, even
+ * when the same content is opened twice at once (#145 review).
+ */
 export async function writeEmbedded(bytes: Buffer, name: string): Promise<string> {
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
   const folder = path.join(await embeddedFolder(), hash);
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   const file = path.join(folder, safeFileName(name));
+  if (await exists(file)) return file;
+  const temp = path.join(folder, `.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    await fs.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+    // Same hash, same content: replacing a file another write just renamed into place changes nothing.
+    await fs.rename(temp, file);
   } catch (err) {
-    // Written by an earlier action: same hash, same content. Anything else is an error.
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw err;
   }
   return file;
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.lstat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Writes an inline chat image (#59) to open it in VS Code's image preview: under the private folder of
+ * `writeEmbedded` (#145; it used to be a fixed, shared `sunbeam-images` temp folder), named by its content hash so
+ * opening it again reuses the file. Only accepted image types with valid base64 are written: `undefined` otherwise.
+ */
+export async function writeChatImage(mimeType: string, data: string): Promise<string | undefined> {
+  if (!imageDataUri(mimeType, data)) return undefined;
+  return writeEmbedded(
+    Buffer.from(data, 'base64'),
+    `image.${extensionForMime(mimeType.toLowerCase())}`,
+  );
 }
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i;

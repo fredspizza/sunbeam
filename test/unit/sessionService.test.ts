@@ -826,6 +826,42 @@ suite('SessionService against the mock agent', function () {
     await r.service.cancel(s.id).catch(() => undefined);
   });
 
+  test('an image-only prompt or steer the agent cannot take sends nothing, with a notice (#145)', async () => {
+    const image = {
+      uri: '',
+      name: 'image.png',
+      image: { data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+    };
+    const notices = (id: string) => {
+      r!.store.flush();
+      return r!.store
+        .getSession(id)!
+        .transcript.filter((t) => t.kind === 'notice' && t.title === 'An image was not sent')
+        .length;
+    };
+    r = rig(dir, 'steer');
+    const session = await r.service.startSession('mock', dir);
+    assert.deepEqual(await r.service.prompt(session.id, '  ', [image]), {
+      stopReason: 'cancelled',
+    });
+    assert.equal(r.store.getSession(session.id)!.promptInFlight, false, 'no turn started');
+    assert.deepEqual(messages(r.store, session.id), [], 'nothing sent');
+    assert.equal(notices(session.id), 1);
+    assert.equal(
+      r.store.takeRestoredDraft(session.id),
+      undefined,
+      'no draft: its images cannot come back',
+    );
+
+    // Steering: the same, without a steer request.
+    r.store.setPromptInFlight(session.id, true);
+    await r.service.steer(session.id, '', [image]);
+    assert.deepEqual(messages(r.store, session.id), [], 'nothing steered');
+    assert.equal(notices(session.id), 2);
+    assert.equal(r.store.takeRestoredDraft(session.id), undefined);
+    r.store.setPromptInFlight(session.id, false);
+  });
+
   test('steering: a rejected steer is queued with a notice; agents without steering queue (#84)', async () => {
     r = rig(dir, 'steer-error');
     const session = await r.service.startSession('mock', dir);

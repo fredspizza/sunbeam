@@ -3,11 +3,13 @@ import { type ChatContext, chatImageKeys, chatItems } from '../../src/chat/chatP
 import { imageAttachmentProblem, imagesNotRestoredNotice } from '../../src/chat/imageAttachments';
 import { ImageRegistry, imageSync } from '../../src/chat/imageRegistry';
 import {
+  clipboardHasText,
   extensionForMime,
   formatBytes,
   IMAGE_TYPES_NOTICE,
   imageDataUri,
   imageMimeForName,
+  isImagePasteKey,
   base64Length,
   fitsImageLimit,
   MAX_IMAGE_BASE64,
@@ -327,5 +329,51 @@ suite('Image attachments in the chat (#59)', () => {
       uris: ['file:///a'],
     });
     assert.equal(parseWebviewMessage({ type: 'openImage', mimeType: 'image/png' }), undefined);
+  });
+});
+
+suite('Pasting text and images (#145)', () => {
+  test('a clipboard with text pastes the text only', () => {
+    const clipboard = (data: Record<string, string>) => ({ getData: (t: string) => data[t] ?? '' });
+    assert.equal(clipboardHasText(clipboard({})), false, 'a screenshot: attach it');
+    assert.equal(clipboardHasText(clipboard({ 'text/plain': 'cat.png' })), true, 'Finder');
+    assert.equal(
+      clipboardHasText(clipboard({ 'text/plain': 'a\tb', 'text/html': '<table>' })),
+      true,
+      'a table from Excel',
+    );
+    assert.equal(
+      clipboardHasText(clipboard({ 'text/html': '<img src="x.png">' })),
+      false,
+      "a browser's Copy Image: the textarea would insert nothing (review)",
+    );
+    assert.equal(clipboardHasText(clipboard({ 'text/plain': ' \n' })), false, 'blank text');
+  });
+
+  test('Shift+Cmd+V on macOS and Shift+Ctrl+V elsewhere paste images', () => {
+    const key = (k: Partial<KeyboardEvent>) => ({
+      key: 'V',
+      shiftKey: true,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      ...k,
+    });
+    assert.equal(isImagePasteKey(key({ metaKey: true }), true), true);
+    assert.equal(isImagePasteKey(key({ ctrlKey: true }), false), true);
+    assert.equal(isImagePasteKey(key({ key: 'v', ctrlKey: true }), false), true);
+    assert.equal(isImagePasteKey(key({ ctrlKey: true }), true), false, 'Ctrl on macOS');
+    assert.equal(isImagePasteKey(key({ metaKey: true }), false), false, 'Meta elsewhere');
+    assert.equal(
+      isImagePasteKey(key({ metaKey: true, shiftKey: false }), true),
+      false,
+      'plain paste',
+    );
+    assert.equal(
+      isImagePasteKey(key({ metaKey: true, altKey: true }), true),
+      false,
+      'paste and match style',
+    );
+    assert.equal(isImagePasteKey(key({ key: 'c', metaKey: true }), true), false);
   });
 });

@@ -181,11 +181,13 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   `promptCapabilities.image`, v2 `session.prompt.image`); otherwise the image is refused with a notice under the
   composer. Accepted: PNG, JPEG, GIF, WebP (no SVG). Images wider or taller than 2000 px are resized in the webview;
   anything whose base64 is still over 5 MB (about 3.75 MB of image data) is re-encoded as JPEG, else refused; at
-  most 10 images per prompt. Files dragged from the
-  Explorer or an editor tab: image files become image attachments (with their `file:` URI), other files become file
+  most 10 images per prompt. A clipboard that also holds text (a table from Excel, a file copied in Finder) pastes
+  the text only; `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches its images instead (#145). A prompt with no text
+  whose images the agent no longer accepts is not sent; a notice says so (#145). Files dragged from the Explorer
+  or an editor tab: image files become image attachments (with their `file:` URI), other files become file
   references like `@`. Files dropped from outside VS Code: only images.
 - Image blocks in the user's own prompts render inline as `data:` images (CSP `img-src data:`, accepted types
-  only); clicking one opens it in VS Code's image preview (a temp file under `<tmpdir>/sunbeam-images`). The
+  only); clicking one opens it in VS Code's image preview (a temp file in the private folder of file cards, #145). The
   transcript cache keeps no image data: after a reload an image shows as a placeholder with its type and size.
 - File cards (#187): `image`, `resource_link` and embedded `resource` blocks in tool calls, agent and thought
   messages are cards, not text. In a message each card sits where its block came in the stream, at the end of the
