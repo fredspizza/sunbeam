@@ -16,6 +16,7 @@ import { json, toolError } from '../toolResults';
 import {
   type BrowserBinding,
   type BrowserPart,
+  ALL_HOSTS,
   type GrantChoice,
   type NavigationRequest,
   type VscodeBrowserTool,
@@ -158,14 +159,22 @@ export function codeProblem(code: string): string | undefined {
   return undefined;
 }
 
-/** Whether `host` (`localhost:3000`) is in the allowed list: an entry with a port matches it exactly, one without any port. */
+/**
+ * Whether `host` (`localhost:3000`) is in the allowed list: an entry with a port matches it exactly, one without any
+ * port, and {@link ALL_HOSTS} every host (#269).
+ */
 export function hostInList(list: readonly string[], host: string): boolean {
   const h = host.toLowerCase();
   const name = h.replace(/:\d+$/, '');
   return list.some((entry) => {
     const e = entry.trim().toLowerCase();
-    return e !== '' && (e === h || e === name);
+    return e !== '' && (e === ALL_HOSTS || e === h || e === name);
   });
+}
+
+/** Whether the list allows every navigation, also `file:` URLs and back/forward (#269). */
+export function allHostsInList(list: readonly string[]): boolean {
+  return list.some((entry) => entry.trim() === ALL_HOSTS);
 }
 
 /** A URL an agent may open: http(s), or a `file:` URL inside the session's folders. */
@@ -309,8 +318,9 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     target?: { url: string; host?: string | undefined },
   ): Promise<string | undefined> => {
     const host = target?.host;
-    if (host && (pages.hostAllowed(sessionId, host) || hostInList(port.allowedHosts(), host)))
-      return undefined;
+    const allowed = port.allowedHosts();
+    if (pages.allHostsAllowed(sessionId) || allHostsInList(allowed)) return undefined;
+    if (host && (pages.hostAllowed(sessionId, host) || hostInList(allowed, host))) return undefined;
     const choice: GrantChoice = await port.confirmNavigation({
       session: port.sessionTitle(sessionId),
       kind,
@@ -321,6 +331,8 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     if (!live(sessionId)) return ENDED;
     if (host && choice === 'session') pages.allowHost(sessionId, host);
     if (host && choice === 'always') await port.allowHostAlways(host);
+    if (choice === 'sessionAll') pages.allowAllHosts(sessionId);
+    if (choice === 'alwaysAll') await port.allowHostAlways(ALL_HOSTS);
     return undefined;
   };
 

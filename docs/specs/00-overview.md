@@ -668,7 +668,8 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   `true`: delegation tools on the same server; delegates never get them; #29), `mcp.browser` (default `true`: browser
   tools on the same server, through VS Code's integrated browser, only when VS Code offers every one of its browser
   tools; #71), `browser.allowedHosts` (application scope, default `[]`: hosts agents may open without asking; an entry
-  without a port matches any port; Always Allow adds the host with its port, `example.com:443` for https, #265)
+  without a port matches any port; Always Allow adds the host with its port, `example.com:443` for https, #265; `*`
+  allows every navigation, #269)
   and `browser.allowJavaScript` (application scope, default `false`: Playwright code runs without asking; #71),
   `delegation.waitSeconds` (default 45),
   `delegation.lifetime` (`turn` (default) | `caller`), `delegation.maxRunning` (default 0: no limit),
@@ -697,8 +698,10 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   Its browser tools (#71) pass calls to VS Code's integrated-browser agent tools (`vscode.lm.invokeTool`; VS Code
   asks nothing when an extension calls them), so Sunbeam supplies the checks: a session acts only on pages it opened
   or the user shared with it (Share Browser Page with Session); every `open_browser_page` and every `navigate_page`
-  to a URL, back or forward asks first (Allow Once / Allow for This Session / Always Allow `<host>` / Deny; back and
-  forward only once or deny), unless the host is allowed for the session or in `browser.allowedHosts` (navigation a
+  to a URL, back or forward asks first (Allow Once / Allow for This Session / Always Allow `<host>` / Allow All Sites
+  for This Session / Always Allow All Sites / Deny; back, forward and `file:` URLs have no host options), unless the
+  host is allowed for the session or in `browser.allowedHosts`, or all sites are (the session's all-sites grant or `*`
+  in `browser.allowedHosts`, which also cover `file:` URLs and back and forward; #269) (navigation a
   click, form or redirect causes is not checked); `run_playwright_code` shows all of the code (at most 3,000
   characters; code naming `context`, `browser`, `goto`, `newPage` and the like, or building property names from
   strings, is refused) with a warning that page code may still reach the browser's other pages, and asks (Run Once /
