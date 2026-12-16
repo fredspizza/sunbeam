@@ -55,9 +55,15 @@ export class BrowserPages {
     return [...this.pages].filter(([, p]) => p.opened).map(([id]) => id);
   }
 
-  /** Records a run VS Code answered with a `deferredResultId` (only that session and page may wait for it). */
-  addDeferred(sessionId: string, pageId: string, deferredId: string): void {
+  /**
+   * Records a run VS Code answered with a `deferredResultId` (only that session and page may wait for it). False,
+   * and nothing changes, when the id is already another session's or page's run (#265).
+   */
+  addDeferred(sessionId: string, pageId: string, deferredId: string): boolean {
+    const run = this.deferred.get(deferredId);
+    if (run && (run.sessionId !== sessionId || run.pageId !== pageId)) return false;
     this.deferred.set(deferredId, { sessionId, pageId });
+    return true;
   }
 
   /** Whether `deferredId` is a run this session started on this page. */

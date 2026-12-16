@@ -6,10 +6,17 @@
 import * as vscode from 'vscode';
 import { type SessionStore } from '../../model/SessionStore';
 import { type PromptAttachment } from '../../model/types';
-import { type Logger, errorMessage } from '../../util/logger';
+import { type Logger } from '../../util/logger';
 import { type Prompter } from '../../views/Prompter';
 import { sessionTitle } from '../../views/sessionPresentation';
-import { browserPageContext, consoleErrorsOf, CONSOLE_ERRORS_CODE } from './browserAttach';
+import {
+  browserPageContext,
+  canUsePages,
+  consoleErrorsOf,
+  CONSOLE_ERRORS_CODE,
+  errorForLog,
+  urlForLog,
+} from './browserAttach';
 import { type BrowserPages } from './browserPages';
 import { parseListedPages, type ListedPage } from './browserTools';
 import { type VscodeBrowser } from './VscodeBrowser';
@@ -54,9 +61,12 @@ export class BrowserCommands {
     if (!page) return;
     let target = sessionId;
     if (!target) {
-      const sessions = this.d.store.topLevel().filter((s) => s.connected);
+      // Only sessions whose agent has the browser tools: sharing takes the page from its current session (#265).
+      const sessions = this.d.store.topLevel().filter(canUsePages);
       if (sessions.length === 0) {
-        void vscode.window.showInformationMessage('No connected session to share the page with.');
+        void vscode.window.showInformationMessage(
+          'No connected session with the Sunbeam MCP tools to share the page with.',
+        );
         return;
       }
       const picked = await this.d.prompter().pick(
@@ -66,6 +76,14 @@ export class BrowserCommands {
       target = typeof picked?.value === 'string' ? picked.value : undefined;
     }
     if (!target) return;
+    // Checked again: the session may have ended while the user picked, or been passed in without the tools.
+    const session = this.d.store.getSession(target);
+    if (!session || !canUsePages(session)) {
+      void vscode.window.showWarningMessage(
+        `"${this.d.browser.sessionTitle(target)}" cannot use browser pages now: it is not connected, or its agent does not have the Sunbeam MCP tools.`,
+      );
+      return;
+    }
     this.d.pages.own(target, page.pageId, false);
     void vscode.window.showInformationMessage(
       `"${page.title || page.url}" is shared with "${this.d.browser.sessionTitle(target)}". Its agent finds it with list_browser_pages.`,
@@ -94,7 +112,7 @@ export class BrowserCommands {
           image: { data: Buffer.from(image.data).toString('base64'), mimeType: image.mimeType },
         });
     } catch (err) {
-      this.d.logger.warn(`@browser: no screenshot of ${page.url}: ${errorMessage(err)}`);
+      this.d.logger.warn(`@browser: no screenshot of ${urlForLog(page.url)}: ${errorForLog(err)}`);
     }
     let consoleErrors: string[] | undefined;
     try {
@@ -104,7 +122,9 @@ export class BrowserCommands {
       });
       consoleErrors = consoleErrorsOf(result.flatMap((p) => (p.kind === 'text' ? [p.text] : [])));
     } catch (err) {
-      this.d.logger.warn(`@browser: no console messages of ${page.url}: ${errorMessage(err)}`);
+      this.d.logger.warn(
+        `@browser: no console messages of ${urlForLog(page.url)}: ${errorForLog(err)}`,
+      );
     }
     attachments.push({
       uri: page.url,
@@ -126,7 +146,7 @@ export class BrowserCommands {
       const parts = await this.d.browser.invoke('list_browser_pages', {});
       listed = parseListedPages(parts.map((p) => (p.kind === 'text' ? p.text : '')).join('\n'));
     } catch (err) {
-      this.d.logger.warn(`Browser pages not listed: ${errorMessage(err)}`);
+      this.d.logger.warn(`Browser pages not listed: ${errorForLog(err)}`);
       listed = [];
     }
     if (listed.length === 0) {
