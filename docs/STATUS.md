@@ -67,6 +67,18 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Browser tools: the VS Code settings that withhold them (overview §8; #268)
+
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `browserView.chatAgentTools` registers the
+  integrated browser's agent tools only when `BrowserViewWorkbenchService.isSharingAvailable` is true: chat enabled
+  (off when `chat.disableAIFeatures` is on), `chat.agent.enabled` on, `workbench.browser.enableChatTools` on (default;
+  `BrowserChatTools` policy), and not an agent-sessions window (unless an agent-host session). Otherwise at most a
+  reduced "open page" tool is registered, so Sunbeam's browser group stays off.
+- §8: `mcp.browser` names these settings. The "Browser tools off" log and the Share Browser Page hint name the ones
+  that are set so as to withhold the tools (read with `vscode.workspace.getConfiguration`; `browserToolBlockers`), and
+  otherwise list the version and all three settings. The agent-sessions window condition is not detected.
+- Tests: unit `browserMcp.test.ts` (`browserToolBlockers`).
+
 ### 2026-12-16 — Browser prompt: allow all sites (overview §8; #269)
 
 - The navigation prompt adds **Allow All Sites for This Session** and **Always Allow All Sites** (user decision).

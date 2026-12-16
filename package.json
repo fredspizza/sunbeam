@@ -1783,7 +1783,7 @@
         "sunbeam.mcp.browser": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Give every session browser tools on Sunbeam's built-in MCP server (`sunbeam`), using VS Code's integrated browser (VS Code 1.110 or later, with `#workbench.browser.enableChatTools#` on): open, read, screenshot, click, type, hover, drag, answer dialogs and run Playwright code in pages, which open as tabs you can watch. A session sees only the pages it opened and the ones you share with it (`Sunbeam: Share Browser Page with Session`); the pages it opened close when it ends. You are asked before every page it opens or navigates to (see `#sunbeam.browser.allowedHosts#`) and before it runs code (see `#sunbeam.browser.allowJavaScript#`). Screenshots also show in the chat. Never in untrusted workspaces."
+          "markdownDescription": "Give every session browser tools on Sunbeam's built-in MCP server (`sunbeam`), using VS Code's integrated browser (VS Code 1.110 or later, with `#chat.agent.enabled#` on, `#chat.disableAIFeatures#` off and `#workbench.browser.enableChatTools#` on): open, read, screenshot, click, type, hover, drag, answer dialogs and run Playwright code in pages, which open as tabs you can watch. A session sees only the pages it opened and the ones you share with it (`Sunbeam: Share Browser Page with Session`); the pages it opened close when it ends. You are asked before every page it opens or navigates to (see `#sunbeam.browser.allowedHosts#`) and before it runs code (see `#sunbeam.browser.allowJavaScript#`). Screenshots also show in the chat. Never in untrusted workspaces."
         },
         "sunbeam.browser.allowedHosts": {
           "type": "array",

@@ -9,8 +9,10 @@ import { type Logger, errorMessage } from '../../util/logger';
 import { type Prompter } from '../../views/Prompter';
 import { sessionTitle } from '../../views/sessionPresentation';
 import {
+  BROWSER_TOOL_SETTINGS,
   type BrowserPart,
   type BrowserPort,
+  browserToolBlockers,
   type GrantChoice,
   type NavigationRequest,
   VSCODE_BROWSER_TOOLS,
@@ -44,23 +46,28 @@ const ALLOW_ALL_ALWAYS = 'Always Allow All Sites';
 const DENY = 'Deny';
 
 export class VscodeBrowser implements BrowserPort {
-  private lastMissing: string | undefined;
+  private lastState: string | undefined;
   /** `sunbeam.browser.allowedHosts` writes, one at a time, so two Always Allows cannot overwrite each other. */
   private hostWrites: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: VscodeBrowserDeps) {}
 
-  /** Whether VS Code offers every browser tool; logs when that changes. */
+  /** Whether VS Code offers every browser tool; logs when that changes, naming the settings that withhold them. */
   available(): boolean {
     const names = new Set(vscode.lm.tools.map((t) => t.name));
     const missing = VSCODE_BROWSER_TOOLS.filter((t) => !names.has(t));
-    const key = missing.join(',');
-    if (key !== this.lastMissing) {
-      this.lastMissing = key;
-      if (missing.length === VSCODE_BROWSER_TOOLS.length)
+    const blockers = missing.length ? this.blockers() : [];
+    const key = `${missing.join(',')}|${blockers.join(',')}`;
+    if (key !== this.lastState) {
+      this.lastState = key;
+      if (blockers.length)
         this.d.logger.info(
-          "Browser tools off: VS Code's integrated browser tools are not available (VS Code 1.110 or later, " +
-            'with workbench.browser.enableChatTools on and not turned off by the BrowserChatTools policy).',
+          `Browser tools off: VS Code withholds its integrated browser tools because ${blockers.join(' and ')}.`,
+        );
+      else if (missing.length === VSCODE_BROWSER_TOOLS.length)
+        this.d.logger.info(
+          "Browser tools off: VS Code's integrated browser tools are not available (they need VS Code 1.110 or " +
+            `later, with ${BROWSER_TOOL_SETTINGS}).`,
         );
       else if (missing.length)
         this.d.logger.warn(
@@ -70,6 +77,12 @@ export class VscodeBrowser implements BrowserPort {
         this.d.logger.info("Browser tools on: VS Code's integrated browser tools are available.");
     }
     return missing.length === 0;
+  }
+
+  /** The VS Code settings that now keep its browser tools from being registered (#268). */
+  blockers(): string[] {
+    const config = vscode.workspace.getConfiguration();
+    return browserToolBlockers((key) => config.get(key));
   }
 
   async invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]> {
