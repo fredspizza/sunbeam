@@ -1774,6 +1774,26 @@
           "default": true,
           "markdownDescription": "Give every session tools on Sunbeam's built-in MCP server (`sunbeam`) to delegate a task to another configured agent: `list_agents`, `delegate`, `continue`, `get_delegate_result` and `end_delegate`. A delegate is a session of its own, shown under the session that started it; you watch it, answer its permission requests and can cancel it, and only the calling session sends it prompts. It works in the caller's folder, or in a new worktree and branch when the caller asks for one. Delegates get no delegation tools themselves. Never in untrusted workspaces."
         },
+        "sunbeam.mcp.browser": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Give every session browser tools on Sunbeam's built-in MCP server (`sunbeam`), using VS Code's integrated browser (VS Code 1.110 or later, with `#workbench.browser.enableChatTools#` on): open, read, screenshot, click, type, hover, drag, answer dialogs and run Playwright code in pages, which open as tabs you can watch. A session sees only the pages it opened and the ones you share with it (`Sunbeam: Share Browser Page with Session`); the pages it opened close when it ends. You are asked before every page it opens or navigates to (see `#sunbeam.browser.allowedHosts#`) and before it runs code (see `#sunbeam.browser.allowJavaScript#`). Screenshots also show in the chat. Never in untrusted workspaces."
+        },
+        "sunbeam.browser.allowedHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Hosts agents may open and navigate to in the integrated browser without asking (`#sunbeam.mcp.browser#`): `localhost` (any port) or `localhost:3000` (that port only), `example.com`. \"Always Allow\" in the browser prompt adds to it. User settings only."
+        },
+        "sunbeam.browser.allowJavaScript": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Let agents run Playwright code in integrated browser pages (`run_playwright_code`, `#sunbeam.mcp.browser#`) without asking each time. \"Always Allow\" in the code prompt turns it on. User settings only."
+        },
         "sunbeam.delegation.waitSeconds": {
           "type": "number",
           "default": 45,

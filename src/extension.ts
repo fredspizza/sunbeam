@@ -20,6 +20,8 @@ import { resolveStartOptions } from './harness/startOptions';
 import { DEFAULT_AGENT_INSTRUCTIONS, resolveAgentInstructions } from './harness/agentInstructions';
 import { McpServerSettings } from './mcp/McpServerSettings';
 import { BuiltinMcpHost } from './mcp/BuiltinMcpHost';
+import { BrowserPages } from './mcp/browser/browserPages';
+import { VscodeBrowser } from './mcp/browser/VscodeBrowser';
 import { type UiControlPort } from './mcp/ui/uiControl';
 import { type DelegationPort } from './mcp/delegation/delegationControl';
 import { CapAllowances } from './mcp/delegation/capAllowances';
@@ -256,6 +258,17 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     /** #178: the Sessions panel's replacement for a refused `/clear` (the panel exists only later). */
     startInPlaceOf?: SessionsPanel['startInPlaceOf'];
   } = {};
+  // #71: VS Code's integrated browser for every agent; one page registry for all sessions.
+  const browserPages = new BrowserPages();
+  const vscodeBrowser = new VscodeBrowser({
+    store,
+    prompter: () => prompter,
+    screenshotDir: vscode.Uri.joinPath(
+      context.storageUri ?? context.globalStorageUri,
+      'browser-screenshots',
+    ).fsPath,
+    logger: log,
+  });
   const builtinMcp = new BuiltinMcpHost({
     groups: () => {
       const trusted = vscode.workspace.isTrusted;
@@ -264,12 +277,18 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         uiControl: trusted && settings().get<boolean>('mcp.uiControl', true),
         configuration: trusted && settings().get<boolean>('mcp.configuration', true),
         delegation: trusted && settings().get<boolean>('mcp.delegation', true),
+        browser: trusted && settings().get<boolean>('mcp.browser', true),
       };
     },
     source: ideContext,
     ui: () => late.uiControl,
     config: new VscodeConfigControl({ registry, prompter: () => prompter }),
     delegation: () => late.delegation,
+    browser: {
+      port: vscodeBrowser,
+      pages: browserPages,
+      available: () => vscodeBrowser.available(),
+    },
     delegationWaitMs: () =>
       Math.max(1, settings().get<number>('delegation.waitSeconds', 45)) * 1000,
     loopback,

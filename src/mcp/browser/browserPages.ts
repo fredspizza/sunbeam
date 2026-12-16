@@ -1,0 +1,84 @@
+/**
+ * Which integrated-browser pages belong to which session, and each session's browser grants (#71). VS Code has one
+ * browser for every agent; Sunbeam keeps sessions apart: a session acts only on pages it opened or the user shared
+ * with it. Lives as long as the extension (the MCP server is created per request).
+ */
+
+interface OwnedPage {
+  sessionId: string;
+  /** Opened by the session (closed when it ends), not shared by the user (left open). */
+  opened: boolean;
+}
+
+interface SessionGrants {
+  /** Hosts the user allowed for this session ("Allow for This Session"). */
+  hosts: Set<string>;
+  /** JavaScript allowed for this session. */
+  javaScript: boolean;
+}
+
+export class BrowserPages {
+  private readonly pages = new Map<string, OwnedPage>();
+  private readonly grants = new Map<string, SessionGrants>();
+
+  /** Gives `pageId` to `sessionId` (moving it from any other session). */
+  own(sessionId: string, pageId: string, opened: boolean): void {
+    this.pages.set(pageId, { sessionId, opened });
+  }
+
+  owns(sessionId: string, pageId: string): boolean {
+    return this.pages.get(pageId)?.sessionId === sessionId;
+  }
+
+  /** The session that has `pageId`, if any. */
+  ownerOf(pageId: string): string | undefined {
+    return this.pages.get(pageId)?.sessionId;
+  }
+
+  /** The session's pages, in the order it got them. */
+  pagesOf(sessionId: string): string[] {
+    return [...this.pages].filter(([, p]) => p.sessionId === sessionId).map(([id]) => id);
+  }
+
+  /** Forgets pages that are no longer open (the user closed the tab). */
+  forget(pageIds: Iterable<string>): void {
+    for (const id of pageIds) this.pages.delete(id);
+  }
+
+  /** Ends a session: forgets its pages and grants; returns the pages it opened (to close). */
+  release(sessionId: string): string[] {
+    const opened: string[] = [];
+    for (const [id, p] of this.pages) {
+      if (p.sessionId !== sessionId) continue;
+      if (p.opened) opened.push(id);
+      this.pages.delete(id);
+    }
+    this.grants.delete(sessionId);
+    return opened;
+  }
+
+  hostAllowed(sessionId: string, host: string): boolean {
+    return this.grants.get(sessionId)?.hosts.has(host) ?? false;
+  }
+
+  allowHost(sessionId: string, host: string): void {
+    this.sessionGrants(sessionId).hosts.add(host);
+  }
+
+  javaScriptAllowed(sessionId: string): boolean {
+    return this.grants.get(sessionId)?.javaScript ?? false;
+  }
+
+  allowJavaScript(sessionId: string): void {
+    this.sessionGrants(sessionId).javaScript = true;
+  }
+
+  private sessionGrants(sessionId: string): SessionGrants {
+    let g = this.grants.get(sessionId);
+    if (!g) {
+      g = { hosts: new Set(), javaScript: false };
+      this.grants.set(sessionId, g);
+    }
+    return g;
+  }
+}

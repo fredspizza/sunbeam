@@ -1,0 +1,87 @@
+/**
+ * The `browser` tool group of the built-in Sunbeam MCP server (#71): what the tools need from VS Code (its integrated
+ * browser's agent tools, confirmations, the remembered grants, the chat), as a port without VS Code API so the tool
+ * rules can be unit tested. `VscodeBrowser` implements it.
+ */
+
+import { type BrowserPages } from './browserPages';
+
+/**
+ * VS Code's integrated-browser agent tools Sunbeam passes calls to (VS Code ≥ 1.110; IDs checked on 1.151). They
+ * are internal to VS Code, so the group is attached only when every one is listed in `vscode.lm.tools`.
+ */
+export const VSCODE_BROWSER_TOOLS = [
+  'open_browser_page',
+  'list_browser_pages',
+  'read_page',
+  'screenshot_page',
+  'navigate_page',
+  'click_element',
+  'type_in_page',
+  'hover_element',
+  'drag_element',
+  'handle_dialog',
+  'run_playwright_code',
+] as const;
+
+export type VscodeBrowserTool = (typeof VSCODE_BROWSER_TOOLS)[number];
+
+/** One part of a VS Code tool result. */
+export type BrowserPart =
+  { kind: 'text'; text: string } | { kind: 'image'; mimeType: string; data: Uint8Array };
+
+/** The user's answer to a navigation or JavaScript prompt; `deny` also when the prompt was dismissed. */
+export type GrantChoice = 'once' | 'session' | 'always' | 'deny';
+
+/** A navigation Sunbeam asks about. */
+export interface NavigationRequest {
+  /** The session's title, for the prompt. */
+  session: string;
+  kind: 'open' | 'navigate' | 'back' | 'forward';
+  /** The target (open and navigate); back and forward cannot name it in advance. */
+  url?: string | undefined;
+  /** The target's host (`localhost:3000`), or for `file:` URLs undefined. */
+  host?: string | undefined;
+}
+
+export interface BrowserPort {
+  /** Calls one of VS Code's browser tools; throws when VS Code refuses the call. */
+  invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]>;
+  /** The session's title for prompts (its id when unknown). */
+  sessionTitle(sessionId: string): string;
+  /** Asks before a navigation. `session` and `always` are offered only when `host` is known. */
+  confirmNavigation(request: NavigationRequest): Promise<GrantChoice>;
+  /** Asks before `run_playwright_code` runs `code` in a page. */
+  confirmJavaScript(request: {
+    session: string;
+    code: string;
+    url?: string | undefined;
+  }): Promise<GrantChoice>;
+  /** `sunbeam.browser.allowedHosts`. */
+  allowedHosts(): readonly string[];
+  /** Adds a host to `sunbeam.browser.allowedHosts` (user settings). */
+  allowHostAlways(host: string): Promise<void>;
+  /** `sunbeam.browser.allowJavaScript`. */
+  javaScriptAllowed(): boolean;
+  /** Sets `sunbeam.browser.allowJavaScript` (user settings). */
+  allowJavaScriptAlways(): Promise<void>;
+  /** Closes a page's tab (the session that opened it ended); never throws. */
+  closePage(pageId: string): Promise<void>;
+  /** Shows a screenshot in the session's chat as an image file card (#187); false when that failed. */
+  showScreenshot(
+    sessionId: string,
+    image: { mimeType: string; data: Uint8Array },
+    caption: string,
+  ): Promise<boolean>;
+}
+
+/** The port bound to one session. */
+export interface BrowserBinding {
+  port: BrowserPort;
+  /** The calling session, or undefined while it is being created. */
+  caller: () => string | undefined;
+  /** cwd first, then additionalDirectories: `file:` URLs and dialog file uploads must be inside them. */
+  roots: readonly string[];
+  /** Which pages belong to which session, and the session grants (shared by all sessions). */
+  pages: BrowserPages;
+}
