@@ -693,11 +693,26 @@ integrated browser through the built-in MCP server; the Playwright fallback is #
 - **Prompts** (`Prompter.choose`, modal): open and navigate (URL, back, forward) ask unless the host is allowed for
   the session or in `sunbeam.browser.allowedHosts` (an entry without a port matches any port; Always Allow adds
   `host:port`). Reload and navigation caused by clicks are not checked (user decision). `run_playwright_code` shows
-  the code (cut at 3,000 characters); a `deferredResultId` continuation does not ask again. Cancel denies.
+  all of the code with a warning that page code can reach beyond the page; longer code (over 3,000 characters) is a
+  tool error, and so is code naming `context`, `browser`, `goto`, `goBack`, `goForward`, `newPage`, `opener`,
+  `waitForEvent` or `expose*`, or using `eval`, `Function(` or string property names (a speed bump, not a sandbox:
+  Playwright's `page` reaches every page of the integrated browser). A `deferredResultId` continuation does not ask
+  again, but only ids the session's own run returned for that page are accepted. Cancel denies.
 - **Paths:** only http, https and `file:` URLs, files only inside the session's roots (symlinks resolved);
-  `handle_dialog` uploads only from the roots.
-- **Chat:** each screenshot is also saved under `<workspace storage>/browser-screenshots/<session>/` and shown in the
-  transcript as an image file card (`addSentFiles`, #187).
+  `handle_dialog` uploads only from the roots. In a remote window (`vscode.env.remoteName` set) `file:` URLs and
+  uploads are refused: Sunbeam checks the roots on the remote machine, the browser opens files on the local one.
+- **Session end:** the host marks the binding ended when the agent disconnects; a call still waiting then gets a
+  tool error, a page that finishes opening is closed, and a session or Always grant answered after the end is not
+  kept. Pages agents opened are also closed when the extension deactivates (window reload or close; best effort).
+- **VS Code's answers:** its browser tools report failures as ordinary results (the error flag does not reach
+  extensions), so a single text part starting with one of its known error texts (`Code execution failed:`, `No browser
+  page found`, …) becomes a tool error; a page is forgotten only when the error names the page the call was about.
+  Calls race their timeout: VS Code does not always end a cancelled call, so Sunbeam stops waiting, and a page that
+  opens after its call timed out is closed. `list_browser_pages` reads lines from the end (titles and URLs may hold
+  parentheses) and forgets pages only when the answer parsed or says there are none.
+- **Chat:** each screenshot is also shown in the transcript as an inline image card with a preview (`addSentFiles`
+  with an ACP `image` block, #187); no file is written. `@browser` screenshots go through the webview's image
+  preparation and the host's size and type checks, like dropped images. "Always Allow" host writes run one at a time.
 - **User side** (`browserCommands.ts`): `@browser` is the first entry of the composer's `@` QuickPick when the tools
   work; it attaches the page's screenshot and a text block with title, URL and console errors (Playwright
   `page.consoleMessages()`, newest 20 errors; VS Code's own "Recent events" are reported once and then dropped, so
@@ -718,9 +733,11 @@ integrated browser through the built-in MCP server; the Playwright fallback is #
   integrated browser via the mock agent (`callSunbeamToolFromPrompt`; image results are echoed as `[image <mime>
   <bytes>]`): open/read/screenshot/click/code with prompts, deny, cross-session refusal, Always Allow, `@browser`,
   share, pages closing with the session, the setting off. The suite skips itself when VS Code has no browser tools.
-- **Not checked:** remote windows (SSH, WSL, containers), VS Code's agent network filter settings, and how real agents
-  (Claude Agent, Codex, Antigravity) present the image results; see #9 for the manual run.
-- **Follow-ups:** screenshot files are kept with the workspace storage and not cleaned up yet (#262).
+- **Not checked:** remote windows (SSH, WSL, containers; only the `file:`/upload refusal is unit-tested), VS Code's
+  agent network filter settings, and how real agents (Claude Agent, Codex, Antigravity) present the image results;
+  see #9 for the manual run.
+- **Review (2026-12-16):** a three-reviewer committee (Claude Agent, Antigravity, Codex) found 16 issues; all are
+  fixed as described above. #262 (screenshot file cleanup) is moot because screenshots are no longer files.
 
 ## #133 — Prompt Library: small follow-ups from the #131 review ✅
 

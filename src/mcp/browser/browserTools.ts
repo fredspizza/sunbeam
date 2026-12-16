@@ -3,7 +3,8 @@
  * tools keep VS Code's names and inputs (its results refer to them), but the schemas are Sunbeam's own, so a change
  * in VS Code's internal tools stays in this file. Sunbeam adds what VS Code does not do for an extension: a session
  * sees only its own pages, every explicit navigation and every JavaScript run is confirmed, `file:` URLs and
- * dialog uploads stay inside the session's folders, and screenshots also show in the chat.
+ * dialog uploads stay inside the session's folders (and are refused in remote windows, where the browser runs on
+ * another machine), and screenshots also show in the chat.
  */
 import { fileURLToPath } from 'node:url';
 import { type McpServer } from '@modelcontextprotocol/server';
@@ -23,6 +24,9 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: f
 const INTERACT = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
 
 const STARTING = 'This session is still starting; try again in a moment.';
+const ENDED = 'This session has ended.';
+const REMOTE_FILES =
+  "Local files cannot be used in a remote window: the browser runs on this computer, the session's folders on the remote one.";
 
 /** The page id in an `open_browser_page` result (`Page ID: <id>`). */
 export function pageIdOf(parts: readonly BrowserPart[]): string | undefined {
@@ -40,14 +44,76 @@ export interface ListedPage {
   url: string;
 }
 
-/** The pages in a `list_browser_pages` result: lines `- [<id>] <title> (<url>) (<state>)…`. */
+/** A page's state after its URL in a `list_browser_pages` line, e.g. `(active)`, `(not visible)`. */
+const STATE_SUFFIX = / \((?:[a-z]+)(?: [a-z]+)*\)$/;
+
+/**
+ * The pages in a `list_browser_pages` result: lines `- [<id>] <title> (<url>) (<state>)…`. Read from the end: the
+ * states have no `:`, and the URL is the last parenthesised `scheme:…` without spaces (it may contain parentheses;
+ * a title may too).
+ */
 export function parseListedPages(text: string): ListedPage[] {
   const pages: ListedPage[] = [];
-  for (const line of text.split('\n')) {
-    const m = /^- \[([^\]]+)\] (.*?) ?\(([a-z][\w+.-]*:[^)\s]*)\)/i.exec(line.trim());
-    if (m?.[1] && m[3] !== undefined) pages.push({ pageId: m[1], title: m[2] ?? '', url: m[3] });
+  for (const raw of text.split('\n')) {
+    const head = /^- \[([^\]]+)\] ?(.*)$/.exec(raw.trim());
+    if (!head?.[1] || head[2] === undefined) continue;
+    let rest = head[2];
+    while (STATE_SUFFIX.test(rest)) rest = rest.replace(STATE_SUFFIX, '');
+    const m = /^(?:(.*) )?\(([a-z][\w+.-]*:\S*)\)$/i.exec(rest);
+    if (m?.[2] !== undefined) pages.push({ pageId: head[1], title: m[1] ?? '', url: m[2] });
   }
   return pages;
+}
+
+/** Whether a `list_browser_pages` answer says that no page is shared (an empty list that parsed). */
+function listsNoPages(text: string): boolean {
+  return /No browser pages are (currently )?(open|shared)/i.test(text);
+}
+
+/**
+ * VS Code's browser tools report failures as ordinary results (its error flag does not reach extensions): the
+ * error message when `parts` is one, else undefined.
+ */
+export function errorOfParts(parts: readonly BrowserPart[]): string | undefined {
+  const first = parts[0];
+  if (parts.length !== 1 || first?.kind !== 'text') return undefined;
+  return /^(Code execution failed:|No browser page found|No page ID provided|No page summary available|Either (a |an )?"|Page "[\w-]+" not found)/.test(
+    first.text,
+  )
+    ? first.text
+    : undefined;
+}
+
+/** The `[deferredResultId=…]` of a `run_playwright_code` answer whose run has not finished. */
+export function deferredIdOf(parts: readonly BrowserPart[]): string | undefined {
+  for (const p of parts) {
+    const m = p.kind === 'text' ? /\[deferredResultId=([\w-]+)\]/.exec(p.text) : null;
+    if (m?.[1]) return m[1];
+  }
+  return undefined;
+}
+
+/** The longest Playwright snippet Sunbeam runs: the user sees the whole of it before allowing it. */
+export const MAX_CODE_CHARS = 3000;
+
+/**
+ * Why a Playwright snippet is refused, or undefined. The `page` object reaches every page in VS Code's browser
+ * (`page.context().pages()`) and can go to any site (`goto`) without Sunbeam's navigation prompt, so snippets that
+ * name those, or build property names from strings, are refused. This cannot catch everything (the user is told so
+ * in the prompt); it stops the plain uses.
+ */
+export function codeProblem(code: string): string | undefined {
+  if (code.length > MAX_CODE_CHARS)
+    return `The code is ${code.length} characters long; at most ${MAX_CODE_CHARS} can be run (the user reads all of it first).`;
+  const name =
+    /\b(context|browser|goto|goBack|goForward|newPage|opener|waitForEvent|exposeFunction|exposeBinding)\b/.exec(
+      code,
+    )?.[1];
+  if (name)
+    return `Code using "${name}" is not run: it could reach other pages or sites. Use open_browser_page and navigate_page to change pages.`;
+  if (/\[\s*[`'"]|\b(eval|Function)\s*\(/.test(code))
+    return 'Code that builds property names from strings or runs eval is not run. Use plain property names.';
+  return undefined;
 }
 
 /** Whether `host` (`localhost:3000`) is in the allowed list: an entry with a port matches it exactly, one without any port. */
@@ -63,10 +129,14 @@ export function hostInList(list: readonly string[], host: string): boolean {
 /** A URL an agent may open: http(s), or a `file:` URL inside the session's folders. */
 export type NavigationTarget = { url: string; host?: string | undefined } | { error: string };
 
-/** Checks a URL an agent asked to open; `file:` URLs only inside `roots` (symlinks resolved). */
+/**
+ * Checks a URL an agent asked to open; `file:` URLs only inside `roots` (symlinks resolved), and never in a remote
+ * window (`remote`): the roots are checked on the remote machine, the browser opens files on this one.
+ */
 export async function navigationTarget(
   raw: string,
   roots: readonly string[],
+  remote = false,
 ): Promise<NavigationTarget> {
   let url: URL;
   try {
@@ -79,6 +149,7 @@ export async function navigationTarget(
   if (url.protocol === 'http:' || url.protocol === 'https:')
     return { url: url.href, host: url.host.toLowerCase() };
   if (url.protocol === 'file:') {
+    if (remote) return { error: REMOTE_FILES };
     let file: string;
     try {
       file = fileURLToPath(url);
@@ -125,21 +196,34 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
   const { port, pages } = b;
 
   const call = async (tool: VscodeBrowserTool, input: Record<string, unknown>) => {
+    let message: string;
     try {
-      return { parts: await port.invoke(tool, input) };
+      const parts = await port.invoke(tool, input);
+      const error = errorOfParts(parts);
+      if (error === undefined) return { parts };
+      message = error;
     } catch (err) {
-      const message = errorText(err);
-      // A tab the user closed: forget it, so list_browser_pages stays right.
-      const gone = /Page "([\w-]+)" not found/.exec(message)?.[1];
-      if (gone) pages.forget([gone]);
-      return { error: message };
+      message = errorText(err);
     }
+    // A tab the user closed: forget it (only the page this call was about), so list_browser_pages stays right.
+    const target = input['pageId'];
+    if (
+      typeof target === 'string' &&
+      (message.includes(`Page "${target}" not found`) ||
+        message.includes(`No browser page found with ID ${target}`))
+    )
+      pages.forget([target]);
+    return { error: message };
   };
+
+  /** Whether the session is still the one this server serves (its agent may have exited while a call waited). */
+  const live = (sessionId: string): boolean => (b.active?.() ?? true) && b.caller() === sessionId;
 
   /** The caller's id and the page check; an error result when the call cannot go on. */
   const forPage = (
     pageId: string,
   ): { sessionId: string } | { error: ReturnType<typeof toolError> } => {
+    if (b.active?.() === false) return { error: toolError(ENDED) };
     const sessionId = b.caller();
     if (!sessionId) return { error: toolError(STARTING) };
     if (!pages.owns(sessionId, pageId))
@@ -167,6 +251,7 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       host,
     });
     if (choice === 'deny') return 'The user did not allow this navigation.';
+    if (!live(sessionId)) return ENDED;
     if (host && choice === 'session') pages.allowHost(sessionId, host);
     if (host && choice === 'always') await port.allowHostAlways(host);
     return undefined;
@@ -208,9 +293,10 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async ({ url }) => {
+      if (b.active?.() === false) return toolError(ENDED);
       const sessionId = b.caller();
       if (!sessionId) return toolError(STARTING);
-      const target = await navigationTarget(url, b.roots);
+      const target = await navigationTarget(url, b.roots, port.isRemote());
       if ('error' in target) return toolError(target.error);
       const denied = await gateNavigation(sessionId, 'open', target);
       if (denied) return toolError(denied);
@@ -218,6 +304,11 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       const r = await call('open_browser_page', { url: target.url, forceNew: true });
       if ('error' in r) return toolError(r.error);
       const pageId = pageIdOf(r.parts);
+      if (pageId && !live(sessionId)) {
+        // The session ended while the page opened: it would belong to nobody.
+        await port.closePage(pageId);
+        return toolError(ENDED);
+      }
       if (pageId) {
         pages.own(sessionId, pageId, true);
         await port.keepOpen(pageId);
@@ -236,15 +327,20 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       annotations: READ_ONLY,
     },
     async () => {
+      if (b.active?.() === false) return toolError(ENDED);
       const sessionId = b.caller();
       if (!sessionId) return toolError(STARTING);
+      // The pages owned before asking: one opened meanwhile is not in VS Code's answer yet.
+      const own = pages.pagesOf(sessionId);
       const r = await call('list_browser_pages', {});
       if ('error' in r) return toolError(r.error);
       const text = r.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('\n');
-      const listed = new Map(parseListedPages(text).map((p) => [p.pageId, p]));
-      const own = pages.pagesOf(sessionId);
-      pages.forget(own.filter((id) => !listed.has(id)));
-      const mine = own.flatMap((id) => listed.get(id) ?? []);
+      const parsed = parseListedPages(text);
+      const listed = new Map(parsed.map((p) => [p.pageId, p]));
+      // Forget a page only when the answer is understood: a list that parsed, or "no pages".
+      if (parsed.length > 0 || listsNoPages(text))
+        pages.forget(own.filter((id) => !listed.has(id)));
+      const mine = pages.pagesOf(sessionId).flatMap((id) => listed.get(id) ?? []);
       return json(
         mine.length
           ? { pages: mine }
@@ -319,7 +415,7 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       const input: Record<string, unknown> = { pageId, type: kind };
       if (kind === 'url') {
         if (!url) return toolError('Give the url to navigate to.');
-        const target = await navigationTarget(url, b.roots);
+        const target = await navigationTarget(url, b.roots, port.isRemote());
         if ('error' in target) return toolError(target.error);
         const denied = await gateNavigation(owner.sessionId, 'navigate', target);
         if (denied) return toolError(denied);
@@ -328,6 +424,9 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
         const denied = await gateNavigation(owner.sessionId, kind);
         if (denied) return toolError(denied);
       }
+      // The page may have changed hands (or the session ended) while the user was asked.
+      const still = forPage(pageId);
+      if ('error' in still) return still.error;
       const r = await call('navigate_page', input);
       return 'error' in r ? toolError(r.error) : content(r.parts);
     },
@@ -434,6 +533,7 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       if (acceptModal !== undefined) input['acceptModal'] = acceptModal;
       if (promptText !== undefined) input['promptText'] = promptText;
       if (selectFiles) {
+        if (selectFiles.length > 0 && port.isRemote()) return toolError(REMOTE_FILES);
         const files: string[] = [];
         for (const f of selectFiles) {
           const inRoots = resolveInRoots(b.roots, f);
@@ -456,7 +556,9 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       description:
         'Runs a short Playwright snippet against a page through its `page` object, e.g. ' +
         '"return page.evaluate(() => document.title)" (no direct `document` or `window`). The user is asked ' +
-        'first, with the code shown. Use only when the other browser tools are not enough.',
+        `first, with the code shown. At most ${MAX_CODE_CHARS} characters; code naming context, browser, goto, ` +
+        'newPage or building property names from strings is refused. Use only when the other browser tools are ' +
+        'not enough.',
       inputSchema: z.object({
         pageId: pageIdArg,
         code: z
@@ -476,25 +578,40 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       if ('error' in owner) return owner.error;
       if (code === undefined && deferredResultId === undefined)
         return toolError('Give the code to run, or a deferredResultId.');
+      if (code !== undefined && deferredResultId !== undefined)
+        return toolError('Give either code or a deferredResultId, not both.');
       if (
-        code !== undefined &&
-        !pages.javaScriptAllowed(owner.sessionId) &&
-        !port.javaScriptAllowed()
-      ) {
-        const choice = await port.confirmJavaScript({
-          session: port.sessionTitle(owner.sessionId),
-          code,
-        });
-        if (choice === 'deny') return toolError('The user did not allow running this code.');
-        if (choice === 'session') pages.allowJavaScript(owner.sessionId);
-        if (choice === 'always') await port.allowJavaScriptAlways();
+        deferredResultId !== undefined &&
+        !pages.ownsDeferred(owner.sessionId, pageId, deferredResultId)
+      )
+        return toolError(
+          `"${deferredResultId}" is not a run this session started on page "${pageId}".`,
+        );
+      if (code !== undefined) {
+        const problem = codeProblem(code);
+        if (problem) return toolError(problem);
+        if (!pages.javaScriptAllowed(owner.sessionId) && !port.javaScriptAllowed()) {
+          const choice = await port.confirmJavaScript({
+            session: port.sessionTitle(owner.sessionId),
+            code,
+          });
+          if (choice === 'deny') return toolError('The user did not allow running this code.');
+          const still = forPage(pageId);
+          if ('error' in still) return still.error;
+          if (choice === 'session') pages.allowJavaScript(owner.sessionId);
+          if (choice === 'always') await port.allowJavaScriptAlways();
+        }
       }
       const input: Record<string, unknown> = { pageId };
       if (code !== undefined) input['code'] = code;
       if (deferredResultId !== undefined) input['deferredResultId'] = deferredResultId;
       if (timeoutMs !== undefined) input['timeoutMs'] = timeoutMs;
       const r = await call('run_playwright_code', input);
-      return 'error' in r ? toolError(r.error) : content(r.parts);
+      if (deferredResultId !== undefined) pages.endDeferred(deferredResultId);
+      if ('error' in r) return toolError(r.error);
+      const next = deferredIdOf(r.parts);
+      if (next && live(owner.sessionId)) pages.addDeferred(owner.sessionId, pageId, next);
+      return content(r.parts);
     },
   );
 }

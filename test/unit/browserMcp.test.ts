@@ -16,7 +16,11 @@ import {
 import { BrowserPages } from '../../src/mcp/browser/browserPages';
 import { browserPageContext, consoleErrorsOf } from '../../src/mcp/browser/browserAttach';
 import {
+  codeProblem,
+  deferredIdOf,
+  errorOfParts,
   hostInList,
+  MAX_CODE_CHARS,
   navigationTarget,
   pageIdOf,
   parseListedPages,
@@ -53,6 +57,11 @@ class FakeBrowser implements BrowserPort {
   screenshots: { sessionId: string; caption: string }[] = [];
   /** Pages VS Code lists as shared with agents. */
   open = new Map<string, { title: string; url: string }>();
+  remote = false;
+  /** Answers for a list call instead of the open pages (an unexpected format). */
+  listAnswer: string | undefined;
+  /** Runs before an open answers (the session may end meanwhile). */
+  beforeOpenAnswer: (() => void) | undefined;
   private next = 1;
 
   invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]> {
@@ -61,6 +70,7 @@ class FakeBrowser implements BrowserPort {
     if (pageId && !this.open.has(pageId))
       return Promise.reject(new Error(`Page "${pageId}" not found`));
     if (tool === 'open_browser_page') {
+      this.beforeOpenAnswer?.();
       const id = `p${this.next++}`;
       this.open.set(id, { title: 'Test page', url: input['url'] as string });
       return Promise.resolve([
@@ -68,6 +78,8 @@ class FakeBrowser implements BrowserPort {
         text('Page Title: Test page\nSnapshot: …'),
       ]);
     }
+    if (tool === 'list_browser_pages' && this.listAnswer !== undefined)
+      return Promise.resolve([text(this.listAnswer)]);
     if (tool === 'list_browser_pages')
       return Promise.resolve([
         text(
@@ -79,7 +91,17 @@ class FakeBrowser implements BrowserPort {
       return Promise.resolve([
         { kind: 'image', mimeType: 'image/jpeg', data: new Uint8Array([1, 2, 3]) },
       ]);
+    if (tool === 'run_playwright_code') {
+      if (input['code'] === 'slow' || input['deferredResultId'] === 'd-slow')
+        return Promise.resolve([text('[deferredResultId=d-slow] The code has not finished yet.')]);
+      if (input['code'] === 'throw')
+        return Promise.resolve([text('Code execution failed: Error: boom')]);
+      if (input['deferredResultId'] !== undefined) return Promise.resolve([text('Result: 1')]);
+    }
     return Promise.resolve([text(`${tool} done`)]);
+  }
+  isRemote(): boolean {
+    return this.remote;
   }
   sessionTitle(sessionId: string): string {
     return `Session ${sessionId}`;
@@ -138,6 +160,57 @@ suite('built-in MCP (#71): browser tool rules', () => {
         { pageId: 'b', title: 'Blank', url: 'about:blank' },
       ],
     );
+    // Read from the end: a title with "(scheme:…)" and a URL with parentheses.
+    assert.deepEqual(
+      parseListedPages(
+        '- [x] Fix bug (fix:auth) (https://example.com/pr/1) (active)\n' +
+          '- [y] Rust (https://en.wikipedia.org/wiki/Rust_(programming_language)) (not visible)\n' +
+          '- [z] (http://localhost/)',
+      ),
+      [
+        { pageId: 'x', title: 'Fix bug (fix:auth)', url: 'https://example.com/pr/1' },
+        {
+          pageId: 'y',
+          title: 'Rust',
+          url: 'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+        },
+        { pageId: 'z', title: '', url: 'http://localhost/' },
+      ],
+    );
+  });
+
+  test("VS Code's error texts are errors; deferred ids are read", () => {
+    for (const t of [
+      'Code execution failed: Error: x',
+      'No browser page found with ID p1',
+      'No page ID provided.',
+      'No page summary available.',
+      'Either "url" or "type" …',
+      'Page "p1" not found',
+    ])
+      assert.equal(errorOfParts([text(t)]), t);
+    assert.equal(errorOfParts([text('Result: "No page ID provided"')]), undefined);
+    assert.equal(errorOfParts([text('Code execution failed: x'), text('more')]), undefined);
+    assert.equal(
+      deferredIdOf([text('[deferredResultId=ab-12] The code has not finished…')]),
+      'ab-12',
+    );
+    assert.equal(deferredIdOf([text('Result: 1')]), undefined);
+  });
+
+  test('Playwright code that could reach other pages or sites, or is too long to read, is refused', () => {
+    assert.equal(codeProblem('return page.evaluate(() => document.title)'), undefined);
+    assert.equal(codeProblem("await page.click('#b')"), undefined);
+    for (const code of [
+      'return page.context().pages().length',
+      "await page.goto('https://evil.example/')",
+      'const b = page.context().browser()',
+      "return page['con' + 'text']()",
+      'return eval("1")',
+      'await page.waitForEvent("popup")',
+    ])
+      assert.ok(codeProblem(code), code);
+    assert.match(codeProblem('x'.repeat(MAX_CODE_CHARS + 1)) ?? '', /at most 3000/);
   });
 
   test('allowed hosts: an entry with a port matches exactly, one without any port', () => {
@@ -165,6 +238,9 @@ suite('built-in MCP (#71): browser tool rules', () => {
       assert.ok('error' in (await navigationTarget('javascript:alert(1)', [root])));
       assert.ok('error' in (await navigationTarget('localhost:3000', [root])));
       assert.ok('error' in (await navigationTarget('not a url', [root])));
+      const remote = await navigationTarget(pathToFileURL(page).href, [root], true);
+      assert.match('error' in remote ? remote.error : '', /remote window/);
+      assert.ok('url' in (await navigationTarget('http://localhost/', [root], true)));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -193,6 +269,7 @@ suite('built-in MCP (#71): browser tools', function () {
   let browser: FakeBrowser;
   let pages: BrowserPages;
   let caller: string | undefined;
+  let active: boolean;
   let client: Awaited<ReturnType<typeof connect>>;
   let root: string;
 
@@ -202,10 +279,17 @@ suite('built-in MCP (#71): browser tools', function () {
     browser = new FakeBrowser();
     pages = new BrowserPages();
     caller = 's1';
+    active = true;
     client = await connect(loopback, () =>
       createSunbeamMcpServer({
         roots: [root],
-        browser: { port: browser, pages, caller: () => caller, roots: [root] },
+        browser: {
+          port: browser,
+          pages,
+          caller: () => caller,
+          roots: [root],
+          active: () => active,
+        },
         version: '0',
       }),
     );
@@ -338,6 +422,73 @@ suite('built-in MCP (#71): browser tools', function () {
       [a, 'user'],
     );
     assert.equal(pages.owns('s1', b), false);
+
+    browser.listAnswer = 'Something VS Code never said before.';
+    await client.call('list_browser_pages');
+    assert.equal(pages.owns('s1', a), true, 'an answer not understood forgets nothing');
+    browser.listAnswer = 'No browser pages are currently shared with you.';
+    await client.call('list_browser_pages');
+    assert.deepEqual(pages.pagesOf('s1'), [], '"no pages" forgets them all');
+  });
+
+  test("VS Code's error texts are tool errors; only the named page is forgotten", async () => {
+    const a = await open();
+    const b = await open();
+    browser.javaScript = true;
+    const r = await client.call('run_playwright_code', { pageId: a, code: 'throw' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0]?.text ?? '', /Code execution failed/);
+    assert.equal(pages.owns('s1', a), true, 'a failed run is not a closed page');
+    browser.open.delete(b);
+    assert.equal((await client.call('read_page', { pageId: b })).isError, true);
+    assert.equal(pages.owns('s1', b), false);
+    assert.equal(pages.owns('s1', a), true);
+  });
+
+  test('a session that ends while a page opens: the page is closed, no grant is kept', async () => {
+    browser.navigationAnswer = 'session';
+    browser.beforeOpenAnswer = () => {
+      active = false;
+    };
+    const r = await client.call('open_browser_page', { url: 'http://localhost:3000/' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0]?.text ?? '', /ended/);
+    assert.deepEqual(browser.closed, ['p1']);
+    assert.deepEqual(pages.pagesOf('s1'), []);
+    browser.beforeOpenAnswer = undefined;
+    assert.equal((await client.call('list_browser_pages')).isError, true, 'nothing works after');
+  });
+
+  test('a grant answered after the session ended is not kept', async () => {
+    const id = await open();
+    browser.javaScriptAnswer = 'session';
+    browser.confirmJavaScript = (request) => {
+      browser.scripts.push(request.code);
+      active = false;
+      return Promise.resolve('session');
+    };
+    const r = await client.call('run_playwright_code', { pageId: id, code: 'return 1' });
+    assert.equal(r.isError, true);
+    assert.equal(pages.javaScriptAllowed('s1'), false);
+    assert.equal(browser.calls.filter((c) => c.tool === 'run_playwright_code').length, 0);
+  });
+
+  test('remote windows: no file: pages and no uploads', async () => {
+    browser.remote = true;
+    await fs.writeFile(path.join(root, 'a.html'), 'a');
+    const file = await client.call('open_browser_page', {
+      url: pathToFileURL(path.join(root, 'a.html')).href,
+    });
+    assert.equal(file.isError, true);
+    assert.match(file.content[0]?.text ?? '', /remote window/);
+    const id = await open();
+    const upload = await client.call('handle_dialog', { pageId: id, selectFiles: ['a.html'] });
+    assert.equal(upload.isError, true);
+    assert.notEqual(
+      (await client.call('handle_dialog', { pageId: id, accept: true })).isError,
+      true,
+      'other dialog answers still work',
+    );
   });
 
   test('screenshots return an image and show in the chat', async () => {
@@ -399,15 +550,47 @@ suite('built-in MCP (#71): browser tools', function () {
     await client.call('run_playwright_code', { pageId: id, code: 'return 2' });
     await client.call('run_playwright_code', { pageId: id, code: 'return 3' });
     assert.equal(browser.scripts.length, 2);
-    await client.call('run_playwright_code', { pageId: id, deferredResultId: 'd1' });
-    assert.equal(browser.scripts.length, 2);
+    await client.call('run_playwright_code', { pageId: id, code: 'slow' });
+    const later = await client.call('run_playwright_code', {
+      pageId: id,
+      deferredResultId: 'd-slow',
+    });
+    assert.notEqual(later.isError, true);
+    assert.equal(browser.scripts.length, 2, 'the deferred result needs no prompt');
 
     caller = 's2';
     const other = await open();
     browser.javaScriptAnswer = 'always';
     await client.call('run_playwright_code', { pageId: other, code: 'return 4' });
     assert.equal(browser.javaScript, true);
-    assert.equal(browser.calls.filter((c) => c.tool === 'run_playwright_code').length, 4);
+    assert.equal(browser.calls.filter((c) => c.tool === 'run_playwright_code').length, 5);
+  });
+
+  test('deferred results: only the session and page that started the run', async () => {
+    browser.javaScript = true;
+    const id = await open();
+    const second = await open();
+    const unknown = await client.call('run_playwright_code', { pageId: id, deferredResultId: 'x' });
+    assert.equal(unknown.isError, true);
+    await client.call('run_playwright_code', { pageId: id, code: 'slow' });
+    const wrongPage = await client.call('run_playwright_code', {
+      pageId: second,
+      deferredResultId: 'd-slow',
+    });
+    assert.equal(wrongPage.isError, true, 'another page of the session');
+    assert.equal(pages.ownsDeferred('s2', id, 'd-slow'), false, 'another session');
+    assert.equal(pages.ownsDeferred('s1', id, 'd-slow'), true);
+    pages.forget([id]);
+    assert.equal(pages.ownsDeferred('s1', id, 'd-slow'), false, 'gone with its page');
+  });
+
+  test('code too long to read, or reaching beyond the page, is refused before asking', async () => {
+    const id = await open();
+    for (const code of ['x'.repeat(MAX_CODE_CHARS + 1), 'return page.context().pages()']) {
+      const r = await client.call('run_playwright_code', { pageId: id, code });
+      assert.equal(r.isError, true);
+    }
+    assert.deepEqual(browser.scripts, []);
   });
 
   test('dialog uploads only from the session folders', async () => {

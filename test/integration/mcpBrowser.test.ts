@@ -150,6 +150,13 @@ suite('Sunbeam MCP server: browser (integration, #71)', function () {
       10_000,
       'screenshot file card',
     );
+    // An inline image: the card shows a preview (a file in Sunbeam's storage would be "outside" with none).
+    api.chat.open(s1);
+    await waitFor(
+      () => (api.chat.rendered(s1)?.fileCards ?? []).some((c) => c.thumbnail),
+      10_000,
+      'screenshot card with a preview',
+    );
 
     assert.match(
       await call(s1, 'click_element', { pageId, element: 'Press me button', selector: '#b' }),

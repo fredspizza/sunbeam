@@ -698,11 +698,16 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   or the user shared with it (Share Browser Page with Session); every `open_browser_page` and every `navigate_page`
   to a URL, back or forward asks first (Allow Once / Allow for This Session / Always Allow `<host>` / Deny; back and
   forward only once or deny), unless the host is allowed for the session or in `browser.allowedHosts` (navigation a
-  click, form or redirect causes is not checked); `run_playwright_code` shows the code and asks (Run Once / Allow for
-  This Session / Always Allow / Deny) unless allowed; only http, https and `file:` URLs inside the session's roots
-  open, and dialog file uploads come only from the roots. The grant settings are read from user settings only. Each
-  agent-opened page is pinned (VS Code opens it as a preview tab another page would replace) and closes when its
-  session's agent process ends; shared pages stay open. Screenshots also show in the chat as file cards.
+  click, form or redirect causes is not checked); `run_playwright_code` shows all of the code (at most 3,000
+  characters; code naming `context`, `browser`, `goto`, `newPage` and the like, or building property names from
+  strings, is refused) with a warning that page code may still reach the browser's other pages, and asks (Run Once /
+  Allow for This Session / Always Allow / Deny) unless allowed; a `deferredResultId` is accepted only from the session
+  and page that started the run. Only http, https and `file:` URLs inside the session's roots open, and dialog file
+  uploads come only from the roots; in a remote window neither `file:` URLs nor uploads are allowed (the browser runs
+  locally, the roots on the remote machine). The grant settings are read from user settings only. Each agent-opened
+  page is pinned (VS Code opens it as a preview tab another page would replace) and closes when its session's agent
+  process ends or the window closes; a page that finishes opening after its session ended is closed, and grants
+  answered after the end are dropped; shared pages stay open. Screenshots also show in the chat as inline image cards.
   Tool groups are read at every MCP request, so turning one off takes effect at the agent's next call.
 
 ## 9. Phase plan

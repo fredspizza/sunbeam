@@ -72,7 +72,12 @@ export interface BrowserPort {
   keepOpen(pageId: string): Promise<void>;
   /** Closes a page's tab (the session that opened it ended); never throws. */
   closePage(pageId: string): Promise<void>;
-  /** Shows a screenshot in the session's chat as an image file card (#187); false when that failed. */
+  /**
+   * Whether this is a remote window: Sunbeam (and the session's folders) are on the remote machine, the integrated
+   * browser on this one, so local paths mean different files.
+   */
+  isRemote(): boolean;
+  /** Shows a screenshot in the session's chat as an inline image card (#187); false when that failed. */
   showScreenshot(
     sessionId: string,
     image: { mimeType: string; data: Uint8Array },
@@ -89,4 +94,6 @@ export interface BrowserBinding {
   roots: readonly string[];
   /** Which pages belong to which session, and the session grants (shared by all sessions). */
   pages: BrowserPages;
+  /** False once the session's connection closed (a call may still be waiting); absent means always active. */
+  active?: () => boolean;
 }

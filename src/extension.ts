@@ -268,11 +268,14 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const vscodeBrowser = new VscodeBrowser({
     store,
     prompter: () => prompter,
-    screenshotDir: vscode.Uri.joinPath(
-      context.storageUri ?? context.globalStorageUri,
-      'browser-screenshots',
-    ).fsPath,
     logger: log,
+  });
+  // Pages agents opened would outlive a window reload with no session to own them: close them (best effort,
+  // VS Code may already be tearing the window down).
+  context.subscriptions.push({
+    dispose: () => {
+      for (const pageId of browserPages.allOpened()) void vscodeBrowser.closePage(pageId);
+    },
   });
   const browserCommands = new BrowserCommands({
     browser: vscodeBrowser,

@@ -1,11 +1,8 @@
 /**
  * The `browser` port (#71) on VS Code: its integrated browser's agent tools through `vscode.lm.invokeTool` (internal
  * tools, checked by ID, so the group is left out when one is missing), modal prompts, the user settings that keep
- * "Always Allow", and the chat that shows screenshots as file cards.
+ * "Always Allow", and the chat that shows screenshots as inline image cards.
  */
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import * as vscode from 'vscode';
 import { type SessionStore } from '../../model/SessionStore';
 import { type Logger, errorMessage } from '../../util/logger';
@@ -19,6 +16,7 @@ import {
   VSCODE_BROWSER_TOOLS,
   type VscodeBrowserTool,
 } from './browserControl';
+import { pageIdOf } from './browserTools';
 
 /** How long one VS Code browser tool call may take (`run_playwright_code` answers with a deferred id sooner). */
 const CALL_TIMEOUT_MS = 120_000;
@@ -27,14 +25,15 @@ const CALL_TIMEOUT_MS = 120_000;
  * the background), so the agent gets an error instead of a call that hangs.
  */
 const OPEN_TIMEOUT_MS = 60_000;
-/** Code shown in the JavaScript prompt, at most. */
-const MAX_SHOWN_CODE = 3000;
+/** Shown in the JavaScript prompt: what code run in a page can do beyond the page. */
+const CODE_REACH =
+  "Code runs with Playwright's access to VS Code's integrated browser: it can read and change this page, and " +
+  "might reach the browser's other pages (other sessions' and yours) or open sites without Sunbeam asking. " +
+  'Sunbeam refuses code that plainly does so, but cannot catch every way.';
 
 export interface VscodeBrowserDeps {
   store: Pick<SessionStore, 'getSession' | 'addSentFiles'>;
   prompter: () => Prompter;
-  /** Where screenshots shown in the chat are kept (`<storage>/browser-screenshots`). */
-  screenshotDir: string;
   logger: Logger;
 }
 
@@ -44,6 +43,8 @@ const DENY = 'Deny';
 
 export class VscodeBrowser implements BrowserPort {
   private lastMissing: string | undefined;
+  /** `sunbeam.browser.allowedHosts` writes, one at a time, so two Always Allows cannot overwrite each other. */
+  private hostWrites: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: VscodeBrowserDeps) {}
 
@@ -73,16 +74,25 @@ export class VscodeBrowser implements BrowserPort {
     const cts = new vscode.CancellationTokenSource();
     const limit = tool === 'open_browser_page' ? OPEN_TIMEOUT_MS : CALL_TIMEOUT_MS;
     const state = { timedOut: false };
-    const timer = setTimeout(() => {
-      state.timedOut = true;
-      cts.cancel();
-    }, limit);
+    const call = Promise.resolve(
+      vscode.lm.invokeTool(tool, { input, toolInvocationToken: undefined }, cts.token),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // VS Code does not always end a call when its token is cancelled, so the caller stops waiting on its own.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        state.timedOut = true;
+        cts.cancel();
+        reject(
+          new Error(
+            `The integrated browser did not answer within ${limit / 1000} seconds. If the VS Code window is ` +
+              'minimized or hidden, bring it to the front and try again.',
+          ),
+        );
+      }, limit);
+    });
     try {
-      const result = await vscode.lm.invokeTool(
-        tool,
-        { input, toolInvocationToken: undefined },
-        cts.token,
-      );
+      const result = await Promise.race([call, timeout]);
       return result.content.flatMap((part): BrowserPart[] => {
         if (part instanceof vscode.LanguageModelTextPart)
           return [{ kind: 'text', text: part.value }];
@@ -94,17 +104,36 @@ export class VscodeBrowser implements BrowserPort {
         }
         return [];
       });
-    } catch (err) {
-      if (!state.timedOut) throw err;
-      throw new Error(
-        `The integrated browser did not answer within ${limit / 1000} seconds. If the VS Code window is minimized ` +
-          'or hidden, bring it to the front and try again.',
-        { cause: err },
-      );
     } finally {
       clearTimeout(timer);
-      cts.dispose();
+      if (state.timedOut) this.settleLate(tool, call, cts);
+      else cts.dispose();
     }
+  }
+
+  /** A call that answers after its timeout: nobody waits for it, and a page it opened would belong to nobody. */
+  private settleLate(
+    tool: VscodeBrowserTool,
+    call: Promise<vscode.LanguageModelToolResult>,
+    cts: vscode.CancellationTokenSource,
+  ): void {
+    void call.then(
+      (result) => {
+        cts.dispose();
+        if (tool !== 'open_browser_page') return;
+        const texts = result.content.flatMap((p): BrowserPart[] =>
+          p instanceof vscode.LanguageModelTextPart ? [{ kind: 'text', text: p.value }] : [],
+        );
+        const pageId = pageIdOf(texts);
+        if (pageId) {
+          this.d.logger.info(`Closing browser page ${pageId}: it opened after its call timed out.`);
+          void this.closePage(pageId);
+        }
+      },
+      () => {
+        cts.dispose();
+      },
+    );
   }
 
   async keepOpen(pageId: string): Promise<void> {
@@ -144,14 +173,11 @@ export class VscodeBrowser implements BrowserPort {
     return grant(choice, always);
   }
 
+  /** Shows all of the code (the tools refuse code longer than they let the user read). */
   async confirmJavaScript(r: { session: string; code: string }): Promise<GrantChoice> {
-    const code =
-      r.code.length > MAX_SHOWN_CODE
-        ? `${r.code.slice(0, MAX_SHOWN_CODE)}\n… (${r.code.length} characters)`
-        : r.code;
     const choice = await this.d
       .prompter()
-      .choose(`"${r.session}" wants to run code in a browser page.`, code, [
+      .choose(`"${r.session}" wants to run code in a browser page.`, `${r.code}\n\n${CODE_REACH}`, [
         'Run Once',
         ALLOW_SESSION,
         'Always Allow',
@@ -165,14 +191,19 @@ export class VscodeBrowser implements BrowserPort {
     return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === 'string') : [];
   }
 
-  async allowHostAlways(host: string): Promise<void> {
-    const hosts = this.allowedHosts();
-    if (hosts.includes(host)) return;
-    await settings().update(
-      'browser.allowedHosts',
-      [...hosts, host],
-      vscode.ConfigurationTarget.Global,
-    );
+  allowHostAlways(host: string): Promise<void> {
+    const write = this.hostWrites.then(async () => {
+      // Read when this write's turn comes, so it adds to the hosts an earlier write saved.
+      const hosts = this.allowedHosts();
+      if (hosts.includes(host)) return;
+      await settings().update(
+        'browser.allowedHosts',
+        [...hosts, host],
+        vscode.ConfigurationTarget.Global,
+      );
+    });
+    this.hostWrites = write.catch(() => undefined);
+    return write;
   }
 
   javaScriptAllowed(): boolean {
@@ -181,6 +212,10 @@ export class VscodeBrowser implements BrowserPort {
 
   async allowJavaScriptAlways(): Promise<void> {
     await settings().update('browser.allowJavaScript', true, vscode.ConfigurationTarget.Global);
+  }
+
+  isRemote(): boolean {
+    return vscode.env.remoteName !== undefined;
   }
 
   async closePage(pageId: string): Promise<void> {
@@ -195,28 +230,28 @@ export class VscodeBrowser implements BrowserPort {
     }
   }
 
-  async showScreenshot(
+  showScreenshot(
     sessionId: string,
     image: { mimeType: string; data: Uint8Array },
     caption: string,
   ): Promise<boolean> {
     try {
-      const ext = image.mimeType === 'image/png' ? 'png' : 'jpg';
-      const dir = path.join(this.d.screenshotDir, safeName(sessionId));
-      await fs.mkdir(dir, { recursive: true });
-      const file = path.join(
-        dir,
-        `screenshot-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`,
-      );
-      await fs.writeFile(file, image.data);
-      return this.d.store.addSentFiles(
+      // An inline image block: the chat shows it with a preview, and no file is left behind.
+      const shown = this.d.store.addSentFiles(
         sessionId,
-        [{ type: 'resource_link', uri: pathToFileURL(file).href, name: path.basename(file) }],
+        [
+          {
+            type: 'image',
+            mimeType: image.mimeType,
+            data: Buffer.from(image.data).toString('base64'),
+          },
+        ],
         caption,
       );
+      return Promise.resolve(shown);
     } catch (err) {
       this.d.logger.warn(`Browser screenshot not shown in the chat: ${errorMessage(err)}`);
-      return false;
+      return Promise.resolve(false);
     }
   }
 }
@@ -238,9 +273,4 @@ function settings(): vscode.WorkspaceConfiguration {
  */
 function userValue(key: string): unknown {
   return settings().inspect(key)?.globalValue;
-}
-
-/** A session id as a folder name. */
-function safeName(id: string): string {
-  return id.replace(/[^\w.-]/g, '_').slice(0, 100) || 'session';
 }

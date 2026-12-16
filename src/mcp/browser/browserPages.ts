@@ -20,6 +20,8 @@ interface SessionGrants {
 export class BrowserPages {
   private readonly pages = new Map<string, OwnedPage>();
   private readonly grants = new Map<string, SessionGrants>();
+  /** `run_playwright_code` runs still going (`deferredResultId`), by the session and page that started them. */
+  private readonly deferred = new Map<string, { sessionId: string; pageId: string }>();
 
   /** Gives `pageId` to `sessionId` (moving it from any other session). */
   own(sessionId: string, pageId: string, opened: boolean): void {
@@ -42,7 +44,31 @@ export class BrowserPages {
 
   /** Forgets pages that are no longer open (the user closed the tab). */
   forget(pageIds: Iterable<string>): void {
-    for (const id of pageIds) this.pages.delete(id);
+    for (const id of pageIds) {
+      this.pages.delete(id);
+      for (const [d, run] of this.deferred) if (run.pageId === id) this.deferred.delete(d);
+    }
+  }
+
+  /** Every page a session opened (closed when the extension stops). */
+  allOpened(): string[] {
+    return [...this.pages].filter(([, p]) => p.opened).map(([id]) => id);
+  }
+
+  /** Records a run VS Code answered with a `deferredResultId` (only that session and page may wait for it). */
+  addDeferred(sessionId: string, pageId: string, deferredId: string): void {
+    this.deferred.set(deferredId, { sessionId, pageId });
+  }
+
+  /** Whether `deferredId` is a run this session started on this page. */
+  ownsDeferred(sessionId: string, pageId: string, deferredId: string): boolean {
+    const run = this.deferred.get(deferredId);
+    return run?.sessionId === sessionId && run.pageId === pageId;
+  }
+
+  /** The run finished (its result was returned). */
+  endDeferred(deferredId: string): void {
+    this.deferred.delete(deferredId);
   }
 
   /** Ends a session: forgets its pages and grants; returns the pages it opened (to close). */
@@ -53,6 +79,7 @@ export class BrowserPages {
       if (p.opened) opened.push(id);
       this.pages.delete(id);
     }
+    for (const [d, run] of this.deferred) if (run.sessionId === sessionId) this.deferred.delete(d);
     this.grants.delete(sessionId);
     return opened;
   }

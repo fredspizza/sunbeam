@@ -102,6 +102,8 @@ export class BuiltinMcpHost {
     const proposals = new ProposalTracker();
     // Delegate launches too (#29): `delegate` may answer before a slow launch has given the delegate its id.
     const launches = new LaunchTracker();
+    // Set when the agent's connection closes: a browser call still waiting then must not leave pages or grants.
+    const life = { ended: false };
     const factory = () => {
       const groups = this.o.groups();
       const ui = this.o.ui?.();
@@ -121,7 +123,13 @@ export class BuiltinMcpHost {
             }
           : undefined,
         browser: browser
-          ? { port: browser.port, pages: browser.pages, caller, roots: allRoots }
+          ? {
+              port: browser.port,
+              pages: browser.pages,
+              caller,
+              roots: allRoots,
+              active: () => !life.ended,
+            }
           : undefined,
         version: this.o.version,
       });
@@ -161,6 +169,7 @@ export class BuiltinMcpHost {
     const registration = handle;
     const sub = connection.onDisconnected(() => {
       sub.dispose();
+      life.ended = true;
       void registration.dispose();
       this.endBrowserSession(caller());
     });

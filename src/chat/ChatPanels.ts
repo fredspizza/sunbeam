@@ -1193,11 +1193,20 @@ class ChatPanel implements vscode.Disposable {
     if (browser && picked?.includes(browser)) {
       const attachments = await this.deps.browserAttachments?.(this.sessionId);
       for (const a of attachments ?? []) {
-        if (a.image && (!this.acceptsImages() || this.imageCount() >= MAX_IMAGES)) {
+        if (!a.image) {
+          this.addAttachment(a);
+          continue;
+        }
+        // The screenshot goes the way of a dropped image (#59): the webview scales it down, then the size and type
+        // checks run on what comes back. Without the webview, the checks run on it as it is.
+        if (!this.acceptsImages() || this.imageCount() >= MAX_IMAGES) {
           this.notice(this.acceptsImages() ? TOO_MANY_IMAGES_NOTICE : NO_IMAGES_NOTICE);
           continue;
         }
-        this.addAttachment(a);
+        if (this.ready) {
+          const { mimeType, data } = a.image;
+          this.post({ type: 'prepareImage', name: a.name, mimeType, data, uri: a.uri });
+        } else this.attachImage(a.name, a.image.mimeType, a.image.data, a.uri || undefined);
       }
     }
   }
