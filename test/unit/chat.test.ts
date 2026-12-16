@@ -5,6 +5,7 @@ import {
   chatItems,
   chatView,
   elicitationFields,
+  PROMPT_SUGGESTIONS_MAX,
   type ChatContext,
 } from '../../src/chat/chatPresentation';
 import { parseWebviewMessage } from '../../src/chat/webviewMessages';
@@ -387,6 +388,14 @@ suite('chat view model', () => {
     store.apply('s', [{ type: 'PromptSuggestionsReplaced', suggestions: ['again'] }]);
     store.setPromptInFlight('s', true);
     assert.deepEqual(chips(), [], 'a running turn clears them');
+    store.setPromptInFlight('s', false);
+    const many = Array.from({ length: PROMPT_SUGGESTIONS_MAX + 3 }, (_, i) => `s${String(i)}`);
+    store.apply('s', [{ type: 'PromptSuggestionsReplaced', suggestions: many }]);
+    assert.deepEqual(
+      chips(),
+      many.slice(0, PROMPT_SUGGESTIONS_MAX),
+      'the first ones only (#88 review)',
+    );
   });
 
   test('elicitation fields: enum, oneOf, number, boolean, multi-select, string', () => {

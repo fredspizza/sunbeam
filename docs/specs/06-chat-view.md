@@ -129,7 +129,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
 - Prompt suggestions (#88): chips (codicon `sparkle` + the text, cut off with an ellipsis; full text in the
   tooltip) above the attachments, while the input is empty and the session is idle and connected. A click puts the
   text into the input for editing. Hidden while typing, after Send until the agent's next list, for subagents,
-  temporary and delegate sessions, and when `sunbeam.chat.promptSuggestions` is off.
+  temporary and delegate sessions, and when `sunbeam.chat.promptSuggestions` is off. At most the agent's first 6
+  show, in rows at most a quarter of the view high (they scroll past that).
 
 ### 3. Links out (webview → `postMessage` → extension → `LinkService`)
 
@@ -233,8 +234,24 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`) keep only the card, by their
     name and by the name of the file a symlink resolves to. The
     #187/#209/#211 rules hold: only files inside the session's roots (symlinks resolved), within
-    `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). HTML,
-    SVG, PDF and other types keep only the card (HTML #243, PDF #242).
+    `sunbeam.chat.inlineContentLimit` (a larger text file is flagged "Too large to show"), never http(s). SVG, PDF
+    and other types keep only the card (PDF #242).
+  - HTML previews (#243, `.html`/`.htm` or `text/html`): a static, sanitized render, never a live page. Read and
+    budgeted like a text file, capped like Markdown. DOMPurify drops scripts and event handlers; forms, frames,
+    embeds, media, `<base>`, `<link>` and `<meta>` go too; every URL attribute is removed, so links keep their text
+    but go nowhere. The page's `<style>` elements (CSS ones whose `media` matches the screen) and `style` attributes
+    apply through the CSSOM inside a shadow root (never the chat). Only style, grouping (not `@scope`), `@layer`,
+    keyframes and nested-declaration rules stay, so `@import`, `@font-face`, `@property` and the like go; so do rules
+    aimed at the shadow host and any URL or image function but a single `data:` URL, also in a `var()` shorthand.
+    `html`, `:root` and `body` selectors match the preview, which is painted like a page (light by default).
+    The chat's CSS clips the preview's host, so nothing the page draws (fixed positioning included) can
+    cover the chat.
+    A shown `<img>` (not in a comment, `<template>`, `<script>` or `<noscript>`) with a relative `src` shows the
+    image next to the HTML file when it is inside the session's roots, an
+    inline image type and within the limit, its data taken from the same preview budget (at most 16 per preview,
+    at most 64 paths looked at); one that does not fit the budget is left out alone, so other previews keep theirs.
+    Other images (remote, outside, too large) show an empty frame. The chat's CSP is unchanged and stays the
+    backstop.
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
   embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
   selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.

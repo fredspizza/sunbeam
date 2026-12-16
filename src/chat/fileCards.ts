@@ -260,8 +260,10 @@ function isMarkdown(name: string, mimeType: string | undefined): boolean {
 
 /** Plain text files besides code and Markdown that `send_file` previews show (#241). */
 const PLAIN_TEXT = /\.(txt|text|log|csv|tsv|diff|patch|ini|cfg|conf|properties)$/i;
-/** HTML and SVG are not previewed as text: a safe rendered preview is #243. */
-const NOT_PREVIEWED = /\.(html?|svg)$/i;
+/** HTML files get a sanitized rendered preview (#243). */
+const HTML = /\.html?$/i;
+/** SVG is not previewed as text or rendered (left out of #243). */
+const NOT_PREVIEWED = /\.svg$/i;
 /**
  * Files that usually hold secrets keep only the card, so nothing shows on screen without a click (#241 review):
  * `.env` and `*.env*`, `.envrc`, package-manager and netrc credentials, `credentials*`, keys and certificates.
@@ -306,6 +308,21 @@ export class PreviewBudget {
     this.left -= chars;
     return true;
   }
+
+  /**
+   * Takes `chars` when it fits here and in the parent; false when it does not, without making the budget sticky
+   * (#243 review): an HTML preview's image that does not fit is left out alone, and later previews are not.
+   */
+  tryTake(chars: number): boolean {
+    if (!this.fits(chars)) return false;
+    this.left -= chars;
+    this.parent?.tryTake(chars);
+    return true;
+  }
+
+  private fits(chars: number): boolean {
+    return !this.over && chars <= this.left && (this.parent?.fits(chars) ?? true);
+  }
 }
 
 /** How a `send_file` card shows its content inline (#241); undefined for types that keep only the card. */
@@ -315,8 +332,8 @@ export function previewKind(
 ): FilePreviewKind | undefined {
   if (imageType(name, mimeType)) return 'image';
   if (isSecretFile(name)) return undefined;
-  if (NOT_PREVIEWED.test(name) || mimeType === 'text/html' || mimeType === 'image/svg+xml')
-    return undefined;
+  if (HTML.test(name) || mimeType === 'text/html') return 'html';
+  if (NOT_PREVIEWED.test(name) || mimeType === 'image/svg+xml') return undefined;
   if (isMarkdown(name, mimeType)) return 'markdown';
   if (
     CODE.test(name) ||
@@ -462,7 +479,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const bytes = stat?.bytes ?? source.bytes;
       const type = imageType(source.name, source.mimeType);
       const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
-      const textual = preview === 'markdown' || preview === 'text';
+      const textual = preview === 'markdown' || preview === 'text' || preview === 'html';
       // Flagged only when inline content is what the limit withholds (#211): an image (or, on a `send_file` card, a
       // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline.
       const tooLarge =
@@ -484,6 +501,8 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const allowed =
         wanted && (ctx.budget?.take(Math.min(stat.bytes, PREVIEW_TEXT_MAX_BYTES)) ?? true);
       const content = allowed ? ctx.facts?.text(source.path, ctx.roots, ctx.limitBytes) : undefined;
+      const htmlImages =
+        preview === 'html' && content ? localHtmlImages(ctx, source.path, content.text) : undefined;
       return {
         ...base,
         detail: pathDetail(source.path, ctx.roots),
@@ -497,6 +516,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(content ? { text: content.text } : {}),
         ...(content?.truncated ? { truncated: true } : {}),
         ...(wanted && !allowed ? { previewOmitted: true } : {}),
+        ...(htmlImages ? { htmlImages } : {}),
       };
     }
     case 'embedded': {
@@ -538,6 +558,116 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       };
     }
   }
+}
+
+/** The most local images one HTML preview shows (#243); later ones show as missing. */
+export const HTML_PREVIEW_MAX_IMAGES = 16;
+
+const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' };
+
+/** Decodes the character references an attribute value may hold, as the browser does when it parses it. */
+function decodeAttribute(value: string): string {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
+    if (ref.startsWith('#')) {
+      const code =
+        ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : Number(ref.slice(1));
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return ENTITIES[ref.toLowerCase()] ?? whole;
+  });
+}
+
+/** An HTML tag's attributes: quoted values may hold `>`, `<!--` or `src=` (#243 review). */
+const TAG_ATTRIBUTES = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`;
+
+/**
+ * An HTML text's comments, elements whose content the preview never shows (`<template>`, `<script>`, `<noscript>`,
+ * `<style>`, `<textarea>`, `<title>`; an unclosed one runs to the end, as the browser parses it) and other tags, in
+ * order, so a scan reads each tag whole (#243 review).
+ */
+const HTML_TOKEN = new RegExp(
+  String.raw`<!--[\s\S]*?(?:-->|$)` +
+    String.raw`|<(template|script|noscript|style|textarea|title)(?=[\s/>])${TAG_ATTRIBUTES}>?[\s\S]*?(?:<\/\1\s*>|$)` +
+    String.raw`|<(img)(?=[\s/>])(${TAG_ATTRIBUTES})>?` +
+    String.raw`|<[a-z][^\s/>]*${TAG_ATTRIBUTES}>?`,
+  'gi',
+);
+
+/** One HTML attribute: its name and its value, quoted or not. */
+const HTML_ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+/** The raw `src` value of an `<img>` tag's attributes (the first one, as the browser keeps it). */
+function srcAttribute(attributes: string): string | undefined {
+  for (const m of attributes.matchAll(HTML_ATTRIBUTE)) {
+    if (m[1]?.toLowerCase() === 'src') return m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return undefined;
+}
+
+/**
+ * The `src` values of an HTML text's shown `<img>` elements that name a relative local file, decoded and trimmed
+ * as the webview reads them (DOMPurify trims attribute values; the webview trims too), in order and without repeats.
+ * URLs with a scheme (`http:`, `data:`, `file:`, …), protocol relative (`//host`) and root-relative (`/x`) ones are
+ * left out: the preview never loads them (#243).
+ */
+export function htmlImageSources(html: string): string[] {
+  const found = new Set<string>();
+  for (const m of html.matchAll(HTML_TOKEN)) {
+    if (m[2] === undefined) continue;
+    const raw = srcAttribute(m[3] ?? '');
+    if (raw === undefined) continue;
+    const src = decodeAttribute(raw).trim();
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('\\'))
+      continue;
+    found.add(src);
+  }
+  return [...found];
+}
+
+/** The local file a relative image `src` names, next to the HTML file; undefined when it cannot be decoded. */
+function imagePath(htmlFile: string, src: string): string | undefined {
+  const bare = src.replace(/[?#].*$/, '');
+  try {
+    return path.resolve(path.dirname(htmlFile), decodeURIComponent(bare));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The most local image paths one HTML preview looks at (#243 review), missing ones included: a page with many
+ * references cannot stat past this, nor overflow the stat cache (whose clearing would render again, endlessly).
+ */
+export const HTML_PREVIEW_MAX_LOOKUPS = 64;
+
+/**
+ * The images an HTML preview shows (#243): its relative `<img>` sources that are image files inside the session's
+ * folders, within the limit, by `src` → image key. Each takes a place (of `HTML_PREVIEW_MAX_IMAGES`) while its size
+ * is unknown or once it fits the preview budget, before anything is read (#243 review); one that does not fit shows
+ * as missing without taking from the budget, so later previews keep theirs. Undefined when there are none.
+ */
+function localHtmlImages(
+  ctx: FileCardContext,
+  htmlFile: string,
+  html: string,
+): Record<string, string> | undefined {
+  const images: Record<string, string> = {};
+  let places = 0;
+  let lookups = 0;
+  for (const src of htmlImageSources(html)) {
+    if (places >= HTML_PREVIEW_MAX_IMAGES || lookups >= HTML_PREVIEW_MAX_LOOKUPS) break;
+    const file = imagePath(htmlFile, src);
+    if (!file || !imageMimeForName(file) || !isWithinRoots(file, ctx.roots)) continue;
+    lookups++;
+    const stat = ctx.facts?.stat(file);
+    if (stat === null || (stat && base64Length(stat.bytes) > ctx.limitBytes)) continue;
+    if (stat && ctx.budget && !ctx.budget.tryTake(base64Length(stat.bytes))) continue;
+    places++;
+    // Read only once known to fit; until then the image shows as missing.
+    const key = stat && ctx.facts?.thumbnail(file, ctx.roots, ctx.limitBytes);
+    if (key) images[src] = key;
+  }
+  return Object.keys(images).length ? images : undefined;
 }
 
 /** Stat results are re-checked after this long, missing files sooner. */

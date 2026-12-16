@@ -1,5 +1,6 @@
 import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
+import { renderHtmlPreview } from './htmlPreview';
 import { formatBytes, imageDataUri } from './images';
 import { renderCode, renderMarkdown } from './markdown';
 import { blockBoundary } from './textSplit';
@@ -194,7 +195,8 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       toolbar,
     ),
     thumbnail,
-    card.text !== undefined && (card.preview === 'markdown' || card.preview === 'text')
+    card.text !== undefined &&
+      (card.preview === 'markdown' || card.preview === 'text' || card.preview === 'html')
       ? filePreview(ctx, itemId, card, card.preview, card.text)
       : card.previewOmitted
         ? h(
@@ -221,28 +223,28 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
 
 /** Lines a collapsed text preview shows (#241); Markdown is cut off by height (CSS) once it is this long. */
 const PREVIEW_LINES = 20;
-/** Markdown at least this long is capped too, even in few (long) lines. */
+/** Markdown (or HTML, #243) at least this long is capped too, even in few (long) lines. */
 const PREVIEW_MARKDOWN_CHARS = 2000;
 /** A collapsed text preview shows at most this many characters, also in few (long) lines (#241 review). */
 const PREVIEW_TEXT_CHARS = 4000;
 
 /**
- * A `send_file` card's content (#241): rendered Markdown cut off at a fixed height, or the first lines of a text file,
- * highlighted by its extension; "Show more" shows all of it (up to what the host read). Expanded or not survives
+ * A `send_file` card's content (#241): rendered Markdown or a sanitized static render of an HTML file (#243) cut off
+ * at a fixed height, or the first lines of a text file, highlighted by its extension; "Show more" shows all of it (up to what the host read). Expanded or not survives
  * re-renders, not a reload.
  */
 function filePreview(
   ctx: RenderContext,
   itemId: string,
   card: FileCardView,
-  kind: 'markdown' | 'text',
+  kind: 'markdown' | 'text' | 'html',
   text: string,
 ): HTMLElement {
   const key = `${itemId}/preview${String(card.index)}`;
   const lines = text.split('\n');
   const long =
     lines.length > PREVIEW_LINES ||
-    text.length > (kind === 'markdown' ? PREVIEW_MARKDOWN_CHARS : PREVIEW_TEXT_CHARS);
+    text.length > (kind === 'text' ? PREVIEW_TEXT_CHARS : PREVIEW_MARKDOWN_CHARS);
   const expanded = long && (ctx.open.get(key) ?? false);
   const capped = long && !expanded;
   const onCopy = (code: string) => {
@@ -250,6 +252,7 @@ function filePreview(
   };
   let body: HTMLElement;
   if (kind === 'markdown') body = md(ctx, text);
+  else if (kind === 'html') body = renderHtmlPreview(text, htmlImageUris(ctx, card));
   else {
     const dot = card.name.lastIndexOf('.');
     const lang = dot < 0 ? '' : card.name.slice(dot + 1).toLowerCase();
@@ -291,6 +294,17 @@ function filePreview(
       : null;
   const wrapper = h('div', { class: 'file-preview-wrap' }, el, note, more);
   return wrapper;
+}
+
+/** An HTML preview's local images (#243) as `data:` URIs by `src`, those whose data the webview holds. */
+function htmlImageUris(ctx: RenderContext, card: FileCardView): Record<string, string> {
+  const uris: Record<string, string> = {};
+  for (const [src, key] of Object.entries(card.htmlImages ?? {})) {
+    const image = ctx.image(key);
+    const uri = image && imageDataUri(image.mimeType, image.data);
+    if (uri) uris[src] = uri;
+  }
+  return uris;
 }
 
 /** Markdown with file cards at their offsets (#187); without files, just the Markdown. */

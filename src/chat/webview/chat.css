@@ -980,12 +980,15 @@ summary:focus-visible {
   margin-top: 4px;
 }
 
-/* #88: the agent's follow-up prompt suggestions, above the input; a click fills it. */
+/* #88: the agent's follow-up prompt suggestions, above the input; a click fills it. At most a few rows high
+   (#88 review): long ones scroll rather than push the composer out of view. */
 .prompt-suggestions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  max-height: 25vh;
   margin-bottom: 4px;
+  overflow-y: auto;
 }
 
 .prompt-suggestion {
@@ -1593,6 +1596,26 @@ button.file-card-name:hover {
 }
 
 .file-preview-capped.file-preview-markdown {
+  max-height: 400px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+
+.file-preview-html {
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 2px;
+}
+
+/* The HTML preview's shadow host (#243): set from outside, so the page's CSS cannot undo the clipping. */
+.html-preview {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+}
+
+/* Capped like Markdown. */
+.file-preview-capped.file-preview-html {
   max-height: 400px;
   overflow: hidden;
   mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);

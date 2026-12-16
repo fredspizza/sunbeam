@@ -126,6 +126,11 @@ above are deliberate policy, not suppressions.
   as what New Session is filled in with (and, in future, what Sunbeam starts sessions with), not what sessions start
   with.
 
+### 2026-12-15 — HTML `send_file` previews (chat spec §2; #243)
+
+- Chat spec §2 file cards: HTML files sent with `send_file` show a sanitized static preview (new "HTML previews"
+  bullet); the "HTML keeps only the card" note is gone. SVG still keeps only the card.
+
 ### 2026-12-15 — `send_file` previews inline (chat spec §2; #241)
 
 - Chat spec §2 file cards: `send_file` cards show images large, Markdown rendered and text/code highlighted inline,
@@ -680,6 +685,81 @@ Branch: `fix/133-prompt-library-followups`. Requirements recorded in #133.
   prompt's name in an untrusted workspace asks nothing (the repository prompt is the one ignored there;
   `EffectiveLibrary.trusted`); both integration tests clean up in `finally`. Test seam: `ScriptedPrompter.confirmWith`.
 
+## #243 — `send_file`: safe inline preview for HTML files ✅
+
+Branch: `feat/243-html-preview`. Decisions (user, recorded in #243 on 2026-12-15): a sanitized static render (not a
+sandboxed iframe, not card only); relative local images inlined when inside the roots and within the limit, counted
+against the preview budget; capped like Markdown with "Show more". SVG previews and clickable links were not chosen:
+SVG keeps only the card and links are inert text.
+
+- **Host (`src/chat/fileCards.ts`):** `previewKind` returns `html` for `.html`/`.htm` and `text/html` (secret names
+  still win); the text is read, cut and budgeted like a text preview. `htmlImageSources` finds `<img src>` values
+  that are relative (no scheme, not `/` or `//`), decoding character references as the browser does;
+  `localHtmlImages` resolves them next to the HTML file (query and fragment dropped, percent-decoded), keeps image
+  types inside the roots within the limit, and maps `src` → thumbnail key (`FileCardView.htmlImages`), taking each
+  image's base64 size from the preview budget; at most 16 (`HTML_PREVIEW_MAX_IMAGES`). `chatImageKeys` sends their
+  data with the card's. Embedded HTML is previewed without images.
+- **Webview (`src/chat/webview/htmlPreview.ts`, `render.ts`, `chat.css`):** DOMPurify with `WHOLE_DOCUMENT` and
+  `RETURN_DOM` gives an inert document; `<style>` text is collected, URL and `style` attributes are removed there,
+  then the body is imported into a shadow root and `<img>` gets the `data:` URI of its mapped image (else
+  `data-missing`). Styles go through the CSSOM (`adoptedStyleSheets`, `style.cssText`), which the CSP allows, unlike
+  inline `<style>`/`style=`; URL-valued declarations other than `data:` and `@font-face` rules are dropped after
+  parsing (the CSSOM serializes CSS escapes away). The host element has `contain: paint`, so fixed or absolutely
+  positioned page content stays inside the preview.
+- **Implementation choices:** the preview is painted light (white, black text) unless the page sets its own colors,
+  as a browser shows an unstyled page; `html`/`:root` selectors map to a `.html-doc` wrapper and `body` to the
+  `.html-body` one. The chat CSP is unchanged. The cap uses the Markdown heuristic (20 lines or
+  2,000 characters of source), not the rendered height. Parsing into the inert document reports inline-style CSP
+  violations as the Markdown/Mermaid path already does (nothing there is applied).
+- **Security review fixes (subagent review before the PR):** page rules aimed at the shadow host (`:host`,
+  `::slotted`, `::part`) are dropped and the clipping (`position: relative; overflow: hidden; contain: paint`) is set
+  on `.html-preview` from the chat's CSS: before, `html { contain: none !important; position: fixed !important }`
+  overrode the host (inner `!important` beats outer rules), confirmed in the webview. URL filtering no longer parses
+  `url(…)` lists with a regex: a value with `url(`, `image(`, `image-set(` or `src(` is kept only when it is exactly
+  one quoted `data:` URL; custom properties with a backslash or `url`/`image`/`src` are dropped (their text is kept
+  as written and `var()` could make a URL of it); every rule with declarations is filtered, including CSS nesting's
+  nested declarations and keyframes. SVG attributes with a non-local `url(…)` are removed. The image map is looked
+  up with `Object.hasOwn`. The chat's CSP blocked every load the reviewer built, so the URL issues were defense in
+  depth only.
+- **Branch review fixes:** `@scope` rules are dropped at any depth: `@scope (:host)` and a prelude-less `@scope` in
+  a shadow root match the host with `:scope`, so their `!important` declarations undid the clipping again (confirmed
+  in headless Chrome and by the integration test with the fix disabled). The host's image scan skips comments and
+  the content of `<template>`, `<script>`, `<noscript>`, `<style>`, `<textarea>` and `<title>`, so hidden `<img>`
+  tags no longer take budget or the 16-image cap. SVG and other attributes are kept only when every `url(` in them
+  is a local `#` reference; a value with a backslash and a parenthesis (a possible CSS escape) is dropped unless it
+  is `alt`, `title` or `aria-*`. A reported trim mismatch between host and webview `src` keys was not real:
+  DOMPurify trims attribute values, so the host's trimmed keys already matched; the webview now trims too, so
+  the match no longer depends on DOMPurify's behavior, and the test covers a padded `src`.
+- **Review committee fixes (Claude, Codex and Antigravity reviewers):**
+  - Image reads are bounded. An image takes one of the 16 places while its size is unknown, or once its base64
+    size fits the budget, which is taken before its thumbnail is read. At most 64 paths are looked at per preview
+    (`HTML_PREVIEW_MAX_LOOKUPS`), missing ones included. Before, a cold cache read every image of the page, and over
+    2,000 references cleared the stat cache on every render, which rendered again, endlessly.
+  - An image that does not fit takes nothing (`PreviewBudget.tryTake`, not sticky), so one large screenshot no
+    longer hides later previews in the item or older ones in the chat.
+  - The host's `<img>` scan reads tags whole (quoted values may hold `>`, `<!--` or `src=`), takes the first `src`
+    as the browser does, and hidden elements need a real tag end, so `<style-guide>` hides nothing.
+  - The page sheet keeps an allowlist of rule types: style, grouping but `@scope`, `@layer` statements, keyframes
+    and nested declarations. `@property` and any other rule go. The `@property` attack (an `initial-value` URL used
+    through `var()`) loaded nothing in this Chrome even with the filter off; a typed `syntax: "<image>"` cannot get
+    through anyway, because DOMPurify drops a `<style>` whose text holds `<`. So this one is defense in depth.
+  - A shorthand with `var()` is not split by the CSSOM (its longhands read as empty), so `background: var(--a)
+    url(…)` got past the URL filter. When a block still has a URL or image function after filtering, its empty-valued
+    longhands go too. Confirmed: the integration test fails with this off.
+  - SVG and other attributes with `image-set(`, `image(` or `src(` go, like a non-local `url(`; `alt`, `title` and
+    `aria-*` are exempt first.
+  - `<style>` elements with a non-CSS `type`, or a `media` that does not match the screen (`matchMedia`), do not
+    apply. `.html-doc` is `display: flow-root`, so the body's margin no longer leaves unpainted strips.
+  - Prompt suggestions (#88 code, in this branch's diff): at most the agent's first 6 (`PROMPT_SUGGESTIONS_MAX`),
+    in rows at most 25vh high that scroll.
+- **Tests:** unit (`test/unit/fileCards.test.ts`: preview kinds, `<img>` source extraction, the image map inside and
+  outside the roots, over the limit, the budget and the cap, embedded HTML); integration
+  (`test/integration/chatFiles.test.ts`: a page with scripts, handlers, remote CSS/images/fonts, a form, an iframe,
+  `<meta refresh>`, fixed positioning, host-aimed `!important` rules and the reviewer's URL bypasses previews with its
+  text, its `body` color, its local image, the host's clipping intact, no URL or script left and no blocked load; the
+  clipping check was confirmed to fail with the host-rule filter disabled).
+- **Not done:** a manual F5 look at real-world pages in light and dark themes.
+
 ## #246 — VSIX missing `dist/presetManager.css` ✅
 
 Branch: `fix/package-preset-css`. Installed builds showed Manage Presets (#237, #240) without any styles:
@@ -754,9 +834,9 @@ HTML are follow-ups #242 and #243.
   `preview`, `previewText` and `previewMore` per card.
 - **Implementation choices:** the host reads at most 256 KB of a text file (`PREVIEW_TEXT_MAX_BYTES`), not the whole
   inline limit (5 MB), because chat items are stringified on every render; a longer file says "Only the start of the
-  file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG are not previewed even as
-  source (#243). Images are not scaled up past their size. Markdown is capped by a line or length heuristic (20 lines
-  or 2,000 characters), not by measuring the rendered height.
+  file is shown". Binary text files (a NUL byte) and a leading BOM are dropped. HTML and SVG were not previewed even as
+  source (HTML is now #243). Images are not scaled up past their size. Markdown is capped by a line or length
+  heuristic (20 lines or 2,000 characters), not by measuring the rendered height.
 - **Review fixes:** preview text is budgeted before it is read (`PreviewBudget`): one `send_file` item carries at
   most 512 KB (`PREVIEW_ITEM_MAX_CHARS`) and one chat at most 1 MB (`PREVIEW_CHAT_MAX_CHARS`), newest items first,
   by file size; cards past that get `previewOmitted` and a "Not previewed" note and are never read, since chat items

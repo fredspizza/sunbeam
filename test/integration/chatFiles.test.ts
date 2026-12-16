@@ -252,4 +252,96 @@ suite('Chat file cards (integration, #187)', function () {
     );
     await waitFor(() => text().includes('// line 30'), 10_000, 'all lines after Show more');
   });
+  test('send_file shows an HTML file as a sanitized static preview (#243)', async () => {
+    prompter.reset();
+    const page = path.join(fixture, 'page.html');
+    await fs.mkdir(path.join(fixture, 'img'), { recursive: true });
+    await fs.writeFile(
+      path.join(fixture, 'img', 'chart.png'),
+      Buffer.from(solidPng(8, 8), 'base64'),
+    );
+    await fs.writeFile(
+      page,
+      `<!DOCTYPE html><html><head><title>T</title>
+<meta http-equiv="refresh" content="0;url=https://example.invalid/">
+<link rel="stylesheet" href="https://example.invalid/x.css">
+<style>
+@import url("https://example.invalid/i.css");
+@font-face { font-family: X; src: url("https://example.invalid/f.woff"); }
+body { color: rgb(1, 2, 3); }
+.bg { background-image: url("https://example.invalid/bg.png"); }
+.pin { position: fixed; top: 0; left: 0; }
+html { contain: none !important; overflow: visible !important; position: fixed !important; inset: 0; z-index: 2147483647; }
+:host { contain: none !important; overflow: visible !important; position: fixed !important; inset: 0; z-index: 2147483647 !important; }
+.cover { position: fixed !important; inset: 0; width: 100vw; height: 100vh; background: red; }
+.trick { background-image: url("data:,\\") url('data:"), url("https://example.invalid/t.png"), url("data:,')"); }
+.nest { .x { color: red; } background-image: url("https://example.invalid/n.png"); }
+.var { --u: u\\72l(https://example.invalid/v.png); background-image: var(--u); }
+@scope (:host) { :scope { contain: none !important; overflow: visible !important; position: fixed !important; z-index: 2147483647 !important; } }
+@scope { :scope { contain: none !important; overflow: visible !important; position: fixed !important; } }
+@media all { @scope { :scope { overflow: visible !important; } } }
+.short { background: var(--none, white) url("https://example.invalid/short.png"); }
+@property --p { syntax: "*"; inherits: false; initial-value: url("https://example.invalid/p.png"); }
+.prop { background-image: var(--p); }
+</style>
+<style media="print">body { color: rgb(7, 7, 7) !important; }</style>
+<style type="text/plain">body { color: rgb(8, 8, 8) !important; }</style></head>
+<body><h1>Quarterly report</h1>
+<p class="pin" style="color: rgb(4, 5, 6); background: url(https://example.invalid/s.png)">Pinned</p>
+<img src=" img/chart.png " alt="chart"><!-- <img src="img/chart.png"> --><img src="https://example.invalid/r.png" alt="remote">
+<a href="https://example.invalid/" onclick="alert(1)">A link</a>
+<script>document.title = 'ran'</script><div class="bg" onmouseover="alert(2)">bg</div>
+<div class="cover"></div><div class="trick">t</div><div class="nest">n</div><div class="var">v</div>
+<div class="short">s</div><div class="prop">p</div>
+<div style="background: var(--none, white) url(https://example.invalid/si.png)">si</div>
+<svg width="10" height="10"><rect width="10" height="10" fill="url(https://example.invalid/f.svg#p)"/><rect width="1" height="1" filter="url(#a) url(https://example.invalid/f.svg#b)"/><rect width="1" height="1" fill="url(#ok)"/><rect width="1" height="1" mask="image-set('https://example.invalid/m.png' 1x)"/></svg>
+<form action="https://example.invalid/"><input name="q"></form>
+<iframe src="https://example.invalid/"></iframe>
+</body></html>`,
+    );
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({ name: 'send_file', arguments: { paths: [page] } }),
+    );
+    const html = () => card(id, 'page.html')?.previewHtml ?? '';
+    await waitFor(
+      () => card(id, 'page.html')?.preview === 'html' && html().includes('src="data:image/png'),
+      10_000,
+      'HTML preview with its local image',
+    );
+    const preview = card(id, 'page.html');
+    assert.ok(preview?.previewText?.includes('Quarterly report'), 'the page text');
+    assert.ok(preview?.previewText?.includes('A link'), 'links keep their text');
+    // The page's own styles apply (CSSOM in a shadow root), `body` matching the preview's root; print and non-CSS
+    // `<style>` elements do not (#243 review).
+    assert.equal(preview?.previewColor, 'rgb(1, 2, 3)');
+    // Rules aimed at the host (`html`, `:host`, `!important`) and fixed positioning cannot cover the chat.
+    assert.equal(preview.previewContained, true);
+    assert.match(html(), /style="color: rgb\(4, 5, 6\);/, html());
+    // Nothing that runs, loads or navigates is left.
+    for (const gone of [
+      '<script',
+      'onclick',
+      'onmouseover',
+      'href',
+      'example.invalid',
+      '<form',
+      '<input',
+      '<iframe',
+      '<meta',
+      '<link',
+    ])
+      assert.ok(!html().includes(gone), `no ${gone}`);
+    assert.equal((html().match(/<img /g) ?? []).length, 2);
+    assert.ok(html().includes('fill="url(#ok)"'), 'local SVG references stay');
+    assert.equal((html().match(/data-missing/g) ?? []).length, 1, 'the remote image is not loaded');
+    // Nothing besides the inert parse's inline styles (see chatMarkdown) was blocked: nothing tried to load.
+    const violations = (rendered(id)?.markdown?.cspViolations ?? []).filter(
+      (v) => !/^style-src-(attr|elem) inline /.test(v),
+    );
+    assert.deepEqual(violations, []);
+  });
 });

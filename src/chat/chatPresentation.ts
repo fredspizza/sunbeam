@@ -305,9 +305,13 @@ export function fileCardSource(
   return undefined;
 }
 
-/** Thumbnail image keys of file cards (#187). */
+/** Thumbnail image keys of file cards (#187) and their HTML previews' images (#243). */
 function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
-  return cards.flatMap((c) => (c?.image?.key ? [c.image.key] : []));
+  return cards.flatMap((c) => [
+    ...(c?.image?.key ? [c.image.key] : []),
+    // An HTML preview's local images (#243).
+    ...Object.values(c?.htmlImages ?? {}),
+  ]);
 }
 
 /** Image keys the items show (#59), so their data can be sent first. */
@@ -1288,6 +1292,9 @@ export function composerDisabledReason(session: SessionLive): string | undefined
   return 'Disconnected — reconnect to continue this session.';
 }
 
+/** The most prompt suggestions the composer shows (#88 review): the agent's first ones; more could crowd it out. */
+export const PROMPT_SUGGESTIONS_MAX = 6;
+
 /** Header, composer and pending cards of a node's chat; the host adds the settings (`showToolCalls`, `showWalkthroughs`, `showPlans`). */
 export function chatView(
   ctx: ChatContext,
@@ -1388,7 +1395,7 @@ export function chatView(
       // #88: they answer the last turn; the host drops them when the setting is off.
       promptSuggestions:
         node.kind === 'session' && !temporary && !delegate && connected && !(inFlight || running)
-          ? (node.promptSuggestions ?? [])
+          ? (node.promptSuggestions ?? []).slice(0, PROMPT_SUGGESTIONS_MAX)
           : [],
       promptSuggestionsSeq: node.promptSuggestionsSeq ?? 0,
     },
