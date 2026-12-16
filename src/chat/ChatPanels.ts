@@ -1,6 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { promises as fs } from 'node:fs';
-import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LinkService } from '../links/LinkService';
@@ -41,14 +39,18 @@ import {
   requestedFindings,
 } from './reviewFindings';
 import { FileExistenceCache, isFileInRoots } from './fileExistence';
-import { DEFAULT_INLINE_LIMIT_MB, disposeEmbeddedFiles, FileFactsCache } from './fileCards';
+import {
+  DEFAULT_INLINE_LIMIT_MB,
+  disposeEmbeddedFiles,
+  FileFactsCache,
+  writeChatImage,
+} from './fileCards';
 import { runFileAction } from './fileActions';
 import { type Prompter } from '../views/Prompter';
 import { type PromptTarget } from './promptEditor';
 import { isString, parseWebviewMessage } from './webviewMessages';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from './imageAttachments';
 import {
-  extensionForMime,
   imageDataUri,
   imageMimeForName,
   MAX_IMAGE_FILE_BYTES,
@@ -1220,22 +1222,11 @@ class ChatPanel implements vscode.Disposable {
   }
 }
 
-/** Folder for images opened from the chat (#59), under the OS temp folder. */
-const IMAGE_DIR = path.join(os.tmpdir(), 'sunbeam-images');
-
-/**
- * Opens an inline chat image (#59) in VS Code's image preview: written to a temp file named by its content hash,
- * so opening the same image again reuses the file. Only accepted image types with valid base64 are written.
- */
+/** Opens an inline chat image (#59) in VS Code's image preview, written by `writeChatImage`. */
 async function openImage(mimeType: string, data: string, logger: Logger): Promise<void> {
-  if (!imageDataUri(mimeType, data)) return;
-  const bytes = Buffer.from(data, 'base64');
-  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-  const file = path.join(IMAGE_DIR, `${hash}.${extensionForMime(mimeType.toLowerCase())}`);
   try {
-    await fs.mkdir(IMAGE_DIR, { recursive: true });
-    await fs.writeFile(file, bytes);
-    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+    const file = await writeChatImage(mimeType, data);
+    if (file) await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
   } catch (err) {
     logger.warn(`Could not open the image: ${errorMessage(err)}`);
     void vscode.window.showWarningMessage(`Could not open the image: ${errorMessage(err)}`);

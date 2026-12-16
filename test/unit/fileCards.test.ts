@@ -25,6 +25,7 @@ import {
   PreviewBudget,
   previewKind,
   safeFileName,
+  writeChatImage,
   writeEmbedded,
 } from '../../src/chat/fileCards';
 import { blockBoundary } from '../../src/chat/webview/textSplit';
@@ -677,6 +678,27 @@ suite('File cards (#187)', () => {
       );
       await disposeEmbeddedFiles();
       await assert.rejects(fs.stat(dir));
+    } finally {
+      await disposeEmbeddedFiles();
+    }
+  });
+
+  test('opened chat images go to the private folder, not a shared temp path (#145)', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const shared = path.join(os.tmpdir(), 'sunbeam-images');
+    try {
+      const file = await writeChatImage('image/PNG', png);
+      assert.ok(file);
+      assert.equal(path.extname(file), '.png');
+      assert.ok(!file.startsWith(shared + path.sep), 'not the old shared folder');
+      const dir = path.dirname(path.dirname(file));
+      assert.match(path.basename(dir), /^sunbeam-files-.{6}$/, 'an mkdtemp folder');
+      assert.equal((await fs.stat(dir)).mode & 0o077, 0, 'owner only');
+      assert.deepEqual(await fs.readFile(file), Buffer.from(png, 'base64'));
+      assert.equal(await writeChatImage('image/png', png), file, 'same image: same file');
+      assert.equal(await writeChatImage('text/html', png), undefined, 'not an accepted image type');
+      assert.equal(await writeChatImage('image/png', '***'), undefined, 'not base64');
     } finally {
       await disposeEmbeddedFiles();
     }

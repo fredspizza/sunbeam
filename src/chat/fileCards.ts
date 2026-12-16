@@ -11,7 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { base64Bytes } from '../model/images';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import { type ImageRegistry } from './imageRegistry';
-import { base64Length, imageMimeForName, isImageMime } from './webview/images';
+import {
+  base64Length,
+  extensionForMime,
+  imageDataUri,
+  imageMimeForName,
+  isImageMime,
+} from './webview/images';
 import { type FileCardView, type FilePreviewKind, type ImageView } from './webview/protocol';
 
 /** The default inline limit (`sunbeam.chat.inlineContentLimit`, MB): the #59 image limit, 5 MB of base64. */
@@ -248,6 +254,19 @@ export async function writeEmbedded(bytes: Buffer, name: string): Promise<string
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   }
   return file;
+}
+
+/**
+ * Writes an inline chat image (#59) to open it in VS Code's image preview: under the private folder of
+ * `writeEmbedded` (#145; it used to be a fixed, shared `sunbeam-images` temp folder), named by its content hash so
+ * opening it again reuses the file. Only accepted image types with valid base64 are written: `undefined` otherwise.
+ */
+export async function writeChatImage(mimeType: string, data: string): Promise<string | undefined> {
+  if (!imageDataUri(mimeType, data)) return undefined;
+  return writeEmbedded(
+    Buffer.from(data, 'base64'),
+    `image.${extensionForMime(mimeType.toLowerCase())}`,
+  );
 }
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
