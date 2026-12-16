@@ -358,6 +358,23 @@ suite('Chat view (integration)', function () {
     }
   });
 
+  test('a message to a subagent is collapsed by default and toggles, across re-renders (#260)', async () => {
+    api.chat.open(sessionId);
+    const card = () => items().find((i) => i.kind === 'sessionMessage');
+    await waitFor(() => card() !== undefined, 10_000, 'session message card');
+    assert.equal(card()?.expanded, false, 'collapsed by default');
+    assert.match(card()?.text ?? '', /to Helper/);
+    await click('[data-kind="sessionMessage"] summary');
+    await waitFor(() => card()?.expanded === true, 5000, 'expanded');
+    api.store.apply(sessionId, [
+      { type: 'MessageUpsert', role: 'agent', messageId: 'after-260', text: 'After the message' },
+    ]);
+    await waitFor(() => text().includes('After the message'), 5000, 'transcript update');
+    assert.equal(card()?.expanded, true, 'still open after a re-render');
+    await click('[data-kind="sessionMessage"] summary');
+    await waitFor(() => card()?.expanded === false, 5000, 'collapsed again');
+  });
+
   test('the subagent link opens the child tab: read-only, no input', async () => {
     api.chat.open(sessionId);
     await click('[data-action="open-subagent"]');

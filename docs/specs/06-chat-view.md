@@ -84,7 +84,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     to the whole history of every open chat.
   - Plan snapshot cards when plans change (collapsed by default; latest expanded). Hidden with the plan toggle (#122).
   - `session_message` items: "↘ from \<sender title>" / "↗ to \<recipient title>" with a link to the
-    other session's chat; subagent announcements: "Started subagent \<title>" with link.
+    other session's chat; subagent announcements: "Started subagent \<title>" with link. A message between a
+    session and one of its subagents (#260) is collapsible like a tool call and collapsed by default: the
+    "↘ from / ↗ to \<title>" line is its summary, the text its body; its open state is kept like a card's.
   - Notices and compaction status lines; errors and stop reasons (`max_tokens`, `refusal`, …).
   - Walkthrough card (#73) after the last item of each turn that changed files, ran commands or completed plan
     steps, built only from what the session recorded (nothing is asked of the agent). It also shows for cancelled or

@@ -67,6 +67,16 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Collapsible subagent messages (chat spec §2; #260)
+
+- Scope (user decision, on #260): only the existing session message cards between a session and **its own
+  subagents** become collapsible, collapsed by default, in both the parent's and the subagent's chat. Messages with
+  delegates or other sessions are unchanged. No new cards or content (a larger first attempt, PR #273, was closed).
+- The "↘ from / ↗ to \<title>" line (with its link) is the summary; open state is kept across re-renders like other
+  cards (`<itemId>/message`).
+- Tests: unit `chat.test.ts` (the `subagent` flag); integration `chat.test.ts` (collapsed by default, toggle across
+  a re-render); mock `chat-v1` sends the parent's prompt to its subagent as a `session_message`.
+
 ### 2026-12-16 — Browser tools: the VS Code settings that withhold them (overview §8; #268)
 
 - Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `browserView.chatAgentTools` registers the

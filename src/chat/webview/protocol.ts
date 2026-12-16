@@ -365,6 +365,8 @@ export type ChatItem = { id: string } &
         otherId?: string | undefined;
         otherTitle: string;
         text: string;
+        /** Between a session and one of its subagents (#260): the card shows collapsed by default. */
+        subagent: boolean;
       }
     | { kind: 'subagent'; childId: string; title: string }
     | { kind: 'notice'; severity: string; title: string; description?: string | undefined }

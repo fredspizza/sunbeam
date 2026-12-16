@@ -1011,6 +1011,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
       case 'sessionMessage': {
         const outgoing = t.senderSessionId === node.id;
         const otherId = outgoing ? t.recipientSessionId : t.senderSessionId;
+        const other = otherId ? store.get(otherId) : undefined;
         items.push({
           id,
           kind: 'sessionMessage',
@@ -1018,6 +1019,9 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           otherId,
           otherTitle: otherId ? nodeTitle(store, otherId) : 'unknown session',
           text: t.text,
+          subagent:
+            (other?.kind === 'subagent' && other.parentId === node.id) ||
+            (node.kind === 'subagent' && otherId === node.parentId),
         });
         break;
       }

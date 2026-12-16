@@ -2032,9 +2032,11 @@ function reportRendered(): void {
                     ? el.querySelector<HTMLDetailsElement>('.elicitation-qa')?.open
                     : el.dataset['kind'] === 'permission'
                       ? el.querySelector<HTMLDetailsElement>(':scope > .card > details')?.open
-                      : el.dataset['kind'] === 'user'
-                        ? el.querySelector<HTMLDetailsElement>('.prompt-fold')?.open
-                        : undefined,
+                      : el.dataset['kind'] === 'sessionMessage'
+                        ? el.querySelector<HTMLDetailsElement>(':scope > .card > details')?.open
+                        : el.dataset['kind'] === 'user'
+                          ? el.querySelector<HTMLDetailsElement>('.prompt-fold')?.open
+                          : undefined,
               oneLine:
                 el.dataset['kind'] === 'tool' || el.dataset['kind'] === 'permission'
                   ? summaryOneLine(el)
