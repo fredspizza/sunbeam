@@ -180,6 +180,12 @@ export interface ChatPanelDeps {
   editPrompt?(sessionId: string, text: string): Promise<void>;
   /** The composer's mic button (#89, #128): starts the OS dictation; the webview has focused the input. */
   dictate?(): Promise<void>;
+  /**
+   * `@browser` (#71): whether the `@` picker offers a browser page, and the page's attachments (screenshot, title,
+   * URL, console errors); undefined when cancelled.
+   */
+  browserUsable?(): boolean;
+  browserAttachments?(sessionId: string): Promise<PromptAttachment[] | undefined>;
   /** The composer's Review button (#82): Review branch on this session (#248). */
   review?(sessionId: string): Promise<void>;
   /** The composer's Review Branch Committee button (#248). */
@@ -1162,18 +1168,38 @@ class ChatPanel implements vscode.Disposable {
   private async pickFile(): Promise<void> {
     const files = await vscode.workspace.findFiles('**/*', undefined, 5000);
     const cwd = this.deps.store.effectiveRoots(this.sessionId)?.cwd;
-    const items = files
+    type Item = vscode.QuickPickItem & { uri?: vscode.Uri; rel?: string };
+    const items: Item[] = files
       .map((uri) => {
         const label = this.relativeLabel(uri, cwd);
         return { label: path.basename(uri.fsPath), description: label, uri, rel: label };
       })
       .sort((a, b) => a.rel.localeCompare(b.rel));
-    const picked = await vscode.window.showQuickPick(items, {
+    // `@browser` (#71): a browser page first, when the browser tools work.
+    const browser: Item | undefined = this.deps.browserUsable?.()
+      ? {
+          label: '$(globe) Browser page…',
+          description: 'screenshot, URL and console errors of a page in the integrated browser',
+          alwaysShow: true,
+        }
+      : undefined;
+    const picked = await vscode.window.showQuickPick(browser ? [browser, ...items] : items, {
       title: 'Attach a file to the prompt',
       matchOnDescription: true,
       canPickMany: true,
     });
-    for (const p of picked ?? []) this.addAttachment({ uri: p.uri.toString(), name: p.rel });
+    for (const p of picked ?? [])
+      if (p.uri && p.rel !== undefined) this.addAttachment({ uri: p.uri.toString(), name: p.rel });
+    if (browser && picked?.includes(browser)) {
+      const attachments = await this.deps.browserAttachments?.(this.sessionId);
+      for (const a of attachments ?? []) {
+        if (a.image && (!this.acceptsImages() || this.imageCount() >= MAX_IMAGES)) {
+          this.notice(this.acceptsImages() ? TOO_MANY_IMAGES_NOTICE : NO_IMAGES_NOTICE);
+          continue;
+        }
+        this.addAttachment(a);
+      }
+    }
   }
 
   dispose(): void {

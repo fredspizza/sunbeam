@@ -22,6 +22,7 @@ import { McpServerSettings } from './mcp/McpServerSettings';
 import { BuiltinMcpHost } from './mcp/BuiltinMcpHost';
 import { BrowserPages } from './mcp/browser/browserPages';
 import { VscodeBrowser } from './mcp/browser/VscodeBrowser';
+import { BrowserCommands } from './mcp/browser/browserCommands';
 import { type UiControlPort } from './mcp/ui/uiControl';
 import { type DelegationPort } from './mcp/delegation/delegationControl';
 import { CapAllowances } from './mcp/delegation/capAllowances';
@@ -269,6 +270,14 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     ).fsPath,
     logger: log,
   });
+  const browserCommands = new BrowserCommands({
+    browser: vscodeBrowser,
+    pages: browserPages,
+    store,
+    enabled: () => vscode.workspace.isTrusted && settings().get<boolean>('mcp.browser', true),
+    logger: log,
+  });
+  context.subscriptions.push(browserCommands.register());
   const builtinMcp = new BuiltinMcpHost({
     groups: () => {
       const trusted = vscode.workspace.isTrusted;
@@ -531,6 +540,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
     editPrompt: (id, text): Promise<void> => promptEditors.openEditor(id, text),
     dictate: (): Promise<void> => dictation.start(),
+    browserUsable: () => browserCommands.usable(),
+    browserAttachments: (id) => browserCommands.attachments(id),
     review: (id): Promise<void> => review.run(id, 'branch'),
     reviewCommittee: (id): Promise<void> => review.runCommittee(id),
     committeeButton: (id) => {

@@ -450,6 +450,12 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "sunbeam.shareBrowserPage",
+        "title": "Share Browser Page with Session",
+        "category": "Sunbeam",
+        "icon": "$(globe)"
+      },
+      {
         "command": "sunbeam.toggleChatFocus",
         "title": "Toggle Focus Between Editor and Chat",
         "category": "Sunbeam"

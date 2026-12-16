@@ -14,6 +14,7 @@ import {
   type VscodeBrowserTool,
 } from '../../src/mcp/browser/browserControl';
 import { BrowserPages } from '../../src/mcp/browser/browserPages';
+import { browserPageContext, consoleErrorsOf } from '../../src/mcp/browser/browserAttach';
 import {
   hostInList,
   navigationTarget,
@@ -481,5 +482,30 @@ suite('built-in MCP (#71): browser group on the host', () => {
     } finally {
       await loopback.dispose();
     }
+  });
+});
+
+suite('@browser attachments (#71)', () => {
+  test('console errors are read from the Playwright answer', () => {
+    assert.deepEqual(consoleErrorsOf(['Result: ["a","b"]', 'Page Title: x']), ['a', 'b']);
+    assert.deepEqual(consoleErrorsOf(['Result: []']), []);
+    assert.equal(consoleErrorsOf(['Result: null']), undefined);
+    assert.equal(consoleErrorsOf(['Code execution failed: Page "x" not found']), undefined);
+    assert.equal(consoleErrorsOf(['Result: {broken']), undefined);
+  });
+
+  test('the page context names the page, its errors, and the page id only for its session', () => {
+    assert.equal(
+      browserPageContext({ title: 'App', url: 'http://localhost:3000/', consoleErrors: ['boom'] }),
+      'Browser page: App\nURL: http://localhost:3000/\nConsole errors:\n- boom',
+    );
+    assert.equal(
+      browserPageContext({ title: '', url: 'http://x/', consoleErrors: [], pageId: 'p1' }),
+      'Browser page: http://x/\nURL: http://x/\nPage id (for the browser tools): p1\nConsole errors: none',
+    );
+    assert.match(
+      browserPageContext({ title: 'A', url: 'http://x/', consoleErrors: undefined }),
+      /Console errors: unknown/,
+    );
   });
 });
