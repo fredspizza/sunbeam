@@ -88,6 +88,15 @@
         }
       },
       {
+        "update": {
+          "sessionUpdate": "session_message",
+          "messageId": "tu-helper",
+          "senderSessionId": "${sessionId}",
+          "recipientSessionId": "helper-${sessionId}",
+          "content": [{ "type": "text", "text": "Look up the docs" }]
+        }
+      },
+      {
         "sessionId": "helper-${sessionId}",
         "update": {
           "sessionUpdate": "agent_message_chunk",

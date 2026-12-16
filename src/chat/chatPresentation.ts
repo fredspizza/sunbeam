@@ -913,6 +913,13 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
       sentFileBlocks(t.files).map((f, index) => cardOf(ctx, roots, f, index, budget)),
     );
   }
+  // #260: this node's subagents, from its own transcript too: a restored, archived or reconnected session has no
+  // live subagent nodes, but keeps their announcements (and walkthroughs) in its transcript.
+  const childIds = new Set(node.children);
+  for (const t of node.transcript) {
+    if (t.kind === 'subagent') childIds.add(t.childId);
+    else if (t.kind === 'turnEnd') for (const c of t.summary?.subagents ?? []) childIds.add(c);
+  }
   for (const t of transcript) {
     const id = idOf(t);
     switch (t.kind) {
@@ -1018,6 +1025,9 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           otherId,
           otherTitle: otherId ? nodeTitle(store, otherId) : 'unknown session',
           text: t.text,
+          subagent:
+            (otherId !== undefined && childIds.has(otherId)) ||
+            (node.kind === 'subagent' && otherId === node.parentId),
         });
         break;
       }

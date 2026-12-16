@@ -36,6 +36,43 @@ function setup(): { store: SessionStore; ctx: ChatContext } {
 }
 
 suite('chat view model', () => {
+  test('session messages between a session and its subagent are marked to collapse (#260)', () => {
+    const { store, ctx } = setup();
+    store.addSession(record('other'), { connected: true });
+    const message = (id: string, from: string, to: string) => ({
+      type: 'SessionMessage' as const,
+      messageId: id,
+      senderSessionId: from,
+      recipientSessionId: to,
+      text: id,
+      chunk: false,
+    });
+    store.apply('s', [
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+      message('to-child', 's', 'c'),
+      message('from-child', 'c', 's'),
+      message('to-other', 's', 'other'),
+    ]);
+    store.apply('c', [message('from-parent', 's', 'c')]);
+    const flags = (id: string) =>
+      chatItems(ctx, store.get(id)!).flatMap((i) =>
+        i.kind === 'sessionMessage' ? [[i.text, i.subagent]] : [],
+      );
+    assert.deepEqual(flags('s'), [
+      ['to-child', true],
+      ['from-child', true],
+      ['to-other', false],
+    ]);
+    assert.deepEqual(flags('c'), [['from-parent', true]], 'in the subagent’s chat too');
+    // A restored, archived or reconnected session has no live subagent nodes: its transcript still names them.
+    store.removeSession('c');
+    assert.deepEqual(flags('s'), [
+      ['to-child', true],
+      ['from-child', true],
+      ['to-other', false],
+    ]);
+  });
+
   test('messages, tool calls with diff / terminal / locations, plans, subagents, stop reasons', () => {
     const { store, ctx } = setup();
     store.apply('s', [

@@ -1357,23 +1357,36 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
     case 'plan':
       el = planCard(ctx, item);
       break;
-    case 'sessionMessage':
-      el = h(
-        'div',
-        { class: 'card session-message' },
-        h(
-          'div',
-          { class: 'muted' },
-          item.direction === 'from' ? '↘ from ' : '↗ to ',
-          item.otherId
-            ? link(item.otherTitle, () => {
-                ctx.post({ type: 'openChat', sessionId: item.otherId ?? '' });
-              })
-            : item.otherTitle,
-        ),
-        md(ctx, item.text),
-      );
+    case 'sessionMessage': {
+      const head = [
+        item.direction === 'from' ? '↘ from ' : '↗ to ',
+        item.otherId
+          ? link(item.otherTitle, () => {
+              ctx.post({ type: 'openChat', sessionId: item.otherId ?? '' });
+            })
+          : item.otherTitle,
+      ];
+      // A message between a session and its subagent (#260) folds like a tool call, collapsed by default.
+      el = item.subagent
+        ? h(
+            'div',
+            { class: 'card session-message' },
+            collapsible(
+              ctx,
+              `${item.id}/message`,
+              false,
+              [h('span', { class: 'muted' }, ...head)],
+              [md(ctx, item.text)],
+            ),
+          )
+        : h(
+            'div',
+            { class: 'card session-message' },
+            h('div', { class: 'muted' }, ...head),
+            md(ctx, item.text),
+          );
       break;
+    }
     case 'subagent': {
       const a = link(item.title, () => {
         ctx.post({ type: 'openChat', sessionId: item.childId });
