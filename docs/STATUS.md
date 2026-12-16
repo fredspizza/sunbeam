@@ -674,6 +674,33 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #145 — Chat images: follow-ups from the #59 review ✅
+
+Branch: `fix/145-image-followups`. Decisions (user, 2026-12-16) recorded in #145.
+
+- **Opening an image (security):** inline images used to be written to a fixed `<tmpdir>/sunbeam-images/<hash>.<ext>`
+  with `writeFile`, which follows symlinks: on Linux another local user could pre-create the folder or plant
+  symlinks. `openImage` now goes through `writeChatImage` (`src/chat/fileCards.ts`), which uses `writeEmbedded` from
+  #187: an owner-only `mkdtemp` folder per window, files created with `wx`, removed on shutdown.
+- **Paste with text and an image (decision: option b):** a clipboard with `text/plain` or `text/html` pastes the text
+  only (`clipboardHasText`). `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches the clipboard's images instead
+  (`isImagePasteKey`). Verified in VS Code 1.151's webview host (`pre/index.html`): on Electron it cancels every
+  Ctrl/Cmd(+Shift)+V keydown and dispatches a paste only for keys bound to Paste, so this shortcut never fires a
+  `paste` event. The composer therefore reads the images with `navigator.clipboard.read()`; the webview iframe is
+  granted `clipboard-read`. With no image on the clipboard it shows "The clipboard holds no image."
+- **Image-only prompt to an agent without image support (decision: notice + back to the composer):** `prompt` and
+  `steer` send nothing when the text is empty and every attachment was a skipped image (`nothingToSend`): the
+  "not sent" notice shows and the prompt goes back as the restored draft (`SessionStore.restoreDraft`, merged like
+  `restoreQueue`). `prompt` returns stop reason `cancelled` without starting a turn. The composer then drops the
+  images it cannot put back with its usual notice.
+- **Tests:** unit `fileCards.test.ts` (private folder, owner-only, same image reused, invalid input refused),
+  `images.test.ts` (text detection, shortcut per platform), `sessionService.test.ts` (prompt and steer send nothing,
+  notice, restored draft); integration `chatImages.test.ts` (text + image paste attaches nothing; `testPaste` takes
+  optional text).
+- **Not verified by eye:** `Shift+Cmd/Ctrl+V` with a real clipboard in a VS Code window. Integration tests can't put
+  an image on the system clipboard, so `clipboardImages` is untested; whether Electron grants `clipboard-read`
+  without a prompt needs a manual check.
+
 ## #71 — Browser access for agents through VS Code's integrated browser ✅
 
 Branch: `feat/71-browser`. Decision and requirements (user, 2026-12-16) recorded in #71: Option B, VS Code's own
@@ -2551,7 +2578,7 @@ Branch: `feature/59-image-attachments`. Requirements and decisions: #59 and its 
   before the items that show it; the same message lists keys no item shows any more (`drop`), and a snapshot resets
   the webview's image data (`reset`), so the webview holds one copy per distinct image the chat shows. A block
   without data, or of a type that is not accepted, shows a placeholder. Opening writes the image to
-  `<tmpdir>/sunbeam-images/<sha256 prefix>.<ext>` and runs `vscode.open`.
+  `<tmpdir>/sunbeam-images/<sha256 prefix>.<ext>` and runs `vscode.open` (since #145: the private folder of #187).
 - **Re-sent images (review finding, 2026-12-10):** keys used to follow block object identity, so a `tool_call_update`
   or v2 message upsert re-sending the same image got a new key, changed the item and sent the data again, and the
   webview never dropped old copies. Keys now follow the content and the webview prunes unused data; the v1 mock
@@ -2561,7 +2588,7 @@ Branch: `feature/59-image-attachments`. Requirements and decisions: #59 and its 
   accepts images; the rest are dropped with a notice (`N images were not put back: …`). Capabilities survive a
   disconnect and drafts live only in memory, so the last known capability is always there.
 - **Small decisions (Claude):** paste keeps the clipboard's text when it has both text and an image (e.g. copied
-  from a browser) and attaches the image too.
+  from a browser) and attaches the image too. Replaced in #145: text only, `Shift+Cmd/Ctrl+V` for the images.
 - **Not verified by eye:** dropping from Finder or the Explorer in a real window (VS Code may need Shift held to drop
   into a webview instead of opening the file); thumbnails and inline images in Light+, Dark+ and high contrast.
 - **Tests:** unit `images.test.ts` (image blocks and capability fallback, base64 sizes, cache stripping, adapter
