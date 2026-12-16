@@ -74,6 +74,9 @@ above are deliberate policy, not suppressions.
   delegates or other sessions are unchanged. No new cards or content (a larger first attempt, PR #273, was closed).
 - The "↘ from / ↗ to \<title>" line (with its link) is the summary; open state is kept across re-renders like other
   cards (`<itemId>/message`).
+- A message counts as a subagent's when the other session is a child the parent's own transcript announced (or a
+  walkthrough lists), not only a live subagent node: restored, archived and reconnected sessions have none (review).
+- Jumping to one from Search Sessions opens it, like a generated prompt (review).
 - Tests: unit `chat.test.ts` (the `subagent` flag); integration `chat.test.ts` (collapsed by default, toggle across
   a re-render); mock `chat-v1` sends the parent's prompt to its subagent as a `session_message`.
 

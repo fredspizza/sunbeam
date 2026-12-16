@@ -64,6 +64,13 @@ suite('chat view model', () => {
       ['to-other', false],
     ]);
     assert.deepEqual(flags('c'), [['from-parent', true]], 'in the subagent’s chat too');
+    // A restored, archived or reconnected session has no live subagent nodes: its transcript still names them.
+    store.removeSession('c');
+    assert.deepEqual(flags('s'), [
+      ['to-child', true],
+      ['from-child', true],
+      ['to-other', false],
+    ]);
   });
 
   test('messages, tool calls with diff / terminal / locations, plans, subagents, stop reasons', () => {

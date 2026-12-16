@@ -1737,6 +1737,12 @@ function scrollToItem(itemId: string): void {
     ctx.open.set(`${el.dataset['id']}/prompt`, true);
     fold.open = true;
   }
+  // So does a collapsed message between a session and its subagent (#260).
+  const message = el.querySelector<HTMLDetailsElement>(':scope > .card.session-message > details');
+  if (message && !message.open && el.dataset['id']) {
+    ctx.open.set(`${el.dataset['id']}/message`, true);
+    message.open = true;
+  }
   scrollToElement(el);
 }
 

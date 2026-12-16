@@ -366,13 +366,32 @@ suite('Chat view (integration)', function () {
     assert.match(card()?.text ?? '', /to Helper/);
     await click('[data-kind="sessionMessage"] summary');
     await waitFor(() => card()?.expanded === true, 5000, 'expanded');
+    // A chunk of the same message changes the item, so its card is rendered again: it stays open.
     api.store.apply(sessionId, [
-      { type: 'MessageUpsert', role: 'agent', messageId: 'after-260', text: 'After the message' },
+      {
+        type: 'SessionMessage',
+        messageId: 'tu-helper',
+        senderSessionId: sessionId,
+        recipientSessionId: helper(),
+        text: ' and the changelog',
+        chunk: true,
+      },
     ]);
-    await waitFor(() => text().includes('After the message'), 5000, 'transcript update');
+    await waitFor(
+      () => (card()?.text ?? '').includes('and the changelog'),
+      5000,
+      'card re-rendered',
+    );
     assert.equal(card()?.expanded, true, 'still open after a re-render');
     await click('[data-kind="sessionMessage"] summary');
     await waitFor(() => card()?.expanded === false, 5000, 'collapsed again');
+    // Jumping to it (search) opens it.
+    const item = api.store
+      .get(sessionId)
+      ?.transcript.find((t) => t.kind === 'sessionMessage' && t.messageId === 'tu-helper');
+    assert.ok(item);
+    api.chat.open(sessionId, { scrollToItem: { item, fromEnd: 0 } });
+    await waitFor(() => card()?.expanded === true, 5000, 'opened by the jump');
   });
 
   test('the subagent link opens the child tab: read-only, no input', async () => {
