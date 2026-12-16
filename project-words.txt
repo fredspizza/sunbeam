@@ -45,6 +45,7 @@ lezer
 licence
 llms
 longdesc
+longhands
 lowsrc
 markdownlint
 mathml

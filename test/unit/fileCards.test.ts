@@ -20,6 +20,7 @@ import {
   PREVIEW_ITEM_MAX_CHARS,
   PREVIEW_TEXT_MAX_BYTES,
   HTML_PREVIEW_MAX_IMAGES,
+  HTML_PREVIEW_MAX_LOOKUPS,
   htmlImageSources,
   PreviewBudget,
   previewKind,
@@ -854,6 +855,15 @@ suite('File cards (#187)', () => {
       ),
       ['spaced.png', 'after.png'],
     );
+    // Quoted attribute values are read whole; tags that only start like a hidden one hide nothing (#243 review).
+    assert.deepEqual(
+      htmlImageSources(
+        `<img alt="a -> b" src="gt.png"><img alt="see src=wrong.png" src="right.png">
+         <img alt="<!-- not a comment" src="q.png"><style-guide></style-guide><script-loader>
+         <img src=unquoted.png/><img-like src="no.png"><img src="first.png" src="second.png">`,
+      ),
+      ['gt.png', 'right.png', 'q.png', 'unquoted.png/', 'first.png'],
+    );
 
     const HTML = abs('repo', 'out', 'page.html');
     const CHART = abs('repo', 'out', 'chart.png');
@@ -900,9 +910,14 @@ suite('File cards (#187)', () => {
     assert.ok(!stats.includes(AWAY), 'nothing outside the folders is looked at');
     assert.deepEqual(chatImageKeysOfCard(card), ['k1', 'k2', 'k3'], 'their data is sent');
 
-    // Images take from the preview budget after the text; once one does not fit, the rest show as missing.
-    const tight = fileCard(ctx(new PreviewBudget(html.length + 40 + 40)), link, 0);
-    assert.deepEqual(tight.htmlImages, { 'chart.png?v=1': 'k1', 'img/a%20b.png': 'k2' });
+    // Images take from the preview budget after the text; one that does not fit shows as missing, without making
+    // the budget sticky: later previews still get what is left (#243 review).
+    const tight = new PreviewBudget(html.length + 40 + 40 + 10);
+    assert.deepEqual(fileCard(ctx(tight), link, 0).htmlImages, {
+      'chart.png?v=1': 'k1',
+      'img/a%20b.png': 'k2',
+    });
+    assert.equal(tight.take(10), true, 'the rest is still there');
     assert.equal(fileCard(ctx(new PreviewBudget(html.length)), link, 0).htmlImages, undefined);
 
     // At most HTML_PREVIEW_MAX_IMAGES images.
@@ -924,6 +939,44 @@ suite('File cards (#187)', () => {
       0,
     );
     assert.equal(Object.keys(capped.htmlImages ?? {}).length, HTML_PREVIEW_MAX_IMAGES);
+
+    // Images whose size is not known yet take their places, and nothing past them is read (#243 review).
+    const reads: string[] = [];
+    const pending: FileFacts = {
+      ...facts({ [HTML]: manyHtml.length }, {}, undefined, [], {
+        [HTML]: { text: manyHtml, truncated: false },
+      }),
+      thumbnail: (p) => {
+        reads.push(p);
+        return undefined;
+      },
+    };
+    const cold = fileCard(
+      { roots: [abs('repo')], limitBytes: 1000, facts: pending, preview: true },
+      link,
+      0,
+    );
+    assert.equal(cold.htmlImages, undefined);
+    assert.deepEqual(reads, [], 'nothing is read before its size is known');
+    // Missing images do not take places, but at most HTML_PREVIEW_MAX_LOOKUPS paths are looked at.
+    const lots = Array.from(
+      { length: HTML_PREVIEW_MAX_LOOKUPS * 3 },
+      (_, i) => `m${String(i)}.png`,
+    );
+    const lotsHtml = lots.map((src) => `<img src="${src}">`).join('');
+    const looked: string[] = [];
+    const missing = facts(
+      {
+        [HTML]: lotsHtml.length,
+        ...Object.fromEntries(lots.map((m) => [abs('repo', 'out', m), null])),
+      },
+      {},
+      undefined,
+      looked,
+      { [HTML]: { text: lotsHtml, truncated: false } },
+    );
+    fileCard({ roots: [abs('repo')], limitBytes: 100_000, facts: missing, preview: true }, link, 0);
+    assert.equal(looked.filter((p) => p !== HTML).length, HTML_PREVIEW_MAX_LOOKUPS);
 
     // Embedded HTML is previewed without images (nothing to resolve them against).
     const embedded = fileCard(
@@ -984,6 +1037,13 @@ suite('File cards (#187)', () => {
     assert.equal(next.take(30), true, 'the chat still has 40');
     assert.equal(next.take(20), false, 'over the chat budget');
     assert.equal(new PreviewBudget(70, chat).take(1), false, 'sticky for the chat too');
+    // tryTake (#243 review): takes from both when it fits; when not, nothing is taken and nothing becomes sticky.
+    const chat2 = new PreviewBudget(100);
+    const item2 = new PreviewBudget(70, chat2);
+    assert.equal(item2.tryTake(80), false, 'over the item budget');
+    assert.equal(item2.tryTake(60), true, 'not sticky');
+    assert.equal(new PreviewBudget(70, chat2).tryTake(50), false, 'over the chat budget');
+    assert.equal(new PreviewBudget(70, chat2).take(40), true, 'the chat kept its 40');
     assert.ok(PREVIEW_ITEM_MAX_CHARS >= 2 * PREVIEW_TEXT_MAX_BYTES, 'two full previews fit');
     assert.ok(PREVIEW_CHAT_MAX_CHARS >= PREVIEW_ITEM_MAX_CHARS);
   });

@@ -730,6 +730,28 @@ SVG keeps only the card and links are inert text.
   is `alt`, `title` or `aria-*`. A reported trim mismatch between host and webview `src` keys was not real:
   DOMPurify trims attribute values, so the host's trimmed keys already matched; the webview now trims too, so
   the match no longer depends on DOMPurify's behavior, and the test covers a padded `src`.
+- **Review committee fixes (Claude, Codex and Antigravity reviewers):**
+  - Image reads are bounded. An image takes one of the 16 places while its size is unknown, or once its base64
+    size fits the budget, which is taken before its thumbnail is read. At most 64 paths are looked at per preview
+    (`HTML_PREVIEW_MAX_LOOKUPS`), missing ones included. Before, a cold cache read every image of the page, and over
+    2,000 references cleared the stat cache on every render, which rendered again, endlessly.
+  - An image that does not fit takes nothing (`PreviewBudget.tryTake`, not sticky), so one large screenshot no
+    longer hides later previews in the item or older ones in the chat.
+  - The host's `<img>` scan reads tags whole (quoted values may hold `>`, `<!--` or `src=`), takes the first `src`
+    as the browser does, and hidden elements need a real tag end, so `<style-guide>` hides nothing.
+  - The page sheet keeps an allowlist of rule types: style, grouping but `@scope`, `@layer` statements, keyframes
+    and nested declarations. `@property` and any other rule go. The `@property` attack (an `initial-value` URL used
+    through `var()`) loaded nothing in this Chrome even with the filter off; a typed `syntax: "<image>"` cannot get
+    through anyway, because DOMPurify drops a `<style>` whose text holds `<`. So this one is defense in depth.
+  - A shorthand with `var()` is not split by the CSSOM (its longhands read as empty), so `background: var(--a)
+    url(…)` got past the URL filter. When a block still has a URL or image function after filtering, its empty-valued
+    longhands go too. Confirmed: the integration test fails with this off.
+  - SVG and other attributes with `image-set(`, `image(` or `src(` go, like a non-local `url(`; `alt`, `title` and
+    `aria-*` are exempt first.
+  - `<style>` elements with a non-CSS `type`, or a `media` that does not match the screen (`matchMedia`), do not
+    apply. `.html-doc` is `display: flow-root`, so the body's margin no longer leaves unpainted strips.
+  - Prompt suggestions (#88 code, in this branch's diff): at most the agent's first 6 (`PROMPT_SUGGESTIONS_MAX`),
+    in rows at most 25vh high that scroll.
 - **Tests:** unit (`test/unit/fileCards.test.ts`: preview kinds, `<img>` source extraction, the image map inside and
   outside the roots, over the limit, the budget and the cap, embedded HTML); integration
   (`test/integration/chatFiles.test.ts`: a page with scripts, handlers, remote CSS/images/fonts, a form, an iframe,

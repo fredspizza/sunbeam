@@ -280,14 +280,21 @@ html { contain: none !important; overflow: visible !important; position: fixed !
 @scope (:host) { :scope { contain: none !important; overflow: visible !important; position: fixed !important; z-index: 2147483647 !important; } }
 @scope { :scope { contain: none !important; overflow: visible !important; position: fixed !important; } }
 @media all { @scope { :scope { overflow: visible !important; } } }
-</style></head>
+.short { background: var(--none, white) url("https://example.invalid/short.png"); }
+@property --p { syntax: "*"; inherits: false; initial-value: url("https://example.invalid/p.png"); }
+.prop { background-image: var(--p); }
+</style>
+<style media="print">body { color: rgb(7, 7, 7) !important; }</style>
+<style type="text/plain">body { color: rgb(8, 8, 8) !important; }</style></head>
 <body><h1>Quarterly report</h1>
 <p class="pin" style="color: rgb(4, 5, 6); background: url(https://example.invalid/s.png)">Pinned</p>
 <img src=" img/chart.png " alt="chart"><!-- <img src="img/chart.png"> --><img src="https://example.invalid/r.png" alt="remote">
 <a href="https://example.invalid/" onclick="alert(1)">A link</a>
 <script>document.title = 'ran'</script><div class="bg" onmouseover="alert(2)">bg</div>
 <div class="cover"></div><div class="trick">t</div><div class="nest">n</div><div class="var">v</div>
-<svg width="10" height="10"><rect width="10" height="10" fill="url(https://example.invalid/f.svg#p)"/><rect width="1" height="1" filter="url(#a) url(https://example.invalid/f.svg#b)"/><rect width="1" height="1" fill="url(#ok)"/></svg>
+<div class="short">s</div><div class="prop">p</div>
+<div style="background: var(--none, white) url(https://example.invalid/si.png)">si</div>
+<svg width="10" height="10"><rect width="10" height="10" fill="url(https://example.invalid/f.svg#p)"/><rect width="1" height="1" filter="url(#a) url(https://example.invalid/f.svg#b)"/><rect width="1" height="1" fill="url(#ok)"/><rect width="1" height="1" mask="image-set('https://example.invalid/m.png' 1x)"/></svg>
 <form action="https://example.invalid/"><input name="q"></form>
 <iframe src="https://example.invalid/"></iframe>
 </body></html>`,
@@ -308,7 +315,8 @@ html { contain: none !important; overflow: visible !important; position: fixed !
     const preview = card(id, 'page.html');
     assert.ok(preview?.previewText?.includes('Quarterly report'), 'the page text');
     assert.ok(preview?.previewText?.includes('A link'), 'links keep their text');
-    // The page's own styles apply (CSSOM in a shadow root), `body` matching the preview's root.
+    // The page's own styles apply (CSSOM in a shadow root), `body` matching the preview's root; print and non-CSS
+    // `<style>` elements do not (#243 review).
     assert.equal(preview?.previewColor, 'rgb(1, 2, 3)');
     // Rules aimed at the host (`html`, `:host`, `!important`) and fixed positioning cannot cover the chat.
     assert.equal(preview.previewContained, true);

@@ -308,6 +308,21 @@ export class PreviewBudget {
     this.left -= chars;
     return true;
   }
+
+  /**
+   * Takes `chars` when it fits here and in the parent; false when it does not, without making the budget sticky
+   * (#243 review): an HTML preview's image that does not fit is left out alone, and later previews are not.
+   */
+  tryTake(chars: number): boolean {
+    if (!this.fits(chars)) return false;
+    this.left -= chars;
+    this.parent?.tryTake(chars);
+    return true;
+  }
+
+  private fits(chars: number): boolean {
+    return !this.over && chars <= this.left && (this.parent?.fits(chars) ?? true);
+  }
 }
 
 /** How a `send_file` card shows its content inline (#241); undefined for types that keep only the card. */
@@ -562,27 +577,46 @@ function decodeAttribute(value: string): string {
   });
 }
 
+/** An HTML tag's attributes: quoted values may hold `>`, `<!--` or `src=` (#243 review). */
+const TAG_ATTRIBUTES = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`;
+
 /**
- * Parts of an HTML text whose `<img>` tags the preview never shows (#243 review): comments, and the content of
- * `<template>`, `<script>`, `<noscript>`, `<style>`, `<textarea>` and `<title>`. An unclosed one runs to the end,
- * as the browser parses it.
+ * An HTML text's comments, elements whose content the preview never shows (`<template>`, `<script>`, `<noscript>`,
+ * `<style>`, `<textarea>`, `<title>`; an unclosed one runs to the end, as the browser parses it) and other tags, in
+ * order, so a scan reads each tag whole (#243 review).
  */
-const HIDDEN_HTML =
-  /<!--[\s\S]*?(?:-->|$)|<(template|script|noscript|style|textarea|title)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
+const HTML_TOKEN = new RegExp(
+  String.raw`<!--[\s\S]*?(?:-->|$)` +
+    String.raw`|<(template|script|noscript|style|textarea|title)(?=[\s/>])${TAG_ATTRIBUTES}>?[\s\S]*?(?:<\/\1\s*>|$)` +
+    String.raw`|<(img)(?=[\s/>])(${TAG_ATTRIBUTES})>?` +
+    String.raw`|<[a-z][^\s/>]*${TAG_ATTRIBUTES}>?`,
+  'gi',
+);
+
+/** One HTML attribute: its name and its value, quoted or not. */
+const HTML_ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+/** The raw `src` value of an `<img>` tag's attributes (the first one, as the browser keeps it). */
+function srcAttribute(attributes: string): string | undefined {
+  for (const m of attributes.matchAll(HTML_ATTRIBUTE)) {
+    if (m[1]?.toLowerCase() === 'src') return m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return undefined;
+}
 
 /**
  * The `src` values of an HTML text's shown `<img>` elements that name a relative local file, decoded and trimmed
- * as the webview reads them (DOMPurify trims attribute values; the webview trims too), in order and without repeats. URLs with a scheme (`http:`, `data:`,
- * `file:`, …), protocol relative (`//host`) and root-relative (`/x`) ones are left out: the preview never loads them
- * (#243).
+ * as the webview reads them (DOMPurify trims attribute values; the webview trims too), in order and without repeats.
+ * URLs with a scheme (`http:`, `data:`, `file:`, …), protocol relative (`//host`) and root-relative (`/x`) ones are
+ * left out: the preview never loads them (#243).
  */
 export function htmlImageSources(html: string): string[] {
   const found = new Set<string>();
-  const tag = /<img\b[^>]*>/gi;
-  for (const [img] of html.replace(HIDDEN_HTML, '').matchAll(tag)) {
-    const m = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(img);
-    if (!m) continue;
-    const src = decodeAttribute(m[1] ?? m[2] ?? m[3] ?? '').trim();
+  for (const m of html.matchAll(HTML_TOKEN)) {
+    if (m[2] === undefined) continue;
+    const raw = srcAttribute(m[3] ?? '');
+    if (raw === undefined) continue;
+    const src = decodeAttribute(raw).trim();
     if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('\\'))
       continue;
     found.add(src);
@@ -601,9 +635,16 @@ function imagePath(htmlFile: string, src: string): string | undefined {
 }
 
 /**
+ * The most local image paths one HTML preview looks at (#243 review), missing ones included: a page with many
+ * references cannot stat past this, nor overflow the stat cache (whose clearing would render again, endlessly).
+ */
+export const HTML_PREVIEW_MAX_LOOKUPS = 64;
+
+/**
  * The images an HTML preview shows (#243): its relative `<img>` sources that are image files inside the session's
- * folders, within the limit, by `src` → image key. Their data is taken from the preview budget like the text; once
- * one does not fit (or past `HTML_PREVIEW_MAX_IMAGES`), the rest show as missing. Undefined when there are none.
+ * folders, within the limit, by `src` → image key. Each takes a place (of `HTML_PREVIEW_MAX_IMAGES`) while its size
+ * is unknown or once it fits the preview budget, before anything is read (#243 review); one that does not fit shows
+ * as missing without taking from the budget, so later previews keep theirs. Undefined when there are none.
  */
 function localHtmlImages(
   ctx: FileCardContext,
@@ -611,20 +652,22 @@ function localHtmlImages(
   html: string,
 ): Record<string, string> | undefined {
   const images: Record<string, string> = {};
-  let shown = 0;
+  let places = 0;
+  let lookups = 0;
   for (const src of htmlImageSources(html)) {
-    if (shown >= HTML_PREVIEW_MAX_IMAGES) break;
+    if (places >= HTML_PREVIEW_MAX_IMAGES || lookups >= HTML_PREVIEW_MAX_LOOKUPS) break;
     const file = imagePath(htmlFile, src);
     if (!file || !imageMimeForName(file) || !isWithinRoots(file, ctx.roots)) continue;
+    lookups++;
     const stat = ctx.facts?.stat(file);
-    if (!stat || base64Length(stat.bytes) > ctx.limitBytes) continue;
-    const key = ctx.facts?.thumbnail(file, ctx.roots, ctx.limitBytes);
-    if (!key) continue;
-    if (ctx.budget && !ctx.budget.take(base64Length(stat.bytes))) break;
-    images[src] = key;
-    shown++;
+    if (stat === null || (stat && base64Length(stat.bytes) > ctx.limitBytes)) continue;
+    if (stat && ctx.budget && !ctx.budget.tryTake(base64Length(stat.bytes))) continue;
+    places++;
+    // Read only once known to fit; until then the image shows as missing.
+    const key = stat && ctx.facts?.thumbnail(file, ctx.roots, ctx.limitBytes);
+    if (key) images[src] = key;
   }
-  return shown ? images : undefined;
+  return Object.keys(images).length ? images : undefined;
 }
 
 /** Stat results are re-checked after this long, missing files sooner. */
