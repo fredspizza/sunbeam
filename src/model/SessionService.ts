@@ -88,6 +88,18 @@ export function promptContent(
   return { body, blocks, input: [{ type: 'text', text: body }, ...blocks], skippedImages };
 }
 
+/**
+ * Whether nothing is left to send (#145): only images were attached, with no text, and the agent does not accept
+ * images. Sending would start a turn with an empty prompt.
+ */
+function nothingToSend(content: {
+  body: string;
+  blocks: PromptBlock[];
+  skippedImages: number;
+}): boolean {
+  return content.skippedImages > 0 && content.body.trim() === '' && content.blocks.length === 0;
+}
+
 /** A notice for images left out of a prompt because the agent does not accept them (#59). */
 function skippedImagesNotice(count: number): InternalEvent[] {
   return count
@@ -1288,13 +1300,14 @@ export class SessionService {
       await this.whileReplacing(id, () => replacement.start('intercepted'));
       return { stopReason: 'end_turn' };
     }
-    if (node.record.neverPrompted) store.updateRecord(id, { neverPrompted: undefined });
-    const { body, blocks, input, skippedImages } = promptContent(
-      connection.capabilities,
-      text,
-      attachments,
-    );
+    const content = promptContent(connection.capabilities, text, attachments);
+    const { body, blocks, input, skippedImages } = content;
     store.apply(id, skippedImagesNotice(skippedImages));
+    if (nothingToSend(content)) {
+      store.restoreDraft(id, text, attachments);
+      return { stopReason: 'cancelled' };
+    }
+    if (node.record.neverPrompted) store.updateRecord(id, { neverPrompted: undefined });
     // `/clear` starts a new conversation: Modified Files and the plan start over too (#41, #43).
     if (isClearCommand(text)) store.startNewConversation(id);
     store.setPromptInFlight(id, true);
@@ -1494,11 +1507,13 @@ export class SessionService {
     if (!attachments.length && (await this.applySettingsCommand(id, text))) return;
     const connection = this.connectionFor(id);
     const { store, logger } = this.options;
-    const { body, blocks, input, skippedImages } = promptContent(
-      connection.capabilities,
-      text,
-      attachments,
-    );
+    const content = promptContent(connection.capabilities, text, attachments);
+    const { body, blocks, input, skippedImages } = content;
+    if (nothingToSend(content)) {
+      store.apply(id, skippedImagesNotice(skippedImages));
+      store.restoreDraft(id, text, attachments);
+      return;
+    }
     // v1 agents do not echo steered input, and may answer it before the steer response: show it first.
     const localId =
       connection.protocolVersion === 1 ? `local-${this.runId}-${++this.promptSeq}` : undefined;

@@ -632,7 +632,24 @@ export class SessionStore {
   restoreQueue(id: string): void {
     const s = this.getSession(id);
     if (!s?.queuedPrompts.length) return;
-    const parts = [...(s.restoredDraft ? [s.restoredDraft] : []), ...s.queuedPrompts];
+    this.mergeIntoDraft(s, s.queuedPrompts);
+    s.queuedPrompts = [];
+    this.changed(id, 'queue');
+  }
+
+  /** Hands a prompt that was not sent back to the composer (#145), after any draft restored before it. */
+  restoreDraft(id: string, text: string, attachments: PromptAttachment[]): void {
+    const s = this.getSession(id);
+    if (!s) return;
+    this.mergeIntoDraft(s, [{ text, attachments }]);
+    this.changed(id, 'queue');
+  }
+
+  private mergeIntoDraft(
+    s: SessionLive,
+    prompts: readonly Pick<QueuedPrompt, 'text' | 'attachments'>[],
+  ): void {
+    const parts = [...(s.restoredDraft ? [s.restoredDraft] : []), ...prompts];
     s.restoredDraft = {
       id: `q${++this.queueSeq}`,
       text: parts
@@ -641,8 +658,6 @@ export class SessionStore {
         .join('\n\n'),
       attachments: parts.flatMap((p) => p.attachments),
     };
-    s.queuedPrompts = [];
-    this.changed(id, 'queue');
   }
 
   /** The restored draft, removed from the store (a chat panel puts it back into its composer). */
