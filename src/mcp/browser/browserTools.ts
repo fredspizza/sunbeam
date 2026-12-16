@@ -388,7 +388,7 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       description:
         "Opens a page in VS Code's integrated browser (a tab the user can watch) and returns its page id, title, " +
         'recent console messages and an accessibility snapshot with element refs. The user is asked first unless ' +
-        "they allowed the host. Only http, https and file URLs; files only inside this session's folders. Use " +
+        "they allowed the host or all sites. Only http, https and file URLs; files only inside this session's folders. Use " +
         'read_page, screenshot_page and the interaction tools with the page id.',
       inputSchema: z.object({
         url: z
@@ -516,8 +516,8 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     {
       title: 'Navigate page',
       description:
-        'Goes to a URL, back, forward or reloads a page. Going to a URL, back or forward asks the user first ' +
-        'unless they allowed the host (back and forward always ask).',
+        'Goes to a URL, back, forward or reloads a page. Going to a URL asks the user first unless they allowed ' +
+        'the host or all sites; back and forward ask unless they allowed all sites.',
       inputSchema: z.object({
         pageId: pageIdArg,
         type: z.enum(['url', 'back', 'forward', 'reload']).optional().describe('Default url.'),
