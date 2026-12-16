@@ -24,6 +24,7 @@ import {
 import {
   codeProblem,
   deferredIdOf,
+  allHostsInList,
   errorOfParts,
   hostInList,
   listedPageIds,
@@ -296,6 +297,14 @@ suite('built-in MCP (#71): browser tool rules', () => {
     // #265: hosts carry their effective port, so an entry with the default port matches.
     assert.equal(hostInList(['example.com:443'], 'example.com:443'), true);
     assert.equal(hostInList(['example.com:443'], 'example.com:8443'), false);
+  });
+
+  test('allowed hosts: * matches every host and allows every navigation (#269)', () => {
+    assert.equal(hostInList(['*'], 'example.com:443'), true);
+    assert.equal(hostInList([' * '], 'localhost:3000'), true);
+    assert.equal(allHostsInList(['example.com', '*']), true);
+    assert.equal(allHostsInList(['example.com', '*.example.com']), false);
+    assert.equal(allHostsInList([]), false);
   });
 
   test('navigation targets: http(s) with host, file only inside the roots, other schemes refused', async () => {
@@ -629,6 +638,46 @@ suite('built-in MCP (#71): browser tools', function () {
       element: 'header',
       selector: 'h1',
     });
+  });
+
+  test('all sites for this session: no more prompts for any URL, file or history, in that session only (#269)', async () => {
+    const page = path.join(root, 'page.html');
+    await fs.writeFile(page, '<p>hi</p>');
+    browser.navigationAnswer = 'sessionAll';
+    const id = await open();
+    browser.navigationAnswer = 'deny';
+    await open('https://example.com/');
+    await open(pathToFileURL(page).href);
+    assert.notEqual(
+      (await client.call('navigate_page', { pageId: id, type: 'back' })).isError,
+      true,
+    );
+    assert.equal(browser.navAsks.length, 1, 'asked only the first time');
+    assert.deepEqual(browser.hosts, [], 'nothing saved');
+    caller = 's2';
+    const denied = await client.call('open_browser_page', { url: 'https://example.com/' });
+    assert.equal(denied.isError, true, 'another session still asks');
+  });
+
+  test('always allow all sites: adds * to allowedHosts, which covers every session and navigation (#269)', async () => {
+    const page = path.join(root, 'page.html');
+    await fs.writeFile(page, '<p>hi</p>');
+    browser.navigationAnswer = 'alwaysAll';
+    await open();
+    assert.deepEqual(browser.hosts, ['*']);
+    browser.navigationAnswer = 'deny';
+    caller = 's2';
+    const id = await open('https://example.com/');
+    await open(pathToFileURL(page).href);
+    assert.notEqual(
+      (await client.call('navigate_page', { pageId: id, type: 'forward' })).isError,
+      true,
+    );
+    assert.equal(browser.navAsks.length, 1);
+    const outside = await client.call('open_browser_page', {
+      url: pathToFileURL(os.homedir()).href,
+    });
+    assert.equal(outside.isError, true, 'files outside the roots are still refused');
   });
 
   test('navigate: url and history ask, reload does not', async () => {

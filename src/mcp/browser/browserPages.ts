@@ -13,6 +13,8 @@ interface OwnedPage {
 interface SessionGrants {
   /** Hosts the user allowed for this session ("Allow for This Session"). */
   hosts: Set<string>;
+  /** Every navigation allowed for this session ("Allow All Sites for This Session", #269). */
+  allHosts: boolean;
   /** JavaScript allowed for this session. */
   javaScript: boolean;
 }
@@ -98,6 +100,14 @@ export class BrowserPages {
     this.sessionGrants(sessionId).hosts.add(host);
   }
 
+  allHostsAllowed(sessionId: string): boolean {
+    return this.grants.get(sessionId)?.allHosts ?? false;
+  }
+
+  allowAllHosts(sessionId: string): void {
+    this.sessionGrants(sessionId).allHosts = true;
+  }
+
   javaScriptAllowed(sessionId: string): boolean {
     return this.grants.get(sessionId)?.javaScript ?? false;
   }
@@ -109,7 +119,7 @@ export class BrowserPages {
   private sessionGrants(sessionId: string): SessionGrants {
     let g = this.grants.get(sessionId);
     if (!g) {
-      g = { hosts: new Set(), javaScript: false };
+      g = { hosts: new Set(), allHosts: false, javaScript: false };
       this.grants.set(sessionId, g);
     }
     return g;

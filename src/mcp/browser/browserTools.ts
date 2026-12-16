@@ -16,6 +16,7 @@ import { json, toolError } from '../toolResults';
 import {
   type BrowserBinding,
   type BrowserPart,
+  ALL_HOSTS,
   type GrantChoice,
   type NavigationRequest,
   type VscodeBrowserTool,
@@ -158,14 +159,22 @@ export function codeProblem(code: string): string | undefined {
   return undefined;
 }
 
-/** Whether `host` (`localhost:3000`) is in the allowed list: an entry with a port matches it exactly, one without any port. */
+/**
+ * Whether `host` (`localhost:3000`) is in the allowed list: an entry with a port matches it exactly, one without any
+ * port, and {@link ALL_HOSTS} every host (#269).
+ */
 export function hostInList(list: readonly string[], host: string): boolean {
   const h = host.toLowerCase();
   const name = h.replace(/:\d+$/, '');
   return list.some((entry) => {
     const e = entry.trim().toLowerCase();
-    return e !== '' && (e === h || e === name);
+    return e !== '' && (e === ALL_HOSTS || e === h || e === name);
   });
+}
+
+/** Whether the list allows every navigation, also `file:` URLs and back/forward (#269). */
+export function allHostsInList(list: readonly string[]): boolean {
+  return list.some((entry) => entry.trim() === ALL_HOSTS);
 }
 
 /** A URL an agent may open: http(s), or a `file:` URL inside the session's folders. */
@@ -309,8 +318,9 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     target?: { url: string; host?: string | undefined },
   ): Promise<string | undefined> => {
     const host = target?.host;
-    if (host && (pages.hostAllowed(sessionId, host) || hostInList(port.allowedHosts(), host)))
-      return undefined;
+    const allowed = port.allowedHosts();
+    if (pages.allHostsAllowed(sessionId) || allHostsInList(allowed)) return undefined;
+    if (host && (pages.hostAllowed(sessionId, host) || hostInList(allowed, host))) return undefined;
     const choice: GrantChoice = await port.confirmNavigation({
       session: port.sessionTitle(sessionId),
       kind,
@@ -321,6 +331,8 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     if (!live(sessionId)) return ENDED;
     if (host && choice === 'session') pages.allowHost(sessionId, host);
     if (host && choice === 'always') await port.allowHostAlways(host);
+    if (choice === 'sessionAll') pages.allowAllHosts(sessionId);
+    if (choice === 'alwaysAll') await port.allowHostAlways(ALL_HOSTS);
     return undefined;
   };
 
@@ -376,7 +388,7 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       description:
         "Opens a page in VS Code's integrated browser (a tab the user can watch) and returns its page id, title, " +
         'recent console messages and an accessibility snapshot with element refs. The user is asked first unless ' +
-        "they allowed the host. Only http, https and file URLs; files only inside this session's folders. Use " +
+        "they allowed the host or all sites. Only http, https and file URLs; files only inside this session's folders. Use " +
         'read_page, screenshot_page and the interaction tools with the page id.',
       inputSchema: z.object({
         url: z
@@ -504,8 +516,8 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
     {
       title: 'Navigate page',
       description:
-        'Goes to a URL, back, forward or reloads a page. Going to a URL, back or forward asks the user first ' +
-        'unless they allowed the host (back and forward always ask).',
+        'Goes to a URL, back, forward or reloads a page. Going to a URL asks the user first unless they allowed ' +
+        'the host or all sites; back and forward ask unless they allowed all sites.',
       inputSchema: z.object({
         pageId: pageIdArg,
         type: z.enum(['url', 'back', 'forward', 'reload']).optional().describe('Default url.'),

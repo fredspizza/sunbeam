@@ -67,6 +67,14 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Browser prompt: allow all sites (overview §8; #269)
+
+- The navigation prompt adds **Allow All Sites for This Session** and **Always Allow All Sites** (user decision).
+  "Always" writes `*` to `sunbeam.browser.allowedHosts`; `*` there also matches every host in `hostInList`.
+- An all-sites grant covers everything the prompt gates: http/https, `file:` URLs (still only inside the session's
+  roots) and back/forward (user decision). `run_playwright_code` grants are unchanged.
+- Tests: unit `browserMcp.test.ts` (`*` matching, session and always grants across sessions, files and history).
+
 ### 2026-12-16 — Browser tools via VS Code's integrated browser (overview §4, §8; chat spec §2; #71)
 
 - Verified 2026-12-16 on VS Code 1.151.0: VS Code's agent browser tools are listed in `vscode.lm.tools` and an
@@ -767,7 +775,8 @@ integrated browser through the built-in MCP server; the Playwright fallback is #
   temporary sessions therefore lose their pages at the end of each turn; the next turn opens them again.
 - **Prompts** (`Prompter.choose`, modal): open and navigate (URL, back, forward) ask unless the host is allowed for
   the session or in `sunbeam.browser.allowedHosts` (an entry without a port matches any port; Always Allow adds
-  `host:port`). Reload and navigation caused by clicks are not checked (user decision). `run_playwright_code` shows
+  `host:port`), or all sites are allowed (Allow All Sites for This Session, or `*` from Always Allow All Sites;
+  #269). Reload and navigation caused by clicks are not checked (user decision). `run_playwright_code` shows
   all of the code with a warning that page code can reach beyond the page; longer code (over 3,000 characters) is a
   tool error, and so is code naming `context`, `browser`, `goto`, `goBack`, `goForward`, `newPage`, `opener`,
   `waitForEvent` or `expose*`, or using `eval`, `Function(` or string property names (a speed bump, not a sandbox:

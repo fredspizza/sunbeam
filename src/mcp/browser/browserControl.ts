@@ -30,8 +30,14 @@ export type VscodeBrowserTool = (typeof VSCODE_BROWSER_TOOLS)[number];
 export type BrowserPart =
   { kind: 'text'; text: string } | { kind: 'image'; mimeType: string; data: Uint8Array };
 
-/** The user's answer to a navigation or JavaScript prompt; `deny` also when the prompt was dismissed. */
-export type GrantChoice = 'once' | 'session' | 'always' | 'deny';
+/**
+ * The user's answer to a navigation or JavaScript prompt; `deny` also when the prompt was dismissed. `sessionAll` and
+ * `alwaysAll` (navigation only, #269) cover every URL, not just the request's host.
+ */
+export type GrantChoice = 'once' | 'session' | 'always' | 'sessionAll' | 'alwaysAll' | 'deny';
+
+/** The `sunbeam.browser.allowedHosts` entry that allows every navigation (#269). */
+export const ALL_HOSTS = '*';
 
 /** A navigation Sunbeam asks about. */
 export interface NavigationRequest {
@@ -49,7 +55,10 @@ export interface BrowserPort {
   invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]>;
   /** The session's title for prompts (its id when unknown). */
   sessionTitle(sessionId: string): string;
-  /** Asks before a navigation. `session` and `always` are offered only when `host` is known. */
+  /**
+   * Asks before a navigation. `session` and `always` are offered only when `host` is known; `sessionAll` and
+   * `alwaysAll` always.
+   */
   confirmNavigation(request: NavigationRequest): Promise<GrantChoice>;
   /** Asks before `run_playwright_code` runs `code` in a page. */
   confirmJavaScript(request: {
@@ -59,7 +68,7 @@ export interface BrowserPort {
   }): Promise<GrantChoice>;
   /** `sunbeam.browser.allowedHosts`. */
   allowedHosts(): readonly string[];
-  /** Adds a host to `sunbeam.browser.allowedHosts` (user settings). */
+  /** Adds a host, or {@link ALL_HOSTS}, to `sunbeam.browser.allowedHosts` (user settings). */
   allowHostAlways(host: string): Promise<void>;
   /** `sunbeam.browser.allowJavaScript`. */
   javaScriptAllowed(): boolean;

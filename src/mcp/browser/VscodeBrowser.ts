@@ -39,6 +39,8 @@ export interface VscodeBrowserDeps {
 
 const ALLOW_ONCE = 'Allow Once';
 const ALLOW_SESSION = 'Allow for This Session';
+const ALLOW_ALL_SESSION = 'Allow All Sites for This Session';
+const ALLOW_ALL_ALWAYS = 'Always Allow All Sites';
 const DENY = 'Deny';
 
 export class VscodeBrowser implements BrowserPort {
@@ -163,13 +165,22 @@ export class VscodeBrowser implements BrowserPort {
         ? `go ${r.kind} in a browser page`
         : `${r.kind === 'open' ? 'open' : 'go to'} ${r.url ?? 'a page'} in the browser`;
     const always = r.host ? `Always Allow ${r.host}` : undefined;
-    const actions = r.host ? [ALLOW_ONCE, ALLOW_SESSION, always ?? '', DENY] : [ALLOW_ONCE, DENY];
+    const actions = [
+      ALLOW_ONCE,
+      ...(r.host ? [ALLOW_SESSION, always ?? ''] : []),
+      ALLOW_ALL_SESSION,
+      ALLOW_ALL_ALWAYS,
+      DENY,
+    ];
     const detail =
       "Sunbeam asks before an agent opens or navigates a page in VS Code's integrated browser." +
-      (r.host ? ` "${ALLOW_SESSION}" and "Always Allow" cover every page on ${r.host}.` : '');
+      (r.host ? ` "${ALLOW_SESSION}" and "Always Allow" cover every page on ${r.host}.` : '') +
+      ` "All Sites" covers every page, local files in the session's folders and back and forward.`;
     const choice = await this.d
       .prompter()
       .choose(`"${r.session}" wants to ${what}.`, detail, actions);
+    if (choice === ALLOW_ALL_SESSION) return 'sessionAll';
+    if (choice === ALLOW_ALL_ALWAYS) return 'alwaysAll';
     return grant(choice, always);
   }
 
