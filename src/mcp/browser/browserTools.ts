@@ -218,7 +218,10 @@ export function registerBrowserTools(server: McpServer, b: BrowserBinding): void
       const r = await call('open_browser_page', { url: target.url, forceNew: true });
       if ('error' in r) return toolError(r.error);
       const pageId = pageIdOf(r.parts);
-      if (pageId) pages.own(sessionId, pageId, true);
+      if (pageId) {
+        pages.own(sessionId, pageId, true);
+        await port.keepOpen(pageId);
+      }
       return content(r.parts);
     },
   );

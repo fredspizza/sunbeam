@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import { type SessionStore } from '../../model/SessionStore';
 import { type PromptAttachment } from '../../model/types';
 import { type Logger, errorMessage } from '../../util/logger';
+import { type Prompter } from '../../views/Prompter';
 import { sessionTitle } from '../../views/sessionPresentation';
 import { browserPageContext, consoleErrorsOf, CONSOLE_ERRORS_CODE } from './browserAttach';
 import { type BrowserPages } from './browserPages';
@@ -17,6 +18,8 @@ export interface BrowserCommandsDeps {
   browser: VscodeBrowser;
   pages: BrowserPages;
   store: Pick<SessionStore, 'topLevel' | 'getSession'>;
+  /** The session and page QuickPicks (tests script them). */
+  prompter: () => Prompter;
   /** `sunbeam.mcp.browser` in a trusted workspace. */
   enabled: () => boolean;
   logger: Logger;
@@ -56,11 +59,11 @@ export class BrowserCommands {
         void vscode.window.showInformationMessage('No connected session to share the page with.');
         return;
       }
-      const picked = await vscode.window.showQuickPick(
-        sessions.map((s) => ({ label: sessionTitle(s), description: s.record.cwd, id: s.id })),
+      const picked = await this.d.prompter().pick(
+        sessions.map((s) => ({ label: sessionTitle(s), description: s.record.cwd, value: s.id })),
         { title: `Share "${page.title || page.url}" with…` },
       );
-      target = picked?.id;
+      target = typeof picked?.value === 'string' ? picked.value : undefined;
     }
     if (!target) return;
     this.d.pages.own(target, page.pageId, false);
@@ -130,18 +133,18 @@ export class BrowserCommands {
       void vscode.window.showInformationMessage(NO_PAGES_MESSAGE);
       return undefined;
     }
-    const picked = await vscode.window.showQuickPick(
+    const picked = await this.d.prompter().pick(
       listed.map((page) => {
         const owner = this.d.pages.ownerOf(page.pageId);
         return {
           label: page.title || page.url,
           description: page.url,
           ...(owner ? { detail: `Used by "${this.d.browser.sessionTitle(owner)}"` } : {}),
-          page,
+          value: page.pageId,
         };
       }),
-      { title, matchOnDescription: true },
+      { title },
     );
-    return picked?.page;
+    return listed.find((p) => p.pageId === picked?.value);
   }
 }

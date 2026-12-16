@@ -106,6 +106,11 @@ class FakeBrowser implements BrowserPort {
     this.javaScript = true;
     return Promise.resolve();
   }
+  kept: string[] = [];
+  keepOpen(pageId: string): Promise<void> {
+    this.kept.push(pageId);
+    return Promise.resolve();
+  }
   closePage(pageId: string): Promise<void> {
     this.closed.push(pageId);
     this.open.delete(pageId);
@@ -247,6 +252,7 @@ suite('built-in MCP (#71): browser tools', function () {
       input: { url: 'http://localhost:3000/', forceNew: true },
     });
     assert.equal(pages.owns('s1', id), true);
+    assert.deepEqual(browser.kept, [id], 'its tab is pinned');
   });
 
   test('navigation choices: once asks again, session and always do not; deny is a tool error', async () => {

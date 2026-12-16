@@ -118,6 +118,10 @@ export interface SunbeamApi {
   ideActions: IdeActions;
   /** #212: harness probes (tests run them; automatic probing is off in test mode). */
   harnessProbes: HarnessProbes;
+  /** #71: `@browser` attachments and Share Browser Page with Session. */
+  browserCommands: BrowserCommands;
+  /** #71: which browser pages belong to which session. */
+  browserPages: BrowserPages;
   /** Replaces the QuickPick/InputBox/confirm prompts used by panel commands (tests). */
   setPrompter(prompter: Prompter): void;
   worktrees: WorktreeService;
@@ -272,6 +276,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   });
   const browserCommands = new BrowserCommands({
     browser: vscodeBrowser,
+    prompter: () => prompter,
     pages: browserPages,
     store,
     enabled: () => vscode.workspace.isTrusted && settings().get<boolean>('mcp.browser', true),
@@ -862,6 +867,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   registerDevCommands(context, sessions, () => selection.sessionId, log);
 
   return {
+    browserCommands,
+    browserPages,
     registry,
     connections: manager,
     store,

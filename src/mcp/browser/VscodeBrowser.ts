@@ -22,6 +22,11 @@ import {
 
 /** How long one VS Code browser tool call may take (`run_playwright_code` answers with a deferred id sooner). */
 const CALL_TIMEOUT_MS = 120_000;
+/**
+ * How long opening a page may take. VS Code 1.151 sometimes never answers an open (seen while its window was in
+ * the background), so the agent gets an error instead of a call that hangs.
+ */
+const OPEN_TIMEOUT_MS = 60_000;
 /** Code shown in the JavaScript prompt, at most. */
 const MAX_SHOWN_CODE = 3000;
 
@@ -66,9 +71,12 @@ export class VscodeBrowser implements BrowserPort {
 
   async invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]> {
     const cts = new vscode.CancellationTokenSource();
+    const limit = tool === 'open_browser_page' ? OPEN_TIMEOUT_MS : CALL_TIMEOUT_MS;
+    const state = { timedOut: false };
     const timer = setTimeout(() => {
+      state.timedOut = true;
       cts.cancel();
-    }, CALL_TIMEOUT_MS);
+    }, limit);
     try {
       const result = await vscode.lm.invokeTool(
         tool,
@@ -86,9 +94,32 @@ export class VscodeBrowser implements BrowserPort {
         }
         return [];
       });
+    } catch (err) {
+      if (!state.timedOut) throw err;
+      throw new Error(
+        `The integrated browser did not answer within ${limit / 1000} seconds. If the VS Code window is minimized ` +
+          'or hidden, bring it to the front and try again.',
+        { cause: err },
+      );
     } finally {
       clearTimeout(timer);
       cts.dispose();
+    }
+  }
+
+  async keepOpen(pageId: string): Promise<void> {
+    try {
+      // Opening the page's editor again, not as a preview, pins its tab; the keyboard focus stays where it is.
+      await vscode.commands.executeCommand(
+        'vscode.open',
+        vscode.Uri.parse(`vscode-browser:/${pageId}`),
+        {
+          preview: false,
+          preserveFocus: true,
+        },
+      );
+    } catch (err) {
+      this.d.logger.debug(`Browser page ${pageId} not pinned: ${errorMessage(err)}`);
     }
   }
 

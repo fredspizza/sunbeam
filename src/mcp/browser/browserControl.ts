@@ -65,6 +65,11 @@ export interface BrowserPort {
   javaScriptAllowed(): boolean;
   /** Sets `sunbeam.browser.allowJavaScript` (user settings). */
   allowJavaScriptAlways(): Promise<void>;
+  /**
+   * Keeps a page's tab open: VS Code opens a second page as a preview tab, which the next opened editor replaces
+   * (closing the page). Never throws.
+   */
+  keepOpen(pageId: string): Promise<void>;
   /** Closes a page's tab (the session that opened it ended); never throws. */
   closePage(pageId: string): Promise<void>;
   /** Shows a screenshot in the session's chat as an image file card (#187); false when that failed. */
