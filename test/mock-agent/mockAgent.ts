@@ -456,12 +456,18 @@ function v2Capabilities(): Json {
 }
 
 interface ToolResult {
-  content?: { type: string; text?: string }[];
+  content?: { type: string; text?: string; data?: string; mimeType?: string }[];
   isError?: boolean;
 }
 
 function describeToolResult(transport: string, result: ToolResult | undefined): string {
-  let text = result?.content?.find((c) => c.type === 'text')?.text ?? '';
+  const image = result?.content?.find((c) => c.type === 'image');
+  // #71: an image result (a browser screenshot) is described by its type and size.
+  let text =
+    result?.content?.find((c) => c.type === 'text')?.text ??
+    (image
+      ? `[image ${image.mimeType ?? '?'} ${Buffer.from(image.data ?? '', 'base64').length} bytes]`
+      : '');
   try {
     text = JSON.stringify(JSON.parse(text));
   } catch {

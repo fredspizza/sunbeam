@@ -172,6 +172,10 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   resource link content blocks
   (only if the agent's prompt capabilities allow embedded context/resource links; otherwise plain
   path text).
+- `@browser` (#71): when the browser tools work (overview §8), the `@` QuickPick starts with **Browser page…**: a
+  QuickPick of the pages VS Code's integrated browser shares with agents, then the page's screenshot (an image chip)
+  and a text attachment with its title, URL and console errors (newest 20, from Playwright's
+  `page.consoleMessages()`), plus its page id when the page belongs to this session.
 - Images (#59): a pasted image (`Cmd/Ctrl+V`) or an image dropped onto the composer becomes a removable chip with a
   thumbnail and is sent as an ACP `image` block. Only when the agent advertises `image` (v1
   `promptCapabilities.image`, v2 `session.prompt.image`); otherwise the image is refused with a notice under the

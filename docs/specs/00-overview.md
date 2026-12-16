@@ -132,8 +132,8 @@ extension.ts
  ├─ chat/          ChatPanelManager (WebviewPanel per session), serializer, webview app; prompt editor tab (#97)
  ├─ prompts/       Prompt Library (#131): built-ins, user library (synced), repository prompts, variables
  ├─ mcp/           MCP servers passed on session setup (#66): settings, `.mcp.json`, resolution, filtering;
- │                 built-in Sunbeam MCP server (ide/ and ui/ tools, loopback HTTP host, stdio bridge
- │                 `dist/mcpBridge.js`)
+ │                 built-in Sunbeam MCP server (ide/, ui/, config/, delegation/ and browser/ tools, loopback
+ │                 HTTP host, stdio bridge `dist/mcpBridge.js`)
  ├─ links/         LinkService: openBranchGraph, openFileDiff, openAllChanges, openFile, reveal…
  └─ attention/     badge, status bar item, notifications
 ```
@@ -665,7 +665,11 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   navigation, and `send_file` to show files to the user as chat file cards; #158, #187), `mcp.configuration`
   (default `true`: tools on the same server to list and change `mcpServers` in user or workspace settings, and
   harnesses and their start presets in user settings; #158), `mcp.delegation` (default
-  `true`: delegation tools on the same server; delegates never get them; #29), `delegation.waitSeconds` (default 45),
+  `true`: delegation tools on the same server; delegates never get them; #29), `mcp.browser` (default `true`: browser
+  tools on the same server, through VS Code's integrated browser, only when VS Code offers every one of its browser
+  tools; #71), `browser.allowedHosts` (application scope, default `[]`: hosts agents may open without asking; an entry
+  without a port matches any port) and `browser.allowJavaScript` (application scope, default `false`: Playwright code
+  runs without asking; #71), `delegation.waitSeconds` (default 45),
   `delegation.lifetime` (`turn` (default) | `caller`), `delegation.maxRunning` (default 0: no limit),
   `delegation.turnTimeoutMinutes` (default 0: none), `registryUrl`, `experimental.protocolV2`, `reconnectOnStartup`,
   `reconnectConcurrency` (default 3), `transcript.cacheItems` (default 500), `transcript.maxTerminalOutput` (default 1
@@ -689,6 +693,21 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   secret-looking literals (in MCP servers and harness launches they must be `${env:NAME}` templates; presets are sent
   as stored, so they take neither secrets nor templates), write harnesses and presets to user settings only (VS Code
   does not merge the list across scopes), and write nothing when the entry changed while the user was asked.
+  Its browser tools (#71) pass calls to VS Code's integrated-browser agent tools (`vscode.lm.invokeTool`; VS Code
+  asks nothing when an extension calls them), so Sunbeam supplies the checks: a session acts only on pages it opened
+  or the user shared with it (Share Browser Page with Session); every `open_browser_page` and every `navigate_page`
+  to a URL, back or forward asks first (Allow Once / Allow for This Session / Always Allow `<host>` / Deny; back and
+  forward only once or deny), unless the host is allowed for the session or in `browser.allowedHosts` (navigation a
+  click, form or redirect causes is not checked); `run_playwright_code` shows all of the code (at most 3,000
+  characters; code naming `context`, `browser`, `goto`, `newPage` and the like, or building property names from
+  strings, is refused) with a warning that page code may still reach the browser's other pages, and asks (Run Once /
+  Allow for This Session / Always Allow / Deny) unless allowed; a `deferredResultId` is accepted only from the session
+  and page that started the run. Only http, https and `file:` URLs inside the session's roots open, and dialog file
+  uploads come only from the roots; in a remote window neither `file:` URLs nor uploads are allowed (the browser runs
+  locally, the roots on the remote machine). The grant settings are read from user settings only. Each agent-opened
+  page is pinned (VS Code opens it as a preview tab another page would replace) and closes when its session's agent
+  process ends or the window closes; a page that finishes opening after its session ended is closed, and grants
+  answered after the end are dropped; shared pages stay open. Screenshots also show in the chat as inline image cards.
   Tool groups are read at every MCP request, so turning one off takes effect at the agent's next call.
 
 ## 9. Phase plan

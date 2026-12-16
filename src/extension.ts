@@ -20,6 +20,9 @@ import { resolveStartOptions } from './harness/startOptions';
 import { DEFAULT_AGENT_INSTRUCTIONS, resolveAgentInstructions } from './harness/agentInstructions';
 import { McpServerSettings } from './mcp/McpServerSettings';
 import { BuiltinMcpHost } from './mcp/BuiltinMcpHost';
+import { BrowserPages } from './mcp/browser/browserPages';
+import { VscodeBrowser } from './mcp/browser/VscodeBrowser';
+import { BrowserCommands } from './mcp/browser/browserCommands';
 import { type UiControlPort } from './mcp/ui/uiControl';
 import { type DelegationPort } from './mcp/delegation/delegationControl';
 import { CapAllowances } from './mcp/delegation/capAllowances';
@@ -115,6 +118,10 @@ export interface SunbeamApi {
   ideActions: IdeActions;
   /** #212: harness probes (tests run them; automatic probing is off in test mode). */
   harnessProbes: HarnessProbes;
+  /** #71: `@browser` attachments and Share Browser Page with Session. */
+  browserCommands: BrowserCommands;
+  /** #71: which browser pages belong to which session. */
+  browserPages: BrowserPages;
   /** Replaces the QuickPick/InputBox/confirm prompts used by panel commands (tests). */
   setPrompter(prompter: Prompter): void;
   worktrees: WorktreeService;
@@ -256,6 +263,29 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     /** #178: the Sessions panel's replacement for a refused `/clear` (the panel exists only later). */
     startInPlaceOf?: SessionsPanel['startInPlaceOf'];
   } = {};
+  // #71: VS Code's integrated browser for every agent; one page registry for all sessions.
+  const browserPages = new BrowserPages();
+  const vscodeBrowser = new VscodeBrowser({
+    store,
+    prompter: () => prompter,
+    logger: log,
+  });
+  // Pages agents opened would outlive a window reload with no session to own them: close them (best effort,
+  // VS Code may already be tearing the window down).
+  context.subscriptions.push({
+    dispose: () => {
+      for (const pageId of browserPages.allOpened()) void vscodeBrowser.closePage(pageId);
+    },
+  });
+  const browserCommands = new BrowserCommands({
+    browser: vscodeBrowser,
+    prompter: () => prompter,
+    pages: browserPages,
+    store,
+    enabled: () => vscode.workspace.isTrusted && settings().get<boolean>('mcp.browser', true),
+    logger: log,
+  });
+  context.subscriptions.push(browserCommands.register());
   const builtinMcp = new BuiltinMcpHost({
     groups: () => {
       const trusted = vscode.workspace.isTrusted;
@@ -264,12 +294,18 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         uiControl: trusted && settings().get<boolean>('mcp.uiControl', true),
         configuration: trusted && settings().get<boolean>('mcp.configuration', true),
         delegation: trusted && settings().get<boolean>('mcp.delegation', true),
+        browser: trusted && settings().get<boolean>('mcp.browser', true),
       };
     },
     source: ideContext,
     ui: () => late.uiControl,
     config: new VscodeConfigControl({ registry, prompter: () => prompter }),
     delegation: () => late.delegation,
+    browser: {
+      port: vscodeBrowser,
+      pages: browserPages,
+      available: () => vscodeBrowser.available(),
+    },
     delegationWaitMs: () =>
       Math.max(1, settings().get<number>('delegation.waitSeconds', 45)) * 1000,
     loopback,
@@ -512,6 +548,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
     editPrompt: (id, text): Promise<void> => promptEditors.openEditor(id, text),
     dictate: (): Promise<void> => dictation.start(),
+    browserUsable: () => browserCommands.usable(),
+    browserAttachments: (id) => browserCommands.attachments(id),
     review: (id): Promise<void> => review.run(id, 'branch'),
     reviewCommittee: (id): Promise<void> => review.runCommittee(id),
     committeeButton: (id) => {
@@ -832,6 +870,8 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   registerDevCommands(context, sessions, () => selection.sessionId, log);
 
   return {
+    browserCommands,
+    browserPages,
     registry,
     connections: manager,
     store,

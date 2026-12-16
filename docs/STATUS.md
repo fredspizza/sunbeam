@@ -67,6 +67,17 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Browser tools via VS Code's integrated browser (overview §4, §8; chat spec §2; #71)
+
+- Verified 2026-12-16 on VS Code 1.151.0: VS Code's agent browser tools are listed in `vscode.lm.tools` and an
+  extension can call them with `vscode.lm.invokeTool` (no proposed API, no Copilot). The IDs are snake_case
+  (`open_browser_page`, `read_page`, `screenshot_page`, `navigate_page`, `click_element`, `type_in_page`,
+  `hover_element`, `drag_element`, `handle_dialog`, `run_playwright_code`, `list_browser_pages`); the camelCase names
+  in VS Code's docs are reference names. They are internal: no confirmation for extension calls, and they may change.
+- §8: new settings `sunbeam.mcp.browser` (default on), `sunbeam.browser.allowedHosts` and
+  `sunbeam.browser.allowJavaScript` (application scope; read from user settings only). Security rules for the browser
+  tools added. §4: the `mcp/` line lists the tool groups. Chat spec §2: `@browser` in the `@` QuickPick.
+
 ### 2026-12-15 — Speed in the header and row; prompt suggestions (overview §3.1, §3.3, §6.1, §6.3; chat spec §2; #88)
 
 - Verified 2026-12-15: `@agentclientprotocol/codex-acp` 2.16.0 exposes speed as `fast-mode` (select `off` / `fast` /
@@ -662,6 +673,71 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #71 — Browser access for agents through VS Code's integrated browser ✅
+
+Branch: `feat/71-browser`. Decision and requirements (user, 2026-12-16) recorded in #71: Option B, VS Code's own
+integrated browser through the built-in MCP server; the Playwright fallback is #261.
+
+- **Tools** (`src/mcp/browser/`): a `browser` group on the built-in `sunbeam` server with VS Code's tool names and
+  inputs but Sunbeam's own schemas (`browserTools.ts`), passed to VS Code through `VscodeBrowser` (`vscode.lm.invokeTool`;
+  text and image parts back as MCP text and image content). Attached only when `sunbeam.mcp.browser` is on, the
+  workspace is trusted and every VS Code tool is listed (checked at each setup and MCP request; a change is logged once).
+- **Pages** (`BrowserPages`, one registry for the window): a session acts only on pages it opened or the user shared
+  with it; another session's page id is a tool error. `open_browser_page` always passes `forceNew: true` and requires
+  a URL, so VS Code never reuses another session's page or asks the user to share one. `list_browser_pages` returns
+  only the session's pages and forgets the ones VS Code no longer lists (tab closed). When the session's agent process
+  ends, the pages it opened close (Playwright `page.close()` through `run_playwright_code`; VS Code then reports the
+  page as gone); shared pages stay open. Delegates whose process stops between turns (`delegation.lifetime: turn`) and
+  temporary sessions therefore lose their pages at the end of each turn; the next turn opens them again.
+- **Prompts** (`Prompter.choose`, modal): open and navigate (URL, back, forward) ask unless the host is allowed for
+  the session or in `sunbeam.browser.allowedHosts` (an entry without a port matches any port; Always Allow adds
+  `host:port`). Reload and navigation caused by clicks are not checked (user decision). `run_playwright_code` shows
+  all of the code with a warning that page code can reach beyond the page; longer code (over 3,000 characters) is a
+  tool error, and so is code naming `context`, `browser`, `goto`, `goBack`, `goForward`, `newPage`, `opener`,
+  `waitForEvent` or `expose*`, or using `eval`, `Function(` or string property names (a speed bump, not a sandbox:
+  Playwright's `page` reaches every page of the integrated browser). A `deferredResultId` continuation does not ask
+  again, but only ids the session's own run returned for that page are accepted. Cancel denies.
+- **Paths:** only http, https and `file:` URLs, files only inside the session's roots (symlinks resolved);
+  `handle_dialog` uploads only from the roots. In a remote window (`vscode.env.remoteName` set) `file:` URLs and
+  uploads are refused: Sunbeam checks the roots on the remote machine, the browser opens files on the local one.
+- **Session end:** the host marks the binding ended when the agent disconnects; a call still waiting then gets a
+  tool error, a page that finishes opening is closed, and a session or Always grant answered after the end is not
+  kept. Pages agents opened are also closed when the extension deactivates (window reload or close; best effort).
+- **VS Code's answers:** its browser tools report failures as ordinary results (the error flag does not reach
+  extensions), so a single text part starting with one of its known error texts (`Code execution failed:`, `No browser
+  page found`, …) becomes a tool error; a page is forgotten only when the error names the page the call was about.
+  Calls race their timeout: VS Code does not always end a cancelled call, so Sunbeam stops waiting, and a page that
+  opens after its call timed out is closed. `list_browser_pages` reads lines from the end (titles and URLs may hold
+  parentheses) and forgets pages only when the answer parsed or says there are none.
+- **Chat:** each screenshot is also shown in the transcript as an inline image card with a preview (`addSentFiles`
+  with an ACP `image` block, #187); no file is written. `@browser` screenshots go through the webview's image
+  preparation and the host's size and type checks, like dropped images. "Always Allow" host writes run one at a time.
+- **User side** (`browserCommands.ts`): `@browser` is the first entry of the composer's `@` QuickPick when the tools
+  work; it attaches the page's screenshot and a text block with title, URL and console errors (Playwright
+  `page.consoleMessages()`, newest 20 errors; VS Code's own "Recent events" are reported once and then dropped, so
+  they are not used). **Sunbeam: Share Browser Page with Session** gives one of the pages VS Code shares with agents
+  to a session (QuickPick of pages, then of connected sessions).
+- **Deviations found while building:**
+  - VS Code opens a second browser page as a **preview tab**, and the next opened editor replaces it, closing the
+    page under the session. Sunbeam pins every agent-opened page by opening `vscode-browser:/<pageId>` again with
+    `preview: false, preserveFocus: true`; the page becomes the visible tab of its group, the keyboard focus stays.
+  - `open_browser_page` without a URL (VS Code's share picker) works only from a Copilot chat request; from an
+    extension it answers at once that the user declined. So the share command lists the pages the user already
+    shared with VS Code's **Share with Agent** toolbar button (there is no command for it).
+  - `open_browser_page` sometimes never answered (2 of about 12 probe runs, both while the new window was in the
+    background); opens now give up after 60 s with an error asking to bring the window to the front. Other calls have a
+    120 s limit.
+- **Tests:** unit `browserMcp.test.ts` (parsing, host matching, URL checks, ownership, every prompt choice, deferred
+  code runs, uploads, host attachment rules, `@browser` text); integration `mcpBrowser.test.ts` against VS Code's real
+  integrated browser via the mock agent (`callSunbeamToolFromPrompt`; image results are echoed as `[image <mime>
+  <bytes>]`): open/read/screenshot/click/code with prompts, deny, cross-session refusal, Always Allow, `@browser`,
+  share, pages closing with the session, the setting off. The suite skips itself when VS Code has no browser tools.
+- **Not checked:** remote windows (SSH, WSL, containers; only the `file:`/upload refusal is unit-tested), VS Code's
+  agent network filter settings, and how real agents (Claude Agent, Codex, Antigravity) present the image results;
+  see #9 for the manual run.
+- **Review (2026-12-16):** a three-reviewer committee (Claude Agent, Antigravity, Codex) found 16 issues; all are
+  fixed as described above. #262 (screenshot file cleanup) is moot because screenshots are no longer files.
 
 ## #133 — Prompt Library: small follow-ups from the #131 review ✅
 
