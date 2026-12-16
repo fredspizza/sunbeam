@@ -681,25 +681,35 @@ Branch: `fix/145-image-followups`. Decisions (user, 2026-12-16) recorded in #145
 - **Opening an image (security):** inline images used to be written to a fixed `<tmpdir>/sunbeam-images/<hash>.<ext>`
   with `writeFile`, which follows symlinks: on Linux another local user could pre-create the folder or plant
   symlinks. `openImage` now goes through `writeChatImage` (`src/chat/fileCards.ts`), which uses `writeEmbedded` from
-  #187: an owner-only `mkdtemp` folder per window, files created with `wx`, removed on shutdown.
-- **Paste with text and an image (decision: option b):** a clipboard with `text/plain` or `text/html` pastes the text
-  only (`clipboardHasText`). `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches the clipboard's images instead
-  (`isImagePasteKey`). Verified in VS Code 1.151's webview host (`pre/index.html`): on Electron it cancels every
-  Ctrl/Cmd(+Shift)+V keydown and dispatches a paste only for keys bound to Paste, so this shortcut never fires a
-  `paste` event. The composer therefore reads the images with `navigator.clipboard.read()`; the webview iframe is
-  granted `clipboard-read`. With no image on the clipboard it shows "The clipboard holds no image."
-- **Image-only prompt to an agent without image support (decision: notice + back to the composer):** `prompt` and
-  `steer` send nothing when the text is empty and every attachment was a skipped image (`nothingToSend`): the
-  "not sent" notice shows and the prompt goes back as the restored draft (`SessionStore.restoreDraft`, merged like
-  `restoreQueue`). `prompt` returns stop reason `cancelled` without starting a turn. The composer then drops the
-  images it cannot put back with its usual notice.
-- **Tests:** unit `fileCards.test.ts` (private folder, owner-only, same image reused, invalid input refused),
-  `images.test.ts` (text detection, shortcut per platform), `sessionService.test.ts` (prompt and steer send nothing,
-  notice, restored draft); integration `chatImages.test.ts` (text + image paste attaches nothing; `testPaste` takes
-  optional text).
-- **Not verified by eye:** `Shift+Cmd/Ctrl+V` with a real clipboard in a VS Code window. Integration tests can't put
-  an image on the system clipboard, so `clipboardImages` is untested; whether Electron grants `clipboard-read`
-  without a prompt needs a manual check.
+  #187: an owner-only `mkdtemp` folder per window, removed on shutdown. Review: `writeEmbedded` now writes to an
+  exclusive (`wx`) temp name and renames it into place, so opening the same content twice at once never shows a
+  half-written file (before, the second `EEXIST` returned the path mid-write; this also covers #187 file actions).
+- **Paste with text and an image (decision: option b):** a clipboard with non-empty `text/plain` pastes the text
+  only (`clipboardHasText`). `text/html` alone does not count (review): the composer's textarea cannot insert it,
+  and a browser's Copy Image puts the image with HTML only, so that paste still attaches the image.
+  `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches the clipboard's images instead (`isImagePasteKey`).
+- **The shortcut:** verified in VS Code 1.151's webview host (`pre/index.html`): on Electron it cancels every
+  Ctrl/Cmd(+Shift)+V keydown and dispatches a paste only for keys bound to Paste, so the shortcut fires no `paste`
+  event by itself. The composer sets a one-shot flag and runs `document.execCommand('paste')`, as the host does for
+  ordinary pastes; the `paste` handler then attaches `clipboardData.files` whatever text comes with them (a file
+  copied in Finder arrives as a file, which the async Clipboard API does not expose). With no image file there, or
+  when no `paste` event comes, it falls back to `navigator.clipboard.read()` for bitmaps (the webview iframe is
+  granted `clipboard-read`); with nothing found it shows "The clipboard holds no image." Review: a held key pastes
+  once (`e.repeat`), the keydown does not bubble on to VS Code's own shortcuts, and an agent without image support
+  shows "This agent does not accept images." without reading the clipboard. Test-mode `testKey` now sets only the
+  platform's modifier (Cmd on macOS, Ctrl elsewhere), like a real keyboard.
+- **Image-only prompt to an agent without image support:** `prompt` and `steer` send nothing when the text is empty
+  and every attachment was a skipped image (`nothingToSend`); the "not sent" notice says why, and `prompt` returns
+  stop reason `cancelled` without starting a turn. Decision (user, review): the prompt is not handed back to the
+  composer; its images could not be put back for this agent anyway, which only added a second notice.
+- **Tests:** unit `fileCards.test.ts` (private folder, owner-only, same image reused, invalid input refused,
+  concurrent writes complete with no temp files left), `images.test.ts` (text detection incl. HTML-only and blank
+  text, shortcut per platform), `sessionService.test.ts` (prompt and steer send nothing, one notice each, no draft);
+  integration `chatImages.test.ts` (text + image paste attaches nothing, HTML-only + image attaches; the shortcut on
+  an agent without image support shows the notice). `testPaste` takes clipboard data by MIME type.
+- **Not verified by eye:** `Shift+Cmd/Ctrl+V` with a real clipboard in a VS Code window (a screenshot, a file
+  copied in Finder): tests cannot put data on the system clipboard, so whether `execCommand('paste')` fires from the
+  composer and whether Electron grants `clipboard-read` without a prompt needs a manual check.
 
 ## #71 — Browser access for agents through VS Code's integrated browser ✅
 

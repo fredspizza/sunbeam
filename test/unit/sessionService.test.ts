@@ -826,7 +826,7 @@ suite('SessionService against the mock agent', function () {
     await r.service.cancel(s.id).catch(() => undefined);
   });
 
-  test('an image-only prompt or steer the agent cannot take sends nothing and goes back to the composer (#145)', async () => {
+  test('an image-only prompt or steer the agent cannot take sends nothing, with a notice (#145)', async () => {
     const image = {
       uri: '',
       name: 'image.png',
@@ -847,15 +847,18 @@ suite('SessionService against the mock agent', function () {
     assert.equal(r.store.getSession(session.id)!.promptInFlight, false, 'no turn started');
     assert.deepEqual(messages(r.store, session.id), [], 'nothing sent');
     assert.equal(notices(session.id), 1);
-    const draft = r.store.takeRestoredDraft(session.id);
-    assert.deepEqual(draft?.attachments, [image], 'back to the composer');
+    assert.equal(
+      r.store.takeRestoredDraft(session.id),
+      undefined,
+      'no draft: its images cannot come back',
+    );
 
     // Steering: the same, without a steer request.
     r.store.setPromptInFlight(session.id, true);
     await r.service.steer(session.id, '', [image]);
     assert.deepEqual(messages(r.store, session.id), [], 'nothing steered');
     assert.equal(notices(session.id), 2);
-    assert.deepEqual(r.store.takeRestoredDraft(session.id)?.attachments, [image]);
+    assert.equal(r.store.takeRestoredDraft(session.id), undefined);
     r.store.setPromptInFlight(session.id, false);
   });
 

@@ -25,10 +25,12 @@ export const NO_CLIPBOARD_IMAGE_NOTICE = 'The clipboard holds no image.';
 
 /**
  * Whether a paste carries text (#145): then it pastes the text only, even with images on the clipboard too (Office
- * apps, browsers and Finder put both). `isImagePasteKey` attaches the images instead.
+ * apps and Finder put both). `isImagePasteKey` attaches the images instead. Only non-empty `text/plain` counts:
+ * the composer's textarea inserts nothing else, and a browser's Copy Image puts the image with `text/html` alone
+ * (#145 review).
  */
-export function clipboardHasText(types: readonly string[]): boolean {
-  return types.includes('text/plain') || types.includes('text/html');
+export function clipboardHasText(data: Pick<DataTransfer, 'getData'>): boolean {
+  return data.getData('text/plain').trim() !== '';
 }
 
 /** Shift+Cmd+V (macOS) or Shift+Ctrl+V (elsewhere): paste the clipboard's images, not its text (#145). */

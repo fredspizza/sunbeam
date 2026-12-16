@@ -1461,13 +1461,30 @@ async function attachImages(images: { blob: Blob; name: string; uri?: string }[]
   }
 }
 
+/** Set by Shift+Cmd/Ctrl+V for the `paste` event its `execCommand('paste')` fires (#145). */
+let pasteAsImages = false;
+
+/** Whether the paste under way is Shift+Cmd/Ctrl+V's; clears the flag, so it holds for one paste only. */
+function takePasteAsImages(): boolean {
+  const asImages = pasteAsImages;
+  pasteAsImages = false;
+  return asImages;
+}
+
 // A pasted screenshot or copied image file becomes an attachment. A clipboard that also holds text (a table from
 // Excel, a file copied in Finder) pastes the text only (#145); Shift+Cmd/Ctrl+V attaches its images instead.
 input.addEventListener('paste', (e) => {
   const data = e.clipboardData;
-  if (!data || clipboardHasText(data.types)) return;
+  const asImages = takePasteAsImages();
+  if (asImages) e.preventDefault();
+  if (!data) return;
+  if (!asImages && clipboardHasText(data)) return;
   const files = imageFiles(data.files);
-  if (files.length === 0) return;
+  if (files.length === 0) {
+    // Shift+Cmd/Ctrl+V: no image file on the clipboard; a bitmap may still be readable.
+    if (asImages) void pasteClipboardBitmaps();
+    return;
+  }
   e.preventDefault();
   void attachImages(files.map((f) => ({ blob: f, name: f.name || 'image.png' })));
 });
@@ -1475,12 +1492,28 @@ input.addEventListener('paste', (e) => {
 input.addEventListener('keydown', (e) => {
   if (!isImagePasteKey(e, MAC)) return;
   e.preventDefault();
-  void pasteClipboardImages();
+  // Not one of VS Code's own shortcuts too; a held key pastes once (#145 review).
+  e.stopPropagation();
+  if (e.repeat || !view?.composer.enabled) return;
+  if (!view.composer.acceptsImages) {
+    showNotice(NO_IMAGES_NOTICE);
+    return;
+  }
+  // VS Code's webview keeps this shortcut from firing a `paste` event: fire one. Its `clipboardData` carries
+  // copied files (Finder), which the async Clipboard API does not; that API is the fallback.
+  pasteAsImages = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only way to fire a real `paste`; VS Code's webview host pastes the same way
+    document.execCommand('paste');
+  } catch {
+    // Refused: the fallback below.
+  }
+  // The flag is still set when no `paste` event came (the browser refused the command).
+  if (takePasteAsImages()) void pasteClipboardBitmaps();
 });
 
-/** Shift+Cmd/Ctrl+V (#145): attaches the clipboard's images, leaving its text out. */
-async function pasteClipboardImages(): Promise<void> {
-  if (!view?.composer.enabled) return;
+/** Shift+Cmd/Ctrl+V without image files (#145): attaches the clipboard's bitmap images. */
+async function pasteClipboardBitmaps(): Promise<void> {
   let images: { blob: Blob; name: string }[];
   try {
     images = await clipboardImages();
@@ -2162,8 +2195,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
         new KeyboardEvent('keydown', {
           key: msg.key,
           shiftKey: msg.shift === true,
-          metaKey: msg.mod === true,
-          ctrlKey: msg.mod === true,
+          // The platform's modifier only, as a real keyboard sends it (#145: Shift+Cmd/Ctrl+V tells them apart).
+          metaKey: msg.mod === true && MAC,
+          ctrlKey: msg.mod === true && !MAC,
           bubbles: true,
           cancelable: true,
         }),
@@ -2188,7 +2222,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       for (const f of msg.files ?? [])
         data.items.add(new File([fromBase64(f.data, f.mimeType)], f.name, { type: f.mimeType }));
       if (msg.type === 'testPaste') {
-        if (msg.text !== undefined) data.setData('text/plain', msg.text);
+        for (const [type, value] of Object.entries(msg.data ?? {})) data.setData(type, value);
         input.dispatchEvent(
           new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
         );

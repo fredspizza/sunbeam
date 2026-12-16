@@ -90,7 +90,8 @@ export function promptContent(
 
 /**
  * Whether nothing is left to send (#145): only images were attached, with no text, and the agent does not accept
- * images. Sending would start a turn with an empty prompt.
+ * images. Sending would start a turn with an empty prompt, so nothing is sent; the "not sent" notice says why. The
+ * prompt is not handed back to the composer: its images could not be put back either (#145 review).
  */
 function nothingToSend(content: {
   body: string;
@@ -1303,10 +1304,7 @@ export class SessionService {
     const content = promptContent(connection.capabilities, text, attachments);
     const { body, blocks, input, skippedImages } = content;
     store.apply(id, skippedImagesNotice(skippedImages));
-    if (nothingToSend(content)) {
-      store.restoreDraft(id, text, attachments);
-      return { stopReason: 'cancelled' };
-    }
+    if (nothingToSend(content)) return { stopReason: 'cancelled' };
     if (node.record.neverPrompted) store.updateRecord(id, { neverPrompted: undefined });
     // `/clear` starts a new conversation: Modified Files and the plan start over too (#41, #43).
     if (isClearCommand(text)) store.startNewConversation(id);
@@ -1511,7 +1509,6 @@ export class SessionService {
     const { body, blocks, input, skippedImages } = content;
     if (nothingToSend(content)) {
       store.apply(id, skippedImagesNotice(skippedImages));
-      store.restoreDraft(id, text, attachments);
       return;
     }
     // v1 agents do not echo steered input, and may answer it before the steer response: show it first.

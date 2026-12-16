@@ -334,9 +334,20 @@ suite('Image attachments in the chat (#59)', () => {
 
 suite('Pasting text and images (#145)', () => {
   test('a clipboard with text pastes the text only', () => {
-    assert.equal(clipboardHasText(['Files']), false, 'a screenshot: attach it');
-    assert.equal(clipboardHasText(['Files', 'text/plain']), true, 'a file copied in Finder');
-    assert.equal(clipboardHasText(['text/html', 'Files']), true, 'a table from Excel');
+    const clipboard = (data: Record<string, string>) => ({ getData: (t: string) => data[t] ?? '' });
+    assert.equal(clipboardHasText(clipboard({})), false, 'a screenshot: attach it');
+    assert.equal(clipboardHasText(clipboard({ 'text/plain': 'cat.png' })), true, 'Finder');
+    assert.equal(
+      clipboardHasText(clipboard({ 'text/plain': 'a\tb', 'text/html': '<table>' })),
+      true,
+      'a table from Excel',
+    );
+    assert.equal(
+      clipboardHasText(clipboard({ 'text/html': '<img src="x.png">' })),
+      false,
+      "a browser's Copy Image: the textarea would insert nothing (review)",
+    );
+    assert.equal(clipboardHasText(clipboard({ 'text/plain': ' \n' })), false, 'blank text');
   });
 
   test('Shift+Cmd+V on macOS and Shift+Ctrl+V elsewhere paste images', () => {

@@ -158,18 +158,26 @@ suite('Chat images (integration, #59)', function () {
   test('a paste with text and an image pastes the text only (#145)', async () => {
     const id = await open('mock-images');
     // Excel, Word and Finder put text and an image on the clipboard: the image is not attached.
-    api.chat.testPaste(
-      id,
-      [{ name: 'table.png', mimeType: 'image/png', data: ONE_PIXEL }],
-      'a\tb\n1\t2',
-    );
+    api.chat.testPaste(id, [{ name: 'table.png', mimeType: 'image/png', data: ONE_PIXEL }], {
+      'text/plain': 'a\tb\n1\t2',
+      'text/html': '<table></table>',
+    });
+    // A browser's Copy Image: the image with HTML only, which the textarea cannot insert (review).
+    api.chat.testPaste(id, [{ name: 'copied.png', mimeType: 'image/png', data: ONE_PIXEL }], {
+      'text/html': '<img src="https://example.com/copied.png">',
+    });
     api.chat.testPaste(id, [{ name: 'shot.png', mimeType: 'image/png', data: ONE_PIXEL }]);
+    // Prepared asynchronously: either may attach first.
     await waitFor(
-      () => rendered(id)?.attachments.includes('shot.png') === true,
+      () => rendered(id)?.attachments.length === 2,
       10_000,
-      'the screenshot attached',
+      'the copied image and the screenshot attached',
     );
-    assert.deepEqual(rendered(id)?.attachments, ['shot.png'], 'not the image that came with text');
+    assert.deepEqual(
+      [...(rendered(id)?.attachments ?? [])].sort(),
+      ['copied.png', 'shot.png'],
+      'not the image that came with text',
+    );
   });
 
   test('an agent without image support refuses pasted images with a notice', async () => {
@@ -181,6 +189,16 @@ suite('Chat images (integration, #59)', function () {
       'notice shown',
     );
     assert.deepEqual(rendered(id)?.attachments, []);
+  });
+
+  test('Shift+Cmd/Ctrl+V on an agent without image support says so, without reading the clipboard (#145)', async () => {
+    const id = await open('mock-no-images');
+    api.chat.testKey(id, 'V', { shift: true, mod: true });
+    await waitFor(
+      () => rendered(id)?.composerNotice === 'This agent does not accept images.',
+      10_000,
+      'notice shown',
+    );
   });
 
   test('v2: an image prompt goes out as an image block and the echoed user message shows it', async () => {

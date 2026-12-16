@@ -683,6 +683,19 @@ suite('File cards (#187)', () => {
     }
   });
 
+  test('the same content written twice at once is never seen half-written (#145 review)', async () => {
+    const bytes = Buffer.alloc(4 * 1024 * 1024, 7);
+    try {
+      const files = await Promise.all([1, 2, 3].map(() => writeEmbedded(bytes, 'big.bin')));
+      assert.equal(new Set(files).size, 1, 'one file');
+      for (const f of files) assert.equal((await fs.stat(f)).size, bytes.length, 'complete');
+      const names = await fs.readdir(path.dirname(files[0]!));
+      assert.deepEqual(names, ['big.bin'], 'no temp files left');
+    } finally {
+      await disposeEmbeddedFiles();
+    }
+  });
+
   test('opened chat images go to the private folder, not a shared temp path (#145)', async () => {
     const png =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

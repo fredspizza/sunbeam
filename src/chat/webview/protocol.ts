@@ -740,8 +740,11 @@ export type HostMessage =
     }
   | { type: 'testHover'; seq: number; selector: string }
   | { type: 'testWidth'; seq: number; width?: number | undefined }
-  /** Test mode only (#59): paste image files (and text, #145) into the composer, or drop files / VS Code URIs onto it. */
-  | { type: 'testPaste'; seq: number; files: TestFile[]; text?: string | undefined }
+  /**
+   * Test mode only (#59): paste image files (and clipboard data by MIME type, #145) into the composer, or drop files /
+   * VS Code URIs onto it.
+   */
+  | { type: 'testPaste'; seq: number; files: TestFile[]; data?: Record<string, string> | undefined }
   | { type: 'testDrop'; seq: number; files?: TestFile[] | undefined; uris?: string[] | undefined };
 
 /** A file for `testPaste` / `testDrop` (#59): base64 contents. */
