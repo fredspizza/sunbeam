@@ -21,6 +21,28 @@ export const MAX_IMAGE_FILE_BYTES = 40 * 1024 * 1024;
 export const NO_IMAGES_NOTICE = 'This agent does not accept images.';
 export const IMAGE_TYPES_NOTICE = 'Only PNG, JPEG, GIF and WebP images can be attached.';
 export const TOO_MANY_IMAGES_NOTICE = `A prompt can carry at most ${MAX_IMAGES} images.`;
+export const NO_CLIPBOARD_IMAGE_NOTICE = 'The clipboard holds no image.';
+
+/**
+ * Whether a paste carries text (#145): then it pastes the text only, even with images on the clipboard too (Office
+ * apps, browsers and Finder put both). `isImagePasteKey` attaches the images instead.
+ */
+export function clipboardHasText(types: readonly string[]): boolean {
+  return types.includes('text/plain') || types.includes('text/html');
+}
+
+/** Shift+Cmd+V (macOS) or Shift+Ctrl+V (elsewhere): paste the clipboard's images, not its text (#145). */
+export function isImagePasteKey(
+  e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>,
+  mac: boolean,
+): boolean {
+  return (
+    e.key.toLowerCase() === 'v' &&
+    e.shiftKey &&
+    !e.altKey &&
+    (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+  );
+}
 
 /** The base64 length of `bytes` bytes of data (with padding). */
 export function base64Length(bytes: number): number {

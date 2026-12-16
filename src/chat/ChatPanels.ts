@@ -429,7 +429,7 @@ class ChatPanel implements vscode.Disposable {
         }
       | { type: 'testHover'; selector: string }
       | { type: 'testWidth'; width?: number | undefined }
-      | { type: 'testPaste'; files: TestFile[] }
+      | { type: 'testPaste'; files: TestFile[]; text?: string | undefined }
       | { type: 'testDrop'; files?: TestFile[] | undefined; uris?: string[] | undefined },
   ): void {
     const seq = ++this.testSeq;
@@ -1608,9 +1608,9 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     this.panels.get(sessionId)?.sendTest({ type: 'testWidth', width });
   }
 
-  /** Test mode (#59): paste image files into the composer, or drop files or VS Code URIs onto it. */
-  testPaste(sessionId: string, files: TestFile[]): void {
-    this.panels.get(sessionId)?.sendTest({ type: 'testPaste', files });
+  /** Test mode (#59): paste image files (and text, #145) into the composer, or drop files or VS Code URIs onto it. */
+  testPaste(sessionId: string, files: TestFile[], text?: string): void {
+    this.panels.get(sessionId)?.sendTest({ type: 'testPaste', files, text });
   }
 
   testDrop(sessionId: string, drop: { files?: TestFile[]; uris?: string[] }): void {

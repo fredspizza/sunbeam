@@ -22,8 +22,15 @@ import {
   steeringWheelIcon,
   untitledButtons,
 } from './dom';
-import { droppedUris, fromBase64, imageFiles, prepareImage } from './imageInput';
-import { MAX_IMAGES, NO_IMAGES_NOTICE, TOO_MANY_IMAGES_NOTICE } from './images';
+import { clipboardImages, droppedUris, fromBase64, imageFiles, prepareImage } from './imageInput';
+import {
+  clipboardHasText,
+  isImagePasteKey,
+  MAX_IMAGES,
+  NO_CLIPBOARD_IMAGE_NOTICE,
+  NO_IMAGES_NOTICE,
+  TOO_MANY_IMAGES_NOTICE,
+} from './images';
 import {
   type AttachmentView,
   type ChatItem,
@@ -692,7 +699,8 @@ const RUNNING_PLACEHOLDER = 'The agent is working. Enter queues a prompt, sent w
 const STEER_PLACEHOLDER =
   'The agent is working. Enter queues a prompt for when it is done; Steer sends it into the running turn now.';
 /** The steer shortcut as shown in titles (#84). */
-const STEER_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Enter' : 'Ctrl+Enter';
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const STEER_KEY = MAC ? '⌘Enter' : 'Ctrl+Enter';
 const input = h('textarea', {
   class: 'input',
   rows: '1',
@@ -1453,15 +1461,36 @@ async function attachImages(images: { blob: Blob; name: string; uri?: string }[]
   }
 }
 
-// A pasted screenshot or copied image file becomes an attachment; text in the clipboard is pasted as usual.
+// A pasted screenshot or copied image file becomes an attachment. A clipboard that also holds text (a table from
+// Excel, a file copied in Finder) pastes the text only (#145); Shift+Cmd/Ctrl+V attaches its images instead.
 input.addEventListener('paste', (e) => {
   const data = e.clipboardData;
-  if (!data) return;
+  if (!data || clipboardHasText(data.types)) return;
   const files = imageFiles(data.files);
   if (files.length === 0) return;
-  if (!data.types.includes('text/plain')) e.preventDefault();
+  e.preventDefault();
   void attachImages(files.map((f) => ({ blob: f, name: f.name || 'image.png' })));
 });
+
+input.addEventListener('keydown', (e) => {
+  if (!isImagePasteKey(e, MAC)) return;
+  e.preventDefault();
+  void pasteClipboardImages();
+});
+
+/** Shift+Cmd/Ctrl+V (#145): attaches the clipboard's images, leaving its text out. */
+async function pasteClipboardImages(): Promise<void> {
+  if (!view?.composer.enabled) return;
+  let images: { blob: Blob; name: string }[];
+  try {
+    images = await clipboardImages();
+  } catch (err) {
+    showNotice(`Could not read the clipboard: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (images.length === 0) showNotice(NO_CLIPBOARD_IMAGE_NOTICE);
+  else await attachImages(images);
+}
 
 /** A drag the composer takes: files from the OS, or URIs from the Explorer and editor tabs. */
 function isAttachDrag(e: DragEvent): boolean {
@@ -2159,6 +2188,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       for (const f of msg.files ?? [])
         data.items.add(new File([fromBase64(f.data, f.mimeType)], f.name, { type: f.mimeType }));
       if (msg.type === 'testPaste') {
+        if (msg.text !== undefined) data.setData('text/plain', msg.text);
         input.dispatchEvent(
           new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
         );

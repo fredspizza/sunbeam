@@ -155,6 +155,23 @@ suite('Chat images (integration, #59)', function () {
     );
   });
 
+  test('a paste with text and an image pastes the text only (#145)', async () => {
+    const id = await open('mock-images');
+    // Excel, Word and Finder put text and an image on the clipboard: the image is not attached.
+    api.chat.testPaste(
+      id,
+      [{ name: 'table.png', mimeType: 'image/png', data: ONE_PIXEL }],
+      'a\tb\n1\t2',
+    );
+    api.chat.testPaste(id, [{ name: 'shot.png', mimeType: 'image/png', data: ONE_PIXEL }]);
+    await waitFor(
+      () => rendered(id)?.attachments.includes('shot.png') === true,
+      10_000,
+      'the screenshot attached',
+    );
+    assert.deepEqual(rendered(id)?.attachments, ['shot.png'], 'not the image that came with text');
+  });
+
   test('an agent without image support refuses pasted images with a notice', async () => {
     const id = await open('mock-no-images');
     api.chat.testPaste(id, [{ name: 'image.png', mimeType: 'image/png', data: ONE_PIXEL }]);
