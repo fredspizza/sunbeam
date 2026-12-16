@@ -26,6 +26,29 @@ export const VSCODE_BROWSER_TOOLS = [
 
 export type VscodeBrowserTool = (typeof VSCODE_BROWSER_TOOLS)[number];
 
+/**
+ * The VS Code settings that keep its integrated-browser agent tools from being registered (checked on VS Code 1.151:
+ * `browserView.chatAgentTools` registers them only when chat is on, agent mode is on and the browser's chat tools are
+ * on; #268). Named in the "Browser tools off" log and hint.
+ */
+export const BROWSER_TOOL_SETTINGS =
+  'chat.agent.enabled on, chat.disableAIFeatures off and workbench.browser.enableChatTools on';
+
+/**
+ * Which of those settings are set so that VS Code withholds its browser tools, as readable reasons; empty when none
+ * is. `read` returns a setting's effective value (policy included), `undefined` when unset.
+ */
+export function browserToolBlockers(read: (key: string) => unknown): string[] {
+  const blockers: string[] = [];
+  if (read('chat.disableAIFeatures') === true) blockers.push('chat.disableAIFeatures is on');
+  if (read('chat.agent.enabled') === false) blockers.push('chat.agent.enabled is off');
+  if (read('workbench.browser.enableChatTools') === false)
+    blockers.push(
+      'workbench.browser.enableChatTools is off (or the BrowserChatTools policy turns it off)',
+    );
+  return blockers;
+}
+
 /** One part of a VS Code tool result. */
 export type BrowserPart =
   { kind: 'text'; text: string } | { kind: 'image'; mimeType: string; data: Uint8Array };

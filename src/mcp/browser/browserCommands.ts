@@ -17,6 +17,7 @@ import {
   errorForLog,
   urlForLog,
 } from './browserAttach';
+import { BROWSER_TOOL_SETTINGS } from './browserControl';
 import { type BrowserPages } from './browserPages';
 import { parseListedPages, type ListedPage } from './browserTools';
 import { type VscodeBrowser } from './VscodeBrowser';
@@ -33,7 +34,8 @@ export interface BrowserCommandsDeps {
 }
 
 const OFF_MESSAGE =
-  'Browser tools are off: turn on sunbeam.mcp.browser (trusted workspaces only), and use VS Code 1.110 or later with workbench.browser.enableChatTools on.';
+  'Browser tools are off: turn on sunbeam.mcp.browser (trusted workspaces only), and use VS Code 1.110 or later ' +
+  `with ${BROWSER_TOOL_SETTINGS}.`;
 const NO_PAGES_MESSAGE =
   "No browser pages are shared with agents. Open the page in VS Code's integrated browser and click Share with Agent in its toolbar, then try again.";
 
@@ -45,6 +47,15 @@ export class BrowserCommands {
     return this.d.enabled() && this.d.browser.available();
   }
 
+  /** Why the browser tools are off, naming the VS Code settings that withhold them when the cause is known (#268). */
+  private offMessage(): string {
+    if (!this.d.enabled()) return OFF_MESSAGE;
+    const blockers = this.d.browser.blockers();
+    return blockers.length
+      ? `Browser tools are off: VS Code withholds its integrated browser tools because ${blockers.join(' and ')}.`
+      : OFF_MESSAGE;
+  }
+
   register(): vscode.Disposable {
     return vscode.commands.registerCommand('sunbeam.shareBrowserPage', (sessionId?: unknown) =>
       this.share(typeof sessionId === 'string' ? sessionId : undefined),
@@ -54,7 +65,7 @@ export class BrowserCommands {
   /** Share Browser Page with Session: a page VS Code shares with agents goes to one session. */
   async share(sessionId?: string): Promise<void> {
     if (!this.usable()) {
-      void vscode.window.showInformationMessage(OFF_MESSAGE);
+      void vscode.window.showInformationMessage(this.offMessage());
       return;
     }
     const page = await this.pickPage('Share Browser Page with Session');
@@ -96,7 +107,7 @@ export class BrowserCommands {
    */
   async attachments(sessionId: string): Promise<PromptAttachment[] | undefined> {
     if (!this.usable()) {
-      void vscode.window.showInformationMessage(OFF_MESSAGE);
+      void vscode.window.showInformationMessage(this.offMessage());
       return undefined;
     }
     const page = await this.pickPage('Attach a browser page to the prompt');

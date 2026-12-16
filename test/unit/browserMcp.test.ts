@@ -9,6 +9,7 @@ import { LoopbackMcpServer } from '../../src/mcp/LoopbackMcpServer';
 import {
   type BrowserPart,
   type BrowserPort,
+  browserToolBlockers,
   type GrantChoice,
   type NavigationRequest,
   type VscodeBrowserTool,
@@ -165,6 +166,28 @@ class FakeBrowser implements BrowserPort {
 }
 
 suite('built-in MCP (#71): browser tool rules', () => {
+  test("the settings that withhold VS Code's browser tools are named (#268)", () => {
+    const read = (values: Record<string, unknown>) => (key: string) => values[key];
+    assert.deepEqual(browserToolBlockers(read({})), []);
+    assert.deepEqual(
+      browserToolBlockers(
+        read({
+          'chat.agent.enabled': true,
+          'chat.disableAIFeatures': false,
+          'workbench.browser.enableChatTools': true,
+        }),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      browserToolBlockers(read({ 'chat.agent.enabled': false, 'chat.disableAIFeatures': true })),
+      ['chat.disableAIFeatures is on', 'chat.agent.enabled is off'],
+    );
+    assert.deepEqual(browserToolBlockers(read({ 'workbench.browser.enableChatTools': false })), [
+      'workbench.browser.enableChatTools is off (or the BrowserChatTools policy turns it off)',
+    ]);
+  });
+
   test('page ids and listed pages are read from VS Code results', () => {
     assert.equal(
       pageIdOf([text('Page ID: 3776a817-fc6e-44f9-ac19-e176016e829e\n\nSummary:')]),
