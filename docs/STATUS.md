@@ -674,6 +674,44 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #265 — Browser tools: fixes from the #145 review committee ✅
+
+Branch: `fix/265-browser-review`. The #145 review committee's diff base was the stale local `main`, so it also
+reviewed the browser tools of #71 (PR #264); these are its findings, fixed here (user, 2026-12-16).
+
+- **Verified in VS Code 1.151's bundle (2026-12-16):** the Playwright tools (`click_element`, `drag_element`,
+  `hover_element`, `navigate_page`, `type_in_page`, `run_playwright_code`) answer `Result: <json>` (when there is
+  one), the error, the deferred note `[deferredResultId=<id>] The code has not finished executing yet. …` and the page
+  summary, each its own part, summary last. `open_browser_page` creates the tab, then waits for the page
+  (`waitForPageAndGetSummary`, 5 s) with no cleanup when that fails. `list_browser_pages` lines are
+  `- [id] Title (url) (resource-backed; navigation is limited to this resource) (active)`; a page the network filter
+  blocks shows no URL.
+- **Errors:** `errorOfParts` takes the tool; for the Playwright tools any part before the summary that is neither the
+  result nor the deferred note is the error, so failures that come with a summary are tool errors again.
+- **Deferred runs:** the id is read only from VS Code's exact note, in the part just before the summary (the result
+  and the summary come from the page); `addDeferred` refuses an id another session or page has.
+- **Logs:** `@browser` failures log the page URL's origin (`urlForLog`) and the error with URLs cut to their origin
+  and known secret shapes redacted (`errorForLog`, `redactSecrets`).
+- **Share Browser Page with Session:** offers only connected sessions with the Sunbeam MCP tools (`canUsePages`) and
+  checks the target again after the pick (also when the command gets a session id).
+- **`file:` URLs and uploads:** `realFileInRoots` resolves the path once, checks the resolved path against the
+  resolved roots and returns it; navigation opens that file URL (query and fragment kept) and uploads send those paths,
+  so a symlink changed after the check is not followed. Open and navigate check the target again after the user
+  answered and refuse it if it changed.
+- **Ownership:** `handle_dialog` checks the page owner again after its file checks, `run_playwright_code` after the
+  JavaScript prompt and its grants (also an Always Allow), right before invoking.
+- **Failed opens:** pages are listed before the open; when it fails, new pages at that URL that no session owns are
+  closed. A redirect that changed the URL is not caught (no way to tell the tab from another).
+- **Ports:** navigation hosts carry the effective port (`example.com:443`), so an allowed-hosts entry with the default
+  port matches and Always Allow no longer covers every port. Entries without a port still match any port; grants
+  saved before this change were saved without a port and keep that meaning.
+- **Page list:** the `(resource-backed; …)` note is parsed; pages are forgotten by the ids listed (`listedPageIds`),
+  so a line that does not parse no longer drops its page.
+- **Tests:** unit `browserMcp.test.ts` (multi-part errors, deferred notes the page made up, resource-backed lines,
+  ids of unparsed lines, ports, symlinks in and out of the roots, refused deferred takeover, log redaction, share
+  eligibility, a failed open closing only its tab, an owner change during the JavaScript prompt). The fake answers in
+  VS Code 1.151's formats.
+
 ## #145 — Chat images: follow-ups from the #59 review ✅
 
 Branch: `fix/145-image-followups`. Decisions (user, 2026-12-16) recorded in #145.

@@ -1792,7 +1792,7 @@
           },
           "default": [],
           "scope": "application",
-          "markdownDescription": "Hosts agents may open and navigate to in the integrated browser without asking (`#sunbeam.mcp.browser#`): `localhost` (any port) or `localhost:3000` (that port only), `example.com`. \"Always Allow\" in the browser prompt adds to it. User settings only."
+          "markdownDescription": "Hosts agents may open and navigate to in the integrated browser without asking (`#sunbeam.mcp.browser#`): `localhost` (any port) or `localhost:3000` (that port only), `example.com`. \"Always Allow\" in the browser prompt adds the host with its port (`example.com:443` for an https page). User settings only."
         },
         "sunbeam.browser.allowJavaScript": {
           "type": "boolean",

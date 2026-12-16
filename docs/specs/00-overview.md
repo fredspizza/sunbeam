@@ -668,8 +668,9 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   `true`: delegation tools on the same server; delegates never get them; #29), `mcp.browser` (default `true`: browser
   tools on the same server, through VS Code's integrated browser, only when VS Code offers every one of its browser
   tools; #71), `browser.allowedHosts` (application scope, default `[]`: hosts agents may open without asking; an entry
-  without a port matches any port) and `browser.allowJavaScript` (application scope, default `false`: Playwright code
-  runs without asking; #71), `delegation.waitSeconds` (default 45),
+  without a port matches any port; Always Allow adds the host with its port, `example.com:443` for https, #265)
+  and `browser.allowJavaScript` (application scope, default `false`: Playwright code runs without asking; #71),
+  `delegation.waitSeconds` (default 45),
   `delegation.lifetime` (`turn` (default) | `caller`), `delegation.maxRunning` (default 0: no limit),
   `delegation.turnTimeoutMinutes` (default 0: none), `registryUrl`, `experimental.protocolV2`, `reconnectOnStartup`,
   `reconnectConcurrency` (default 3), `transcript.cacheItems` (default 500), `transcript.maxTerminalOutput` (default 1

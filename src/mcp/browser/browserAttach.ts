@@ -3,6 +3,8 @@
  * console errors), and Share Browser Page with Session gives a page the user opened to a session. Pure helpers
  * here; `browserCommands.ts` has the VS Code side.
  */
+import { redactSecrets } from '../../acp/redact';
+import { errorMessage } from '../../util/logger';
 
 /** Console errors a `@browser` attachment carries, at most (the newest). */
 const MAX_CONSOLE_ERRORS = 20;
@@ -46,4 +48,32 @@ export function browserPageContext(page: {
   else if (page.consoleErrors.length === 0) lines.push('Console errors: none');
   else lines.push('Console errors:', ...page.consoleErrors.map((e) => `- ${e}`));
   return lines.join('\n');
+}
+
+/**
+ * A page URL for the log: its origin only (#265). Paths and queries can carry tokens or signed parameters; a
+ * `file:` URL logs as `file:`.
+ */
+export function urlForLog(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.origin !== 'null' ? u.origin : u.protocol;
+  } catch {
+    return '(not a URL)';
+  }
+}
+
+/** An error for the log: URLs in it cut to their origin, then known secret shapes redacted (#265). */
+export function errorForLog(err: unknown): string {
+  return redactSecrets(
+    errorMessage(err).replace(/\b[a-z][\w+.-]*:\/\/[^\s"'<>()]+/gi, (u) => urlForLog(u)),
+  );
+}
+
+/** Whether a session can use a shared page: connected, with the built-in Sunbeam MCP server (its browser tools). */
+export function canUsePages(s: {
+  connected: boolean;
+  capabilities?: { sunbeamMcp?: boolean | undefined } | undefined;
+}): boolean {
+  return s.connected && s.capabilities?.sunbeamMcp === true;
 }

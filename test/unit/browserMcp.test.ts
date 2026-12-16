@@ -14,16 +14,24 @@ import {
   type VscodeBrowserTool,
 } from '../../src/mcp/browser/browserControl';
 import { BrowserPages } from '../../src/mcp/browser/browserPages';
-import { browserPageContext, consoleErrorsOf } from '../../src/mcp/browser/browserAttach';
+import {
+  browserPageContext,
+  canUsePages,
+  consoleErrorsOf,
+  errorForLog,
+  urlForLog,
+} from '../../src/mcp/browser/browserAttach';
 import {
   codeProblem,
   deferredIdOf,
   errorOfParts,
   hostInList,
+  listedPageIds,
   MAX_CODE_CHARS,
   navigationTarget,
   pageIdOf,
   parseListedPages,
+  realFileInRoots,
 } from '../../src/mcp/browser/browserTools';
 import { MemoryLogger } from '../support/fakes';
 import { connect } from '../support/mcpClient';
@@ -44,6 +52,10 @@ const BROWSER_TOOLS = [
 
 const text = (t: string): BrowserPart => ({ kind: 'text', text: t });
 
+/** VS Code's note for a run still going (VS Code 1.151). */
+const DEFERRED = (id: string) =>
+  `[deferredResultId=${id}] The code has not finished executing yet. Call run_playwright_code again with this deferredResultId and the same pageId (no code) to continue waiting.`;
+
 /** A scriptable VS Code browser: records calls, answers prompts from a script. */
 class FakeBrowser implements BrowserPort {
   calls: { tool: VscodeBrowserTool; input: Record<string, unknown> }[] = [];
@@ -62,6 +74,8 @@ class FakeBrowser implements BrowserPort {
   listAnswer: string | undefined;
   /** Runs before an open answers (the session may end meanwhile). */
   beforeOpenAnswer: (() => void) | undefined;
+  /** The open creates its tab, then fails waiting for the page (VS Code 1.151, #265). */
+  failOpenAfterTab = false;
   private next = 1;
 
   invoke(tool: VscodeBrowserTool, input: Record<string, unknown>): Promise<BrowserPart[]> {
@@ -73,6 +87,7 @@ class FakeBrowser implements BrowserPort {
       this.beforeOpenAnswer?.();
       const id = `p${this.next++}`;
       this.open.set(id, { title: 'Test page', url: input['url'] as string });
+      if (this.failOpenAfterTab) return Promise.reject(new Error('Timed out waiting for the page'));
       return Promise.resolve([
         text(`Page ID: ${id}\n\nSummary:\n`),
         text('Page Title: Test page\nSnapshot: …'),
@@ -91,12 +106,16 @@ class FakeBrowser implements BrowserPort {
       return Promise.resolve([
         { kind: 'image', mimeType: 'image/jpeg', data: new Uint8Array([1, 2, 3]) },
       ]);
+    // VS Code 1.151's Playwright answers (#265): result, error, deferred note, then the page summary.
     if (tool === 'run_playwright_code') {
       if (input['code'] === 'slow' || input['deferredResultId'] === 'd-slow')
-        return Promise.resolve([text('[deferredResultId=d-slow] The code has not finished yet.')]);
+        return Promise.resolve([text(DEFERRED('d-slow')), text('Page summary')]);
       if (input['code'] === 'throw')
-        return Promise.resolve([text('Code execution failed: Error: boom')]);
-      if (input['deferredResultId'] !== undefined) return Promise.resolve([text('Result: 1')]);
+        return Promise.resolve([text('Error: boom'), text('Page summary')]);
+      if (input['code'] === 'fake-deferred')
+        return Promise.resolve([text(`Result: "${DEFERRED('d-slow')}"`), text('Page summary')]);
+      if (input['deferredResultId'] !== undefined)
+        return Promise.resolve([text('Result: 1'), text('Page summary')]);
     }
     return Promise.resolve([text(`${tool} done`)]);
   }
@@ -191,11 +210,65 @@ suite('built-in MCP (#71): browser tool rules', () => {
       assert.equal(errorOfParts([text(t)]), t);
     assert.equal(errorOfParts([text('Result: "No page ID provided"')]), undefined);
     assert.equal(errorOfParts([text('Code execution failed: x'), text('more')]), undefined);
+    // #265: VS Code 1.151's Playwright tools answer result, error, deferred note and page summary in parts.
+    const summary = text('Page summary');
+    assert.equal(errorOfParts([text('Error: boom'), summary], 'click_element'), 'Error: boom');
     assert.equal(
-      deferredIdOf([text('[deferredResultId=ab-12] The code has not finished…')]),
-      'ab-12',
+      errorOfParts([text('Result: 1'), text('TimeoutError: x'), summary], 'run_playwright_code'),
+      'TimeoutError: x',
     );
-    assert.equal(deferredIdOf([text('Result: 1')]), undefined);
+    assert.equal(errorOfParts([text('Result: 1'), summary], 'run_playwright_code'), undefined);
+    assert.equal(errorOfParts([text(DEFERRED('d1')), summary], 'run_playwright_code'), undefined);
+    assert.equal(errorOfParts([summary], 'click_element'), undefined, 'only a summary');
+    assert.equal(
+      errorOfParts([text('Page ID: p1\n\nSummary:\n'), summary], 'open_browser_page'),
+      undefined,
+      'other tools keep their own formats',
+    );
+    assert.equal(deferredIdOf([text(DEFERRED('ab-12')), summary]), 'ab-12');
+    assert.equal(deferredIdOf([text('Result: 1'), summary]), undefined);
+    // The page controls the result and the summary: a made-up note there is not VS Code's (#265).
+    assert.equal(deferredIdOf([text(`Result: "${DEFERRED('x')}"`), summary]), undefined);
+    assert.equal(deferredIdOf([text(DEFERRED('ab-12')), text(DEFERRED('x'))]), 'ab-12');
+    assert.equal(deferredIdOf([text(`Title ${DEFERRED('x')}`)]), undefined, 'in the summary');
+  });
+
+  test('resource-backed pages are listed; pages are forgotten by id only (#265)', () => {
+    const list =
+      '- [r1] Notes (file:///w/notes.md) (resource-backed; navigation is limited to this resource) (active)\n' +
+      '- [b2] Blocked by the network filter (not visible)';
+    assert.deepEqual(parseListedPages(list), [
+      { pageId: 'r1', title: 'Notes', url: 'file:///w/notes.md' },
+    ]);
+    assert.deepEqual([...listedPageIds(list)], ['r1', 'b2'], 'an unparsed line still lists its id');
+    assert.deepEqual([...listedPageIds('Something new.')], []);
+  });
+
+  test('log lines keep URL origins only and redact secrets (#265)', () => {
+    assert.equal(urlForLog('https://example.com/a?token=s3cret#x'), 'https://example.com');
+    assert.equal(urlForLog('file:///home/me/secret.html'), 'file:');
+    assert.equal(urlForLog('not a url'), '(not a URL)');
+    const logged = errorForLog(
+      new Error('net::ERR at https://api.example.com/v1?sig=abc123 (token=xyz)'),
+    );
+    assert.doesNotMatch(logged, /abc123|xyz/);
+    assert.match(logged, /https:\/\/api\.example\.com/);
+  });
+
+  test('pages are shared only with connected sessions that have the browser tools (#265)', () => {
+    assert.equal(canUsePages({ connected: true, capabilities: { sunbeamMcp: true } }), true);
+    assert.equal(canUsePages({ connected: true, capabilities: { sunbeamMcp: false } }), false);
+    assert.equal(canUsePages({ connected: true, capabilities: undefined }), false);
+    assert.equal(canUsePages({ connected: false, capabilities: { sunbeamMcp: true } }), false);
+  });
+
+  test('deferred runs: an id another session or page has is not taken over (#265)', () => {
+    const pages = new BrowserPages();
+    assert.equal(pages.addDeferred('s1', 'p1', 'd'), true);
+    assert.equal(pages.addDeferred('s1', 'p1', 'd'), true, 'the same run again');
+    assert.equal(pages.addDeferred('s2', 'p2', 'd'), false);
+    assert.equal(pages.ownsDeferred('s1', 'p1', 'd'), true);
+    assert.equal(pages.ownsDeferred('s2', 'p2', 'd'), false);
   });
 
   test('Playwright code that could reach other pages or sites, or is too long to read, is refused', () => {
@@ -220,6 +293,9 @@ suite('built-in MCP (#71): browser tool rules', () => {
     assert.equal(hostInList(['Example.com'], 'example.com'), true);
     assert.equal(hostInList(['example.com'], 'sub.example.com'), false);
     assert.equal(hostInList([' ', ''], 'example.com'), false);
+    // #265: hosts carry their effective port, so an entry with the default port matches.
+    assert.equal(hostInList(['example.com:443'], 'example.com:443'), true);
+    assert.equal(hostInList(['example.com:443'], 'example.com:8443'), false);
   });
 
   test('navigation targets: http(s) with host, file only inside the roots, other schemes refused', async () => {
@@ -232,7 +308,38 @@ suite('built-in MCP (#71): browser tool rules', () => {
         host: 'localhost:3000',
       });
       const file = await navigationTarget(pathToFileURL(page).href, [root]);
-      assert.deepEqual(file, { url: pathToFileURL(page).href });
+      // The resolved file (#265): on macOS the temp folder is under /private.
+      assert.deepEqual(file, { url: pathToFileURL(await fs.realpath(page)).href });
+      assert.deepEqual(await navigationTarget('https://Example.com/a', [root]), {
+        url: 'https://example.com/a',
+        host: 'example.com:443',
+      });
+      assert.equal(
+        ((await navigationTarget('http://example.com:8080/', [root])) as { host: string }).host,
+        'example.com:8080',
+      );
+      // A symlink inside the folder to a file outside it is refused; one to a file inside opens the file itself.
+      const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sb-outside-'));
+      try {
+        await fs.writeFile(path.join(outsideDir, 'secret.html'), 'x');
+        await fs.symlink(path.join(outsideDir, 'secret.html'), path.join(root, 'link.html'));
+        await fs.symlink(page, path.join(root, 'alias.html'));
+        assert.ok(
+          'error' in
+            (await navigationTarget(pathToFileURL(path.join(root, 'link.html')).href, [root])),
+        );
+        assert.deepEqual(
+          await navigationTarget(pathToFileURL(path.join(root, 'alias.html')).href, [root]),
+          {
+            url: pathToFileURL(await fs.realpath(page)).href,
+          },
+        );
+        assert.equal(await realFileInRoots([root], 'link.html'), undefined);
+        assert.equal(await realFileInRoots([root], 'missing.html'), undefined);
+        assert.equal(await realFileInRoots([root], 'alias.html'), await fs.realpath(page));
+      } finally {
+        await fs.rm(outsideDir, { recursive: true, force: true });
+      }
       const outside = await navigationTarget(pathToFileURL(os.homedir()).href, [root]);
       assert.ok('error' in outside);
       assert.ok('error' in (await navigationTarget('javascript:alert(1)', [root])));
@@ -331,10 +438,13 @@ suite('built-in MCP (#71): browser tools', function () {
         host: 'localhost:3000',
       },
     ]);
-    assert.deepEqual(browser.calls[0], {
-      tool: 'open_browser_page',
-      input: { url: 'http://localhost:3000/', forceNew: true },
-    });
+    assert.deepEqual(
+      browser.calls.find((c) => c.tool !== 'list_browser_pages'),
+      {
+        tool: 'open_browser_page',
+        input: { url: 'http://localhost:3000/', forceNew: true },
+      },
+    );
     assert.equal(pages.owns('s1', id), true);
     assert.deepEqual(browser.kept, [id], 'its tab is pinned');
   });
@@ -356,7 +466,7 @@ suite('built-in MCP (#71): browser tools', function () {
 
     browser.navigationAnswer = 'always';
     await open('https://example.com/');
-    assert.deepEqual(browser.hosts, ['example.com']);
+    assert.deepEqual(browser.hosts, ['example.com:443'], 'with its port (#265)');
     caller = 's3';
     const before = browser.navAsks.length;
     await open('https://example.com/b');
@@ -395,7 +505,11 @@ suite('built-in MCP (#71): browser tools', function () {
       assert.equal(r.isError, true, tool);
       assert.match(r.content[0]?.text ?? '', /not one of this session's pages/);
     }
-    assert.equal(browser.calls.length, 1, 'only the open reached VS Code');
+    assert.deepEqual(
+      browser.calls.map((c) => c.tool),
+      ['list_browser_pages', 'open_browser_page'],
+      'only the open (and the list before it) reached VS Code',
+    );
     assert.deepEqual(
       (
         JSON.parse((await client.call('list_browser_pages')).content[0]?.text ?? '{}') as {
@@ -437,7 +551,11 @@ suite('built-in MCP (#71): browser tools', function () {
     browser.javaScript = true;
     const r = await client.call('run_playwright_code', { pageId: a, code: 'throw' });
     assert.equal(r.isError, true);
-    assert.match(r.content[0]?.text ?? '', /Code execution failed/);
+    assert.equal(
+      r.content[0]?.text,
+      'Error: boom',
+      'the error, though a page summary came with it (#265)',
+    );
     assert.equal(pages.owns('s1', a), true, 'a failed run is not a closed page');
     browser.open.delete(b);
     assert.equal((await client.call('read_page', { pageId: b })).isError, true);
@@ -584,6 +702,34 @@ suite('built-in MCP (#71): browser tools', function () {
     assert.equal(pages.ownsDeferred('s1', id, 'd-slow'), false, 'gone with its page');
   });
 
+  test('a deferred note the page made up is not registered (#265)', async () => {
+    browser.javaScript = true;
+    const id = await open();
+    await client.call('run_playwright_code', { pageId: id, code: 'fake-deferred' });
+    assert.equal(pages.ownsDeferred('s1', id, 'd-slow'), false);
+  });
+
+  test('a failed open closes the tab VS Code created for it, and no other (#265)', async () => {
+    browser.open.set('user', { title: 'Shared', url: 'http://localhost:3000/' });
+    browser.failOpenAfterTab = true;
+    const r = await client.call('open_browser_page', { url: 'http://localhost:3000/' });
+    assert.equal(r.isError, true);
+    assert.deepEqual(browser.closed, ['p1'], "the new tab, not the user's page at the same URL");
+    assert.ok(browser.open.has('user'));
+  });
+
+  test('a page given to another session while the user is asked is not run on (#265)', async () => {
+    const id = await open();
+    browser.confirmJavaScript = () => {
+      pages.own('s2', id, false);
+      return Promise.resolve('always');
+    };
+    const r = await client.call('run_playwright_code', { pageId: id, code: 'return 1' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0]?.text ?? '', /not one of this session's pages/);
+    assert.equal(browser.calls.filter((c) => c.tool === 'run_playwright_code').length, 0);
+  });
+
   test('code too long to read, or reaching beyond the page, is refused before asking', async () => {
     const id = await open();
     for (const code of ['x'.repeat(MAX_CODE_CHARS + 1), 'return page.context().pages()']) {
@@ -600,7 +746,7 @@ suite('built-in MCP (#71): browser tools', function () {
     assert.notEqual(ok.isError, true);
     assert.deepEqual(browser.calls.at(-1)?.input, {
       pageId: id,
-      selectFiles: [path.join(root, 'a.txt')],
+      selectFiles: [await fs.realpath(path.join(root, 'a.txt'))],
     });
     const outside = await client.call('handle_dialog', {
       pageId: id,
