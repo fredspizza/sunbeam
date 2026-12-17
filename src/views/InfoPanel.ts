@@ -1,12 +1,15 @@
 import * as vscode from 'vscode';
+import { type ChatPanels } from '../chat/ChatPanels';
 import { type GitService } from '../git/GitService';
 import { type LinkService } from '../links/LinkService';
 import { type SessionStore } from '../model/SessionStore';
+import { lastTurnEnd, targetOf } from '../model/transcriptSearch';
 import { InfoFileDecorations } from './FileDecorations';
 import { breadcrumb } from './infoPresentation';
 import {
   INFO_OPEN_BRANCH,
   INFO_OPEN_FILE,
+  INFO_OPEN_LAST_TURN,
   INFO_OPEN_PLAN,
   InfoTreeProvider,
   type InfoElement,
@@ -23,6 +26,8 @@ export interface InfoPanelDeps {
   selection: SelectionService;
   git: GitService;
   links: LinkService;
+  /** #114: the Last turn row opens the chat at its walkthrough. */
+  chat: Pick<ChatPanels, 'open'>;
   log: vscode.LogOutputChannel;
 }
 
@@ -120,6 +125,12 @@ export class InfoPanel implements vscode.Disposable {
       links.openFileDiff(nodeId, filePath),
     );
     register(INFO_OPEN_BRANCH, (nodeId: string) => links.openBranchGraph(nodeId));
+    register(INFO_OPEN_LAST_TURN, (nodeId: string) => {
+      const node = this.deps.store.get(nodeId);
+      const end = node && lastTurnEnd(node.transcript);
+      if (node && end)
+        this.deps.chat.open(nodeId, { scrollToItem: targetOf(node.transcript, end) });
+    });
 
     // Branch row menu.
     const branchNode = (arg: InfoElement | string | undefined) =>

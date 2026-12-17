@@ -152,8 +152,9 @@ suite('Session Info panel (integration)', () => {
       [
         ['main', 'base: main', 'git-branch', 'sunbeam.info.branch'],
         [workspace, '', 'folder', 'sunbeam.info.directory.cwd'],
+        ['Last turn', '2 files changed · 1 step done · —', 'checklist', 'sunbeam.info.lastTurn'],
       ],
-      'the branch, then the working directory',
+      'the branch, then the working directory, then the last turn (#114)',
     );
     assert.equal(
       section(tree, 'Environment')?.contextValue,

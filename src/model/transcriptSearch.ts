@@ -63,6 +63,23 @@ export function clearedFrom(transcript: readonly TranscriptItem[]): number {
   return 0;
 }
 
+export type TurnEndItem = Extract<TranscriptItem, { kind: 'turnEnd' }>;
+
+/**
+ * The latest finished turn since the last `/clear`, when it did work (#114: the Session Info "Last turn" row): only
+ * turns that did work carry a walkthrough (#73), so a chat-only last turn gives undefined. A running turn does not
+ * count until it ends.
+ */
+export function lastTurnEnd(transcript: readonly TranscriptItem[]): TurnEndItem | undefined {
+  // Backwards to the last turn end only (Session Info asks on every refresh): a `/clear` after it hides it.
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    const t = transcript[i];
+    if (t?.kind === 'turnEnd') return t.summary ? t : undefined;
+    if (t?.kind === 'message' && t.role === 'user' && isClearCommand(t.text)) return undefined;
+  }
+  return undefined;
+}
+
 /** The searchable text of a transcript item and its hit kind; undefined for items without text. */
 function searchable(
   node: SessionNode,

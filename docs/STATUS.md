@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-17 — Session Info "Last turn" row (overview §6.2; #114)
+
+- User decisions on #114 (2026-12-17): the row is the last row under Environment, after Context. It summarizes the
+  latest finished turn and is hidden when that turn did no work.
+- Overview §6.2: the Last turn row; Environment also shows when it is the only row.
+
 ### 2026-12-17 — MCP marketplaces: Discover, Install, Marketplaces (overview §6.7, settings; #159 PR C)
 
 - User decisions on #159 (2026-12-17): secrets become `${env:NAME}` templates on Install; packages are pinned to the
@@ -831,6 +837,34 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #114 — Session Info: "Last turn" row ✅
+
+Branch: `feature/114-last-turn-row`. Decisions (user, recorded in #114): the row is the last one under Environment.
+It summarizes the latest finished turn since the last `/clear` and is hidden when that turn did no work. While a new
+turn runs, the previous row stays.
+
+- **Model** (`transcriptSearch.ts`, next to `clearedFrom`; not in `turnSummary.ts`, where it would make an import
+  cycle with `SessionStore`): `lastTurnEnd` returns the last `turnEnd` item after the last `/clear` when it has a
+  walkthrough. Only turns that did work get one. It walks back only to the last turn end; a `/clear` after it
+  hides it, so Session Info's refreshes do not scan the whole transcript (review).
+- **View** (`infoPresentation.ts` `lastTurnRow`, `InfoTreeProvider` `lastTurn` element): the description is the chat
+  card's headline (`walkthroughHeadline`, now shared from `chatPresentation.ts`) plus `costDifference`. The tooltip
+  adds the context change and lists files (relative to the effective cwd), commands (`✓` / `✗` / `•` with their exit
+  status) and steps, cut at 10 rows per list. Subagents (drill-in) use their own transcript.
+- **Click**: the hidden command `sunbeam.info.openLastTurn` opens the chat with a `scrollToItem` target for the
+  `turnEnd` item. `chatItemIdOf` now maps a `turnEnd` item that has a walkthrough to its card (`<id>w`).
+  `InfoPanel` gets `chat` (only `open`) as a new dependency.
+- **Chat webview** (review): scrolling to a walkthrough opens it when collapsed. While walkthroughs are hidden, it
+  shows that one card until the setting changes, the way #231 reveals a hidden tool card (`revealedWalkthroughs`).
+  A new scroll also moves the highlight: before, an earlier highlight within its 1.5 s stayed, so two cards were
+  highlighted and the test report named the first.
+- **Limitation**: replayed history gets no walkthrough (#73). After a reconnect that replays the history, the row is
+  hidden until the next turn that does work, just as the chat card disappears.
+- **Tests**: unit tests for the row (counts, cost, `—`, tooltip and its cut, hidden cases, a turn after `/clear`, the
+  running turn) and for the click target resolving to the walkthrough card. The integration test in
+  `chatWalkthrough.test.ts` checks that the command opens a collapsed card, and that it shows a card while
+  walkthroughs are hidden and forgets it once the setting changes.
 
 ## #159 — MCP servers: MCP marketplaces (PR C) ✅
 

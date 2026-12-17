@@ -8,6 +8,7 @@ import { delegateOf, type Plan, type SessionNode } from '../model/types';
 import {
   directoryRow,
   fileRows,
+  lastTurnRow,
   planEntryDescription,
   planDocLabel,
   planEntryIcon,
@@ -56,7 +57,9 @@ export type InfoElement =
   | { type: 'file'; nodeId: string; path: string; status?: string | undefined; branchView: boolean }
   | { type: 'branchChangesUnavailable'; nodeId: string }
   /** #159: a row of the MCP Servers section (`mcpInfoRows` key). */
-  | { type: 'mcpServer'; nodeId: string; key: string };
+  | { type: 'mcpServer'; nodeId: string; key: string }
+  /** #114: the latest finished turn's walkthrough, last under Environment. */
+  | { type: 'lastTurn'; nodeId: string };
 
 async function isDirectory(p: string): Promise<boolean> {
   try {
@@ -69,6 +72,8 @@ async function isDirectory(p: string): Promise<boolean> {
 export const INFO_OPEN_PLAN = 'sunbeam.info.openPlan';
 export const INFO_OPEN_FILE = 'sunbeam.info.openFile';
 export const INFO_OPEN_BRANCH = 'sunbeam.info.openBranchGraph';
+/** #114: opens the chat at the last turn's walkthrough card. */
+export const INFO_OPEN_LAST_TURN = 'sunbeam.info.openLastTurn';
 /** The Settings rows' QuickPick (#37); registered by the Sessions panel. */
 export const CHANGE_SETTING = 'sunbeam.changeSetting';
 
@@ -234,6 +239,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       case 'otherOption':
       case 'agentInstructions':
       case 'mcpServer':
+      case 'lastTurn':
       case 'planEntry':
       case 'planDoc':
       case 'noPlan':
@@ -271,16 +277,24 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     return this.fields(node).some((r) => r.field === 'usage');
   }
 
+  /** The Last turn row (#114), when the latest finished turn did work. */
+  private lastTurn(node: SessionNode) {
+    return lastTurnRow(node, this.store.effectiveRoots(node.id)?.cwd, this.locale);
+  }
+
   /**
    * Environment rows (#203): the branch (when the folder exists and is in a git repository), the working
-   * directory, then each additional directory, then Context (#216). Subagents show the effective (inherited)
-   * directories (#103).
+   * directory, then each additional directory, then Context (#216), then Last turn (#114). Subagents show the
+   * effective (inherited) directories (#103).
    */
   private async environment(node: SessionNode): Promise<InfoElement[]> {
     const nodeId = node.id;
-    const context: InfoElement[] = this.hasContext(node)
-      ? [{ type: 'field', nodeId, field: 'usage' }]
-      : [];
+    const context: InfoElement[] = [
+      ...(this.hasContext(node)
+        ? [{ type: 'field' as const, nodeId, field: 'usage' as const }]
+        : []),
+      ...(this.lastTurn(node) ? [{ type: 'lastTurn' as const, nodeId }] : []),
+    ];
     const roots = this.store.effectiveRoots(nodeId);
     if (!roots?.cwd) return context;
     const exists = await isDirectory(roots.cwd);
@@ -324,9 +338,9 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
     const sections: InfoElement[] = [];
     this.shownRoots = { nodeId, key: this.rootsKey(nodeId) };
     const cwd = this.store.effectiveRoots(nodeId)?.cwd;
-    // Environment whenever there is a working directory (#203) or Context (#216); a missing folder is flagged on
-    // its row.
-    if (cwd || this.hasContext(node)) {
+    // Environment whenever there is a working directory (#203), Context (#216) or Last turn (#114); a missing
+    // folder is flagged on its row.
+    if (cwd || this.hasContext(node) || this.lastTurn(node)) {
       const branch =
         !!cwd &&
         (await isDirectory(cwd)) &&
@@ -515,7 +529,27 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         return this.agentInstructionsItem(node);
       case 'mcpServer':
         return this.mcpServerItem(node, element.key);
+      case 'lastTurn':
+        return this.lastTurnItem(node);
     }
+  }
+
+  /** #114: the last turn's walkthrough; click opens the chat at its card. */
+  private lastTurnItem(node: SessionNode): vscode.TreeItem {
+    const row = this.lastTurn(node);
+    if (!row) return new vscode.TreeItem('(no last turn)');
+    const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
+    item.id = `${node.id}/environment/lastTurn`;
+    item.description = row.description;
+    item.tooltip = row.tooltip;
+    item.iconPath = new vscode.ThemeIcon('checklist');
+    item.contextValue = 'sunbeam.info.lastTurn';
+    item.command = {
+      command: INFO_OPEN_LAST_TURN,
+      title: 'Show in Chat',
+      arguments: [node.id],
+    };
+    return item;
   }
 
   /** #159: one server of the MCP Servers section. */

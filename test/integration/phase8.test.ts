@@ -145,8 +145,8 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
     const envRows = await api.infoPanel.provider.getChildren(environment);
     assert.deepEqual(
       envRows.map((e) => e.type),
-      ['directory'],
-      'the working directory, no branch row',
+      ['directory', 'lastTurn'],
+      'the working directory, no branch row; the cached last turn (#114)',
     );
     const cwdItem = await api.infoPanel.provider.getTreeItem(envRows[0]!);
     assert.equal(cwdItem.description, 'not found');

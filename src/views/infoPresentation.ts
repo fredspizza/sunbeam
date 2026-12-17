@@ -4,9 +4,18 @@
  */
 import path from 'node:path';
 import { isProposedPlanId, proposedPlan } from '../model/plans';
+import {
+  commandStatus,
+  contextDifference,
+  costDifference,
+  shortCommand,
+  walkthroughHeadline,
+} from '../chat/chatPresentation';
 import { type SessionStore } from '../model/SessionStore';
+import { lastTurnEnd } from '../model/transcriptSearch';
 import { recordStartMcpServers } from '../model/config';
 import {
+  type CommandOutcome,
   type McpSetupSource,
   type ModifiedFile,
   type Plan,
@@ -215,4 +224,74 @@ export function mcpInfoRows(root: SessionLive): McpInfoRow[] {
       icon: 'warning',
     })),
   ];
+}
+
+const COMMAND_MARK: Record<CommandOutcome, string> = {
+  ok: '✓',
+  failed: '✗',
+  cancelled: '•',
+  unknown: '•',
+};
+
+/** Rows per list in the "Last turn" tooltip; the rest are counted. */
+const LAST_TURN_TOOLTIP_ROWS = 10;
+
+export interface LastTurnRow {
+  label: string;
+  /** The walkthrough headline and the cost the turn added (`—` when unknown). */
+  description: string;
+  tooltip: string;
+}
+
+function tooltipList(title: string, lines: string[]): string[] {
+  if (!lines.length) return [];
+  const more = lines.length - LAST_TURN_TOOLTIP_ROWS;
+  return [
+    '',
+    `${title}:`,
+    ...lines.slice(0, LAST_TURN_TOOLTIP_ROWS).map((l) => `  ${l}`),
+    ...(more > 0 ? [`  … and ${more} more`] : []),
+  ];
+}
+
+/**
+ * The Environment section's "Last turn" row (#114): the walkthrough (#73) of the node's latest finished turn,
+ * undefined when that turn did no work (or there is none since the last `/clear`).
+ */
+export function lastTurnRow(
+  node: SessionNode,
+  cwd: string | undefined,
+  locale?: string,
+): LastTurnRow | undefined {
+  const s = lastTurnEnd(node.transcript)?.summary;
+  if (!s) return undefined;
+  const headline = walkthroughHeadline(s);
+  const cost = costDifference(s.usageBefore, s.usageAfter, locale);
+  const context = contextDifference(s.usageBefore, s.usageAfter);
+  const rel = (p: string) => {
+    const r = cwd ? path.relative(cwd, p) : p;
+    return r === '' || r.startsWith('..') || path.isAbsolute(r) ? p : r;
+  };
+  return {
+    label: 'Last turn',
+    description: `${headline} · ${cost}`,
+    tooltip: [
+      `Last turn: ${headline}`,
+      `Cost: ${cost}`,
+      ...(context ? [`Context: ${context}`] : []),
+      ...tooltipList(
+        'Files changed',
+        s.files.map((f) => rel(f.path)),
+      ),
+      ...tooltipList(
+        'Commands',
+        s.commands.map(
+          (c) => `${COMMAND_MARK[c.outcome]} ${shortCommand(c.command)} (${commandStatus(c)})`,
+        ),
+      ),
+      ...tooltipList('Steps done', s.completedSteps),
+      '',
+      'Click to show the walkthrough in the chat.',
+    ].join('\n'),
+  };
 }
