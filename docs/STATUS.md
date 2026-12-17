@@ -67,6 +67,51 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Audio file cards (chat spec §2; #188)
+
+- Scope (user decisions, on #188): an inline player (native `<audio controls>`, no autoplay, `preload="none"`) plus
+  Open and Save As; generic like #189 (ACP `audio` blocks, `resource_link`, embedded `resource` blobs, `send_file`),
+  recognized by `audio/*` MIME type or `.mp3`/`.wav`/`.ogg`/`.oga`/`.opus`/`.m4a`/`.aac`/`.flac`; the player only for
+  embedded audio and local files inside the session's folders within `sunbeam.chat.inlineContentLimit`.
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `vscode.audioPreview` opens
+  `*.{mp3,wav,ogg,oga}` only, so `.opus`/`.m4a`/`.aac`/`.flac` cards also offer Open in Default App (the #189 action
+  and host checks, extended to these extensions).
+- Implementation choices: audio data reaches the webview through the image registry (`aud-<type>-<hash>` keys next to
+  `img-…`, the same `images` message and drop/sync), and local audio is read by the thumbnail reader with the audio
+  type, so the limit, LRU cache and root checks are shared. Only an allow-list of audio types becomes a `data:` URI;
+  a type with parameters (`audio/opus; rate=48000`) plays as its base type, and an unknown type plays by a known
+  extension. The chat CSP gains `media-src data:`. `withoutImageData` also drops `audio` block data from the
+  transcript cache. Text-only consumers (`textWithFileLinks`) read `[audio]`, as audio did before it became a card.
+- Known limit: a player whose item re-renders (a streaming message, a tool call update) is rebuilt, so playback
+  stops then; audio usually arrives as a finished block, so this was left as is.
+- Review committee fixes (#188 review, PR #277; Claude, Antigravity and Codex reviewers):
+  - **Secrets:** audio is never read from files that usually hold secrets: `fileCard` checks the path and name, and
+    `readThumbnail` resolves symlinks and refuses a secret target, reading the resolved path inside the resolved
+    roots (as #241's text previews).
+  - **Type lookups:** extension and MIME lookups use own keys only (`ownValue`), so `x.constructor` no longer
+    crashes the chat.
+  - **Open in Default App:** the path is resolved once and checked against the resolved session folders unless the
+    user already confirmed, so a symlink re-pointed after `fileAction`'s check asks first. A `false` from
+    `openExternal` is reported.
+  - **Classification:** an `audio/*` type rules out video by extension (`recording.mp4` typed `audio/mp4`), and an
+    image never also gets a player (an explicit audio or video type wins over an image name; an image name wins over
+    the path's audio extension).
+  - **Limits and caching:** embedded text named like audio is limited as text. Blob resources always carry a block
+    held by the resource, so keys stay stable and live also without a MIME type. The thumbnail and audio cache key
+    includes the size. The transcript cache drops blobs of image, audio and video resources (by type or extension),
+    keeping `bytes`.
+  - **User messages and names:** a replayed user audio message shows an `[audio]` chip. Unknown audio types are named
+    by their subtype (`audio/x-aiff` → `audio.aiff`, else `.bin`). Open on audio VS Code cannot play (`.m4a`, …)
+    says so instead of opening a binary text editor.
+  - Dropped: "`.m4a`/`.aac` cannot play inline": VS Code 1.151's `libffmpeg.dylib` includes the AAC decoder.
+  - Not unit-tested: the symlink race itself (not deterministic); the integration suite still covers the #189
+    symlink cases.
+- Tests: unit `fileCards.test.ts` (types, names, keys, limits, outside/missing/cached, `[audio]`) and
+  `images.test.ts` (data URIs, registry keys, cache stripping); integration `chatFiles.test.ts` (an ACP `audio`
+  block in `files-v1` plays inline, Save As writes its bytes, Open uses `vscode.audioPreview`; `send_file` with
+  `.mp3` and `.m4a` inside the folder plays inline, `.m4a` offers Open in Default App; an outside `.mp3` has no
+  player). `RenderedFileCard.audio` reports a player with data.
+
 ### 2026-12-16 — Video file cards (chat spec §2; #189)
 
 - Scope (user decisions, on #189): generic, wherever file cards already work (`resource_link`, embedded `resource`

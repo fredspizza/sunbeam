@@ -320,6 +320,8 @@ export function chatHtml(webview: vscode.Webview, dist: vscode.Uri, nonce: strin
     `style-src ${webview.cspSource} 'nonce-${nonce}'`,
     `font-src ${webview.cspSource}`,
     `img-src ${webview.cspSource} data:`,
+    // Inline audio players on file cards (#188): `data:` URIs of accepted audio types only.
+    'media-src data:',
   ].join('; ');
   return `<!DOCTYPE html>
 <html lang="en">

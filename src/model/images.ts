@@ -13,12 +13,26 @@ export function base64Bytes(data: string): number {
   return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
 }
 
-/** An ACP `image` block without its data: `bytes` records how large it was. Other values are returned as is. */
+/**
+ * An ACP `image` or `audio` (#188) block without its data: `bytes` records how large it was. Other values are returned
+ * as is.
+ */
 function stripImage(block: unknown): unknown {
   if (!isRecord(block)) return block;
-  if (block['type'] === 'image' && typeof block['data'] === 'string') {
+  if (
+    (block['type'] === 'image' || block['type'] === 'audio') &&
+    typeof block['data'] === 'string'
+  ) {
     const { data, ...rest } = block;
     return { ...rest, bytes: base64Bytes(data) };
+  }
+  // Embedded media resources (#188 review): their blob goes too, as for image and audio blocks; `bytes` on the
+  // resource records how large it was. Other blobs are kept.
+  if (block['type'] === 'resource' && isRecord(block['resource'])) {
+    const res = block['resource'];
+    if (typeof res['blob'] !== 'string' || !isMediaResource(res)) return block;
+    const { blob, ...rest } = res;
+    return { ...block, resource: { ...rest, bytes: base64Bytes(blob) } };
   }
   // Tool call content wraps content blocks: `{ type: 'content', content: { type: 'image', … } }`.
   if (block['type'] === 'content' && isRecord(block['content'])) {
@@ -28,7 +42,19 @@ function stripImage(block: unknown): unknown {
   return block;
 }
 
-/** Content blocks with image data dropped (for the transcript cache). Returns the same array when nothing changed. */
+/** Media file extensions (images, audio #188, video #189), for resources without a media MIME type. */
+const MEDIA_NAME =
+  /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|mp3|wav|ogg|oga|opus|m4a|aac|flac|mp4|webm|mov|m4v)$/i;
+
+/** An embedded resource holding an image, audio or video, by its MIME type or its URI's extension. */
+function isMediaResource(res: Record<string, unknown>): boolean {
+  const type = typeof res['mimeType'] === 'string' ? res['mimeType'].toLowerCase() : '';
+  if (/^(image|audio|video)\//.test(type)) return true;
+  const uri = typeof res['uri'] === 'string' ? res['uri'].replace(/[?#].*$/, '') : '';
+  return MEDIA_NAME.test(uri);
+}
+
+/** Content blocks with image, audio and media resource data dropped (for the transcript cache). Returns the same array when nothing changed. */
 export function withoutImageData<T extends unknown[] | undefined>(blocks: T): T {
   if (!blocks) return blocks;
   const out = blocks.map(stripImage);

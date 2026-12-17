@@ -11,6 +11,9 @@ import { ScriptedPrompter } from '../support/prompter';
 
 const EXTENSION_ID = 'soliscode.sunbeam';
 const HARNESS = 'mock-files';
+/** A tiny valid WAV file (8 silent samples), the same as the scenario's ACP `audio` block (#188). */
+const WAV_BASE64 =
+  'UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /**
  * #187: files an agent returns are file cards in its message, at their place in the text, and `send_file` posts
@@ -101,7 +104,7 @@ suite('Chat file cards (integration, #187)', function () {
         arguments: { paths: [shot], caption: 'The screenshot' },
       }),
     );
-    await waitFor(() => cards(id).length === 8, 10_000, 'eight file cards');
+    await waitFor(() => cards(id).length === 9, 10_000, 'nine file cards');
 
     // send_file's card comes first (after its tool call), then the message's cards in text order.
     assert.deepEqual(
@@ -115,6 +118,7 @@ suite('Chat file cards (integration, #187)', function () {
         ['remote.png', 'link'],
         ['away.txt', 'file'],
         ['recording', 'file'],
+        ['audio.wav', 'embedded'],
       ],
     );
     const node = api.store.getSession(id)!;
@@ -302,6 +306,79 @@ suite('Chat file cards (integration, #187)', function () {
       await waitFor(() => prompter.defaultAppFiles.length === 2, 10_000, 'alias opened');
       assert.deepEqual(prompter.defaultAppFiles, [realMov, realMov], 'the target, not the link');
     }
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+
+  test('audio cards play in the chat, open in VS Code and save through Save As (#188)', async () => {
+    prompter.reset();
+    const wav = Buffer.from(WAV_BASE64, 'base64');
+    const mp3 = path.join(fixture, 'clip.mp3');
+    const m4a = path.join(fixture, 'clip.m4a');
+    const outside = path.join(tmp, 'away.mp3');
+    await fs.writeFile(mp3, wav);
+    await fs.writeFile(m4a, wav);
+    await fs.writeFile(outside, wav);
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({ name: 'send_file', arguments: { paths: [mp3, m4a, outside] } }),
+    );
+    // The scenario's ACP `audio` block (embedded data) and the sent files inside the session's folder play inline.
+    await waitFor(
+      () => card(id, 'audio.wav')?.audio === true && card(id, 'clip.mp3')?.audio === true,
+      10_000,
+      'audio players',
+    );
+    await waitFor(() => card(id, 'clip.m4a')?.audio === true, 10_000, 'm4a player');
+    assert.deepEqual(card(id, 'audio.wav')?.actions, [
+      'file-preview',
+      'file-open',
+      'file-openSide',
+      'file-saveAs',
+    ]);
+    // VS Code's audio preview does not play .m4a: it also opens in the default app.
+    assert.equal(card(id, 'clip.mp3')?.actions.includes('file-openDefault'), false);
+    assert.equal(card(id, 'clip.m4a')?.actions.includes('file-openDefault'), true);
+    // Outside the session's folders nothing is read: no player until the user acts on it.
+    assert.equal(card(id, 'away.mp3')?.audio, false);
+    assert.deepEqual(card(id, 'away.mp3')?.flags, ['Outside session folders']);
+
+    // Save As writes the embedded audio's bytes where the user chose.
+    const saved = path.join(tmp, 'saved-audio.wav');
+    prompter.saveFileValue = saved;
+    await click(id, 'audio.wav', 'saveAs');
+    await waitForAsync(
+      async () => (await fs.readFile(saved).catch(() => Buffer.alloc(0))).equals(wav),
+      'audio saved',
+    );
+
+    // Open plays embedded audio in VS Code's built-in audio preview (from its private temporary copy).
+    await click(id, 'audio.wav', 'open');
+    await waitFor(
+      () =>
+        vscode.window.tabGroups.all
+          .flatMap((g) => g.tabs)
+          .some(
+            (t) =>
+              t.input instanceof vscode.TabInputCustom &&
+              t.input.viewType === 'vscode.audioPreview' &&
+              path.basename(t.input.uri.fsPath) === 'audio.wav',
+          ),
+      10_000,
+      'audio preview',
+    );
+
+    // Open on audio VS Code cannot play says so instead of showing the bytes in a text editor (#188 review).
+    await click(id, 'clip.m4a', 'open');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(tabFor(m4a), false, 'no editor for audio VS Code cannot play');
+
+    // Open in Default App hands the .m4a to the system (recorded by the test prompter, never launched).
+    await click(id, 'clip.m4a', 'openDefault');
+    await waitFor(() => prompter.defaultAppFiles.length === 1, 10_000, 'default app');
+    assert.deepEqual(prompter.defaultAppFiles, [await fs.realpath(m4a)]);
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 

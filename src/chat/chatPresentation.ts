@@ -164,6 +164,16 @@ function isImageBlock(block: unknown): block is Record<string, unknown> {
   return isRecord(block) && block['type'] === 'image';
 }
 
+/**
+ * The chip label of a user message's attachment: its title, name or URI; blocks without one (an ACP `audio` block
+ * replayed from history, #188 review) by their type, `[audio]`, as their text used to read.
+ */
+function attachmentLabel(a: unknown): string {
+  if (!isRecord(a)) return '';
+  const res = isRecord(a['resource']) ? a['resource'] : undefined;
+  return text(a['title'], a['name'], a['uri'], res?.['uri']) || `[${text(a['type'], 'file')}]`;
+}
+
 /** An ACP image block for the chat (#59): its data by key, or a placeholder (cached blocks keep `bytes`). */
 function imageView(ctx: ChatContext, block: Record<string, unknown>): ImageView {
   const key = ctx.images?.key(block);
@@ -312,6 +322,8 @@ export function fileCardSource(
 function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
   return cards.flatMap((c) => [
     ...(c?.image?.key ? [c.image.key] : []),
+    // Inline audio (#188) takes the same path.
+    ...(c?.audio?.key ? [c.audio.key] : []),
     // An HTML preview's local images (#243).
     ...Object.values(c?.htmlImages ?? {}),
   ]);
@@ -337,8 +349,8 @@ export function chatImageKeys(items: readonly ChatItem[]): string[] {
 }
 
 /**
- * One ACP content block of a tool call: text as Markdown; images, resource links and embedded resources as file
- * cards (#187). `fileIndex`: the block's position among the call's file cards.
+ * One ACP content block of a tool call: text as Markdown; images, audio (#188), resource links and embedded resources
+ * as file cards (#187). `fileIndex`: the block's position among the call's file cards.
  */
 function blockText(ctx: ChatContext, roots: Roots, block: unknown, fileIndex: number): ToolBlock {
   if (!isRecord(block)) return { type: 'other', text: String(block) };
@@ -935,9 +947,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
             id,
             kind: 'user',
             text: t.text,
-            attachments: (t.attachments ?? [])
-              .filter((a) => !isImageBlock(a))
-              .map((a) => (isRecord(a) ? text(a['title'], a['name'], a['uri']) : '')),
+            attachments: (t.attachments ?? []).filter((a) => !isImageBlock(a)).map(attachmentLabel),
             ...(images ? { images } : {}),
             ...(t.steered ? { steered: true } : {}),
             ...(t.title ? { title: t.title } : {}),

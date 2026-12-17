@@ -1,7 +1,7 @@
 import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
 import { renderHtmlPreview } from './htmlPreview';
-import { formatBytes, imageDataUri } from './images';
+import { audioDataUri, formatBytes, imageDataUri } from './images';
 import { renderCode, renderMarkdown } from './markdown';
 import { blockBoundary } from './textSplit';
 import {
@@ -181,6 +181,18 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       });
     } else thumbnail = img;
   }
+  // Inline audio (#188): the browser's own player, never played automatically; a `data:` URI of an accepted type only.
+  const audioData = card.audio?.key ? ctx.image(card.audio.key) : undefined;
+  const audioSrc = audioData && audioDataUri(audioData.mimeType, audioData.data);
+  const player = audioSrc
+    ? h('audio', {
+        class: 'file-card-audio',
+        controls: true,
+        preload: 'none',
+        src: audioSrc,
+        'aria-label': `Play ${card.name}`,
+      })
+    : null;
   return h(
     'div',
     {
@@ -210,6 +222,7 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       toolbar,
     ),
     thumbnail,
+    player,
     card.text !== undefined &&
       (card.preview === 'markdown' || card.preview === 'text' || card.preview === 'html')
       ? filePreview(ctx, itemId, card, card.preview, card.text)

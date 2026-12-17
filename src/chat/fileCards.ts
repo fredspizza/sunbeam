@@ -12,11 +12,14 @@ import { base64Bytes } from '../model/images';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import { type ImageRegistry } from './imageRegistry';
 import {
+  AUDIO_EXTENSIONS,
   base64Length,
   extensionForMime,
   imageDataUri,
   imageMimeForName,
+  isAudioMime,
   isImageMime,
+  ownValue,
 } from './webview/images';
 import { type FileCardView, type FilePreviewKind, type ImageView } from './webview/protocol';
 
@@ -45,13 +48,16 @@ export type FileSource =
       mimeType?: string | undefined;
       /** Embedded text. */
       text?: string | undefined;
-      /** Embedded base64 data (an image or a blob). */
+      /** Embedded base64 data (an image, audio or a blob). */
       data?: string | undefined;
       /** The size, also when the data was not kept (cached images keep `bytes`). */
       bytes?: number | undefined;
       /** The `file://` URI it names, if any (shown, never read). */
       uri?: string | undefined;
-      /** The ACP image block itself: the image registry keys blocks by identity and holds them weakly (#59). */
+      /**
+       * The ACP image or audio block itself: the image registry keys blocks by identity and holds them weakly (#59,
+       * #188).
+       */
       block?: Record<string, unknown> | undefined;
     };
 
@@ -71,7 +77,10 @@ function num(v: unknown): number | undefined {
 export function isFileBlock(block: unknown): block is Record<string, unknown> {
   return (
     isRecord(block) &&
-    (block['type'] === 'image' || block['type'] === 'resource_link' || block['type'] === 'resource')
+    (block['type'] === 'image' ||
+      block['type'] === 'audio' ||
+      block['type'] === 'resource_link' ||
+      block['type'] === 'resource')
   );
 }
 
@@ -138,7 +147,10 @@ function uriSource(
   return { kind, uri, name: name ?? (baseName(uri) || uri), mimeType, bytes };
 }
 
-/** An image block for a blob resource, one per resource object, so the image registry keeps one key for it. */
+/**
+ * A media block for a blob resource (an image, or audio #188), one per resource object, so the image registry keeps
+ * one key for it.
+ */
 const blobBlocks = new WeakMap<object, Record<string, unknown>>();
 function blobImageBlock(
   res: Record<string, unknown>,
@@ -150,7 +162,7 @@ function blobImageBlock(
   return block;
 }
 
-/** The source of an `image`, `resource_link` or `resource` block; undefined for other blocks. */
+/** The source of an `image`, `audio`, `resource_link` or `resource` block; undefined for other blocks. */
 export function fileSource(block: unknown): FileSource | undefined {
   if (!isFileBlock(block)) return undefined;
   const mimeType = str(block['mimeType']);
@@ -172,6 +184,19 @@ export function fileSource(block: unknown): FileSource | undefined {
         block,
       };
     }
+    case 'audio': {
+      // ACP audio (#188): base64 data and a MIME type, no URI. Cached blocks keep only `bytes`.
+      const data = str(block['data']);
+      const type = audioType('', mimeType);
+      return {
+        kind: 'embedded',
+        name: `audio.${audioExtension(type)}`,
+        mimeType: mimeType ?? type,
+        data,
+        bytes: data ? base64Bytes(data) : num(block['bytes']),
+        block,
+      };
+    }
     case 'resource_link': {
       const uri = str(block['uri']) ?? '';
       return uriSource(
@@ -189,13 +214,20 @@ export function fileSource(block: unknown): FileSource | undefined {
       const resMime = str(res['mimeType']) ?? mimeType;
       return {
         kind: 'embedded',
-        name: videoName((uri && baseName(uri)) || 'resource', resMime),
+        name: mediaName((uri && baseName(uri)) || 'resource', resMime),
         mimeType: resMime,
         text,
         data: blob,
-        bytes: text !== undefined ? Buffer.byteLength(text) : blob ? base64Bytes(blob) : undefined,
+        // A cached media resource keeps only `bytes` (#188 review).
+        bytes:
+          text !== undefined
+            ? Buffer.byteLength(text)
+            : blob
+              ? base64Bytes(blob)
+              : num(res['bytes']),
         uri,
-        ...(blob && resMime ? { block: blobImageBlock(res, resMime, blob) } : {}),
+        // Also without a type (#188 review): the card keys its media from a block held by the resource itself.
+        ...(blob ? { block: blobImageBlock(res, resMime ?? '', blob) } : {}),
       };
     }
   }
@@ -384,6 +416,9 @@ export function previewKind(
 /** The image type of a source, by MIME type or name; undefined when it is not an inline image type. */
 function imageType(name: string, mimeType: string | undefined): string | undefined {
   if (mimeType && isImageMime(mimeType)) return mimeType.toLowerCase();
+  // An explicit audio or video type wins over an image name (#188 review): never both a thumbnail and a player.
+  const base = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (base?.startsWith('audio/') || base?.startsWith('video/')) return undefined;
   return imageMimeForName(name);
 }
 
@@ -403,10 +438,23 @@ const VIDEO_EXTENSIONS: Record<string, string> = {
   'video/m4v': 'm4v',
 };
 /**
- * Videos VS Code's built-in preview cannot play (it plays `.mp4` and `.webm`, checked in VS Code 1.151): their cards
- * also offer Open in Default App (#189). By extension only, as the system opens a file by its extension.
+ * Media VS Code's built-in previews cannot play: videos other than `.mp4` and `.webm` (#189), audio other than `.mp3`,
+ * `.wav`, `.ogg` and `.oga` (#188; both checked in VS Code 1.151). Their cards also offer Open in Default App. By
+ * extension only, as the system opens a file by its extension.
  */
-const DEFAULT_APP_VIDEO = /\.(mov|m4v)$/i;
+const DEFAULT_APP_MEDIA = /\.(mov|m4v|opus|m4a|aac|flac)$/i;
+
+/** Audio files (#188) by extension. */
+const AUDIO_TYPES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/opus',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+};
 
 /**
  * The video type of a source by MIME type (`video/*`, without parameters such as `; codecs=vp9`, #189 review) or
@@ -416,13 +464,65 @@ export function videoType(name: string, mimeType: string | undefined): string | 
   const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
   if (imageType(name, type) || type?.startsWith('image/')) return undefined;
   if (type?.startsWith('video/')) return type;
+  // An audio type rules out video (#188 review): `recording.mp4` typed `audio/mp4` is audio.
+  if (type?.startsWith('audio/')) return undefined;
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : VIDEO_TYPES[name.slice(dot + 1).toLowerCase()];
+  // Own keys only (#188 review): `x.constructor` must not find `Object.prototype.constructor`.
+  return dot < 0 ? undefined : ownValue(VIDEO_TYPES, name.slice(dot + 1).toLowerCase());
 }
 
-/** Whether a local video file opens in the system's default app (#189): `.mov` and `.m4v`, by its path. */
+/**
+ * Whether a local media file opens in the system's default app: `.mov` and `.m4v` video (#189), `.opus`, `.m4a`,
+ * `.aac` and `.flac` audio (#188), by its path.
+ */
 export function opensInDefaultApp(file: string): boolean {
-  return DEFAULT_APP_VIDEO.test(file);
+  return DEFAULT_APP_MEDIA.test(file);
+}
+
+/**
+ * The audio type of a source (#188) by MIME type (`audio/*`, without parameters) or extension; undefined for other
+ * files. `audio/ogg` names are kept as they are, so `.oga` stays `.oga`.
+ */
+export function audioType(name: string, mimeType: string | undefined): string | undefined {
+  const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (type?.startsWith('audio/')) return type;
+  if (type?.startsWith('image/') || type?.startsWith('video/')) return undefined;
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? undefined : ownValue(AUDIO_TYPES, name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * The extension for an audio type (#188): a known type's, else its subtype when it is a plain word (`audio/x-aiff`
+ * → `aiff`, #188 review), else `bin`; never `audio`.
+ */
+function audioExtension(type: string | undefined): string {
+  if (!type) return 'bin';
+  const known = ownValue(AUDIO_EXTENSIONS, type);
+  if (known) return known;
+  const sub = /^audio\/(?:x-)?([a-z0-9]{1,10})$/.exec(type)?.[1];
+  return sub ?? 'bin';
+}
+
+/** A local or embedded source's audio type (#188): by its name or type, then a local file's own path. */
+export function sourceAudio(source: FileSource): string | undefined {
+  if (source.kind === 'remote' || source.kind === 'link') return undefined;
+  const type = audioType(source.name, source.mimeType);
+  // An image by its name or type is never audio by its path (#188 review), as for video.
+  if (source.kind === 'file' && !type && !imageType(source.name, source.mimeType))
+    return audioType(source.path, source.mimeType);
+  return type;
+}
+
+/**
+ * The type the chat plays a source's audio as (#188): its audio type when the chat plays it, else the type its
+ * extension names (an agent's `audio/x-unknown` for a `.mp3`); undefined when it plays neither.
+ */
+function playableAudio(source: FileSource, type: string): string | undefined {
+  if (isAudioMime(type)) return type;
+  const byName =
+    audioType(source.name, undefined) ??
+    (source.kind === 'file' ? audioType(source.path, undefined) : undefined);
+  return byName && isAudioMime(byName) ? byName : undefined;
 }
 
 /**
@@ -448,14 +548,19 @@ function defaultAppPath(source: FileSource): string | undefined {
 }
 
 /**
- * The name for embedded video (#189) with the extension of its MIME type when it has none of its own, so the file
- * written to open it plays in VS Code's preview or the system's player. Other names are kept.
+ * The name for embedded video (#189) or audio (#188) with the extension of its MIME type when it has none of its
+ * own, so the file written to open it plays in VS Code's preview or the system's player. Other names are kept.
  */
-function videoName(name: string, mimeType: string | undefined): string {
-  const type = videoType(name, mimeType);
-  if (!type || videoType(name, undefined)) return name;
-  const ext = VIDEO_EXTENSIONS[type];
-  return ext ? `${name}.${ext}` : name;
+function mediaName(name: string, mimeType: string | undefined): string {
+  const video = videoType(name, mimeType);
+  if (video) {
+    if (videoType(name, undefined)) return name;
+    const ext = ownValue(VIDEO_EXTENSIONS, video);
+    return ext ? `${name}.${ext}` : name;
+  }
+  const audio = audioType(name, mimeType);
+  if (!audio || audioType(name, undefined)) return name;
+  return `${name}.${audioExtension(audio)}`;
 }
 
 /** A codicon for a source's type. */
@@ -464,6 +569,7 @@ function iconFor(source: FileSource): string {
   const { name, mimeType } = source;
   if (imageType(name, mimeType) || mimeType?.startsWith('image/')) return 'file-media';
   if (sourceVideo(source)) return 'device-camera-video';
+  if (sourceAudio(source)) return 'music';
   if (isMarkdown(name, mimeType)) return 'markdown';
   if (mimeType === 'application/pdf' || /\.pdf$/i.test(name)) return 'file-pdf';
   if (CODE.test(name)) return 'file-code';
@@ -482,8 +588,16 @@ export interface FileFacts {
   checked(absPath: string): boolean;
   /** Records that the user acted on a file outside the session's folders (#209), and re-renders. */
   markChecked(absPath: string): void;
-  /** The image key of a thumbnail of a local image file inside `roots` within `limitBytes`. */
-  thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined;
+  /**
+   * The image key of a thumbnail of a local image file inside `roots` within `limitBytes`; with `mimeType`, the key of
+   * a local file of that type (inline audio, #188).
+   */
+  thumbnail(
+    absPath: string,
+    roots: readonly string[],
+    limitBytes: number,
+    mimeType?: string,
+  ): string | undefined;
   /**
    * The text of a local text file inside `roots` within `limitBytes`, at most `PREVIEW_TEXT_MAX_BYTES` of it
    * (`truncated` when there is more), for `send_file` previews (#241); undefined while unknown or when it is not
@@ -565,13 +679,19 @@ export function fileSourceRef(source: FileSource): string {
 
 /** The card for a file block (#187); `index` is its position among its item's cards. */
 export function fileCard(ctx: FileCardContext, source: FileSource, index: number): FileCardView {
-  // Video (#189): its type shows on the card also when only the extension tells it; `.mov`/`.m4v` also open in
-  // the system's player (Open in Default App), as VS Code's preview does not play them.
+  // Video (#189) and audio (#188): the type shows on the card also when only the extension tells it; types VS
+  // Code's previews do not play (`.mov`, `.m4a`, …) also open in the system's player (Open in Default App).
   const video = sourceVideo(source);
-  const mimeType = source.mimeType ?? video;
+  const audio = video ? undefined : sourceAudio(source);
+  const mimeType = source.mimeType ?? video ?? audio;
   const appPath = defaultAppPath(source);
   const defaultApp =
-    video !== undefined && !ctx.remote && appPath !== undefined && opensInDefaultApp(appPath);
+    (video ?? audio) !== undefined &&
+    !ctx.remote &&
+    appPath !== undefined &&
+    opensInDefaultApp(appPath);
+  // Audio the chat plays inline (#188), within the same limits as thumbnails.
+  const playable = audio === undefined ? undefined : playableAudio(source, audio);
   const base = {
     index,
     ref: fileSourceRef(source),
@@ -604,7 +724,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       // Flagged only when inline content is what the limit withholds (#211): an image (or, on a `send_file` card, a
       // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline.
       const tooLarge =
-        (type !== undefined || textual) &&
+        (type !== undefined || playable !== undefined || textual) &&
         !outside &&
         stat !== null &&
         bytes !== undefined &&
@@ -617,6 +737,12 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const image: ImageView | undefined = type
         ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
         : undefined;
+      // Never read a file that usually holds secrets (#188 review): an agent may label `.env` as audio.
+      const secret = isSecretFile(source.path) || isSecretFile(source.name);
+      const audioKey =
+        playable && stat && !outside && !tooLarge && !secret
+          ? ctx.facts?.thumbnail(source.path, ctx.roots, ctx.limitBytes, playable)
+          : undefined;
       // Taken from the budget before reading: by the size (UTF-8 text has at most as many characters as bytes).
       const wanted = textual && stat && !outside && !tooLarge;
       const allowed =
@@ -633,6 +759,9 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(stat === null ? { missing: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image && stat && !outside && !tooLarge ? { image } : {}),
+        ...(playable && stat && !outside && !tooLarge && !secret
+          ? { audio: mediaView(playable, audioKey, bytes) }
+          : {}),
         ...(preview ? { preview } : {}),
         ...(content ? { text: content.text } : {}),
         ...(content?.truncated ? { truncated: true } : {}),
@@ -645,17 +774,22 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
       const unavailable = data === undefined && text === undefined;
       const type = imageType(source.name, source.mimeType);
-      // Flagged only for what would be shown inline (#211): image data, or text that is not an image.
-      const tooLarge = type
-        ? data !== undefined && data.length > ctx.limitBytes
-        : text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes;
+      // Flagged only for what would be shown inline (#211): image or audio data, or text that is not an image.
+      // By the content it carries (#188 review): a text resource named `notes.mp3` is limited as text.
+      const tooLarge =
+        data !== undefined
+          ? (type !== undefined || playable !== undefined) && data.length > ctx.limitBytes
+          : text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes;
+      // Audio blocks are keyed as they are; a blob resource gets its own block (#188), under the type it plays as.
+      const audioKey =
+        playable && data && !tooLarge
+          ? ctx.images?.key(typedBlock(source, 'audio', playable, data))
+          : undefined;
       let image: ImageView | undefined;
       if (type) {
         // Image blocks are keyed as they are (#59); a blob resource that is an image gets its own block.
         const key =
-          data && !tooLarge
-            ? ctx.images?.key(source.block ?? { type: 'image', mimeType: type, data })
-            : undefined;
+          data && !tooLarge ? ctx.images?.key(typedBlock(source, 'image', type, data)) : undefined;
         image = {
           mimeType: type,
           ...(key ? { key } : {}),
@@ -670,6 +804,9 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(unavailable ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image ? { image } : {}),
+        ...(playable && !tooLarge && data !== undefined
+          ? { audio: mediaView(playable, audioKey, bytes) }
+          : {}),
         ...(preview ? { preview } : {}),
         ...(text !== undefined && !tooLarge && !type
           ? preview && ctx.budget && !ctx.budget.take(text.length)
@@ -679,6 +816,40 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       };
     }
   }
+}
+
+/**
+ * Media blocks under the type they are shown as (#188), one per source block, so a re-render does not rehash and the
+ * image registry's weak reference stays alive as long as the source block does (#188 review).
+ */
+const typedBlocks = new WeakMap<object, Record<string, unknown>>();
+
+/**
+ * The block whose data an embedded image or audio card shows: its own block when it has that type, else one held by
+ * it. Every embedded source with data has a block (ACP image and audio blocks, blob resources).
+ */
+function typedBlock(
+  source: Extract<FileSource, { kind: 'embedded' }>,
+  kind: 'image' | 'audio',
+  mimeType: string,
+  data: string,
+): Record<string, unknown> {
+  const own = source.block;
+  if (own?.['mimeType'] === mimeType && own['data'] === data) return own;
+  if (!own) return { type: kind, mimeType, data };
+  let block = typedBlocks.get(own);
+  if (block?.['type'] !== kind || block['mimeType'] !== mimeType || block['data'] !== data)
+    typedBlocks.set(own, (block = { type: kind, mimeType, data }));
+  return block;
+}
+
+/** An inline media view (#188): its type, the key of its data when there is some, and its size. */
+function mediaView(
+  mimeType: string,
+  key: string | undefined,
+  bytes: number | undefined,
+): ImageView {
+  return { mimeType, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) };
 }
 
 /** The most local images one HTML preview shows (#243); later ones show as missing. */
@@ -885,11 +1056,17 @@ export class FileFactsCache implements FileFacts {
     return entry ? (entry.value ? { bytes: entry.value.bytes } : null) : undefined;
   }
 
-  thumbnail(absPath: string, roots: readonly string[], limitBytes: number): string | undefined {
+  thumbnail(
+    absPath: string,
+    roots: readonly string[],
+    limitBytes: number,
+    mimeType?: string,
+  ): string | undefined {
     const stat = this.stats.get(absPath)?.value;
-    const type = imageMimeForName(absPath);
+    const type = mimeType ?? imageMimeForName(absPath);
     if (!stat || !type || base64Length(stat.bytes) > limitBytes || !this.images) return undefined;
-    const id = [absPath, stat.mtime, limitBytes, ...roots].join('\0');
+    // The size too (#188 review): a file replaced with its modification time kept has a new size.
+    const id = [absPath, type, stat.mtime, stat.bytes, limitBytes, ...roots].join('\0');
     const cached = this.thumbs.get(id);
     if (cached) {
       // Most recently used last.
@@ -901,7 +1078,9 @@ export class FileFactsCache implements FileFacts {
       this.thumbPending.add(id);
       void readThumbnail(absPath, roots, stat.bytes, limitBytes).then((data) => {
         this.thumbPending.delete(id);
-        const block = data ? { type: 'image', mimeType: type, data } : undefined;
+        const block = data
+          ? { type: type.startsWith('audio/') ? 'audio' : 'image', mimeType: type, data }
+          : undefined;
         const added = block && this.images?.register(block);
         const key = added ? added.key : '';
         // A render is needed for a new thumbnail, not for one read again after it left the cache with the same
@@ -1037,9 +1216,18 @@ async function readThumbnail(
   limitBytes: number,
 ): Promise<string | undefined> {
   try {
-    if (base64Length(bytes) > limitBytes || !(await isAllowedPath(absPath, roots)))
+    if (
+      base64Length(bytes) > limitBytes ||
+      isSecretFile(absPath) ||
+      !(await isAllowedPath(absPath, roots))
+    )
       return undefined;
-    const data = await fs.readFile(absPath);
+    // The file itself, symlinks resolved (#188 review, as #241's previews): `clip.mp3` linking to `.env` is a secret
+    // too. The resolved path, checked inside the resolved roots, is the one read.
+    const real = await fs.realpath(absPath);
+    const realRoots = await Promise.all(roots.map((r) => fs.realpath(r).catch(() => r)));
+    if (isSecretFile(real) || !isWithinRoots(real, realRoots)) return undefined;
+    const data = await fs.readFile(real);
     return base64Length(data.length) > limitBytes ? undefined : data.toString('base64');
   } catch {
     return undefined;

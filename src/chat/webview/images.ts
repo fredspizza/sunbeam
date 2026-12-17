@@ -73,10 +73,18 @@ export function isImageMime(mimeType: string): boolean {
   return IMAGE_MIME_TYPES.includes(mimeType.toLowerCase());
 }
 
+/**
+ * A table's own value for a key (#188 review): file extensions and MIME types come from agents, and a plain lookup
+ * of `constructor` or `__proto__` would return `Object.prototype` members.
+ */
+export function ownValue(table: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** The image type of a file name or path by its extension, if it is an accepted image. */
 export function imageMimeForName(name: string): string | undefined {
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : EXTENSION_TYPES[name.slice(dot + 1).toLowerCase()];
+  return dot < 0 ? undefined : ownValue(EXTENSION_TYPES, name.slice(dot + 1).toLowerCase());
 }
 
 /** The file extension for an image type (`png` for unknown types). */
@@ -105,6 +113,40 @@ export function isBase64(data: string): boolean {
 /** A `data:` URI for an accepted image type with well-formed base64 data; undefined otherwise. */
 export function imageDataUri(mimeType: string, data: string): string | undefined {
   return isImageMime(mimeType) && data !== '' && isBase64(data)
+    ? `data:${mimeType.toLowerCase()};base64,${data}`
+    : undefined;
+}
+
+/**
+ * Audio types the chat plays inline (#188), with the extension a file of that type gets. Aliases agents send map to
+ * the same extension. Only these become `data:` URIs: the type is written into the URI.
+ */
+export const AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/x-aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+/** Whether the chat plays an audio type inline (#188); MIME parameters are not accepted here. */
+export function isAudioMime(mimeType: string): boolean {
+  return Object.hasOwn(AUDIO_EXTENSIONS, mimeType.toLowerCase());
+}
+
+/** A `data:` URI for an inline audio type (#188) with well-formed base64 data; undefined otherwise. */
+export function audioDataUri(mimeType: string, data: string): string | undefined {
+  return isAudioMime(mimeType) && data !== '' && isBase64(data)
     ? `data:${mimeType.toLowerCase()};base64,${data}`
     : undefined;
 }

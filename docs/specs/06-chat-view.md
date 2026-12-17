@@ -212,6 +212,17 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     Open in Default App (the system's player): only when both the path and its resolved target have one of those
     extensions, handing the system the resolved path, and never in remote windows. A local video only its MIME type
     tells opens in the video preview by its editor id (`vscode.openWith`).
+  - audio (#188): an ACP `audio` block (embedded, named `audio.<ext>` by its type), or `.mp3`, `.wav`, `.ogg`, `.oga`,
+    `.opus`, `.m4a`, `.aac`, `.flac` or an `audio/*` MIME type as a local file or embedded resource: a card with the
+    `music` icon and a compact native player (`<audio controls>`, never played automatically, `preload="none"`) for embedded
+    audio and local files inside the session's folders within `sunbeam.chat.inlineContentLimit`. Its data reaches the
+    webview by key like an image's, as a `data:` URI of an accepted audio type (CSP `media-src data:`). Larger audio
+    is flagged "Too large to show"; audio outside the folders, remote links and types the chat does not play get no
+    player. Preview and Open use VS Code's built-in audio preview (`*.mp3`, `*.wav`, `*.ogg`, `*.oga`; by editor id
+    when only the MIME type tells); `.opus`, `.m4a`, `.aac` and `.flac` also offer Open in Default App under the same
+    rules as video. Save As as for other files. Audio is never read from files that usually hold secrets (also through
+    a symlink). Audio data, and the blobs of embedded image, audio and video resources, are not cached: after a reload
+    the card says "Not kept". Text-only consumers and user message chips read `[audio]`.
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI. So are network locations (#209): a `file:` URI naming a host other than `localhost`, and UNC or
     `//`-prefixed paths (also once converted); they are never stat-ed or read.
