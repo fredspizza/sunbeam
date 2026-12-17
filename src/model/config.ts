@@ -1,3 +1,4 @@
+import type { McpSelection } from '../mcp/mcpServers';
 import { toText } from '../util/text';
 import {
   type ConfigCategory,
@@ -135,4 +136,12 @@ export function recordStartConfig(
       ? [{ configId, value }]
       : [];
   });
+}
+
+/**
+ * #159: the session's MCP selection from its record (records come from storage): its Custom list, else Default.
+ */
+export function recordStartMcpServers(record: SessionRecord): McpSelection {
+  const raw: unknown = record.startMcpServers;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : 'default';
 }

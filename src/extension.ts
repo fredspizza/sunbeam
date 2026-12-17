@@ -18,6 +18,7 @@ import { removeProbeLeftovers } from './harness/probeLeftovers';
 import { HarnessProbes } from './model/harnessProbe';
 import { resolveStartOptions } from './harness/startOptions';
 import { DEFAULT_AGENT_INSTRUCTIONS, resolveAgentInstructions } from './harness/agentInstructions';
+import { ManagedMcpServers } from './mcp/ManagedMcpServers';
 import { McpServerSettings } from './mcp/McpServerSettings';
 import { BuiltinMcpHost } from './mcp/BuiltinMcpHost';
 import { BrowserPages } from './mcp/browser/browserPages';
@@ -118,6 +119,8 @@ export interface SunbeamApi {
   ideActions: IdeActions;
   /** #212: harness probes (tests run them; automatic probing is off in test mode). */
   harnessProbes: HarnessProbes;
+  /** #159: managed MCP servers (kept in `globalState`). */
+  managedMcpServers: ManagedMcpServers;
   /** #71: `@browser` attachments and Share Browser Page with Session. */
   browserCommands: BrowserCommands;
   /** #71: which browser pages belong to which session. */
@@ -251,7 +254,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
   );
   syncProbes();
-  const mcpSettings = new McpServerSettings(registry, log, globalState);
+  // #159: managed MCP servers, kept in `globalState` on this machine.
+  const managedMcpServers = new ManagedMcpServers(globalState);
+  const mcpSettings = new McpServerSettings(registry, log, globalState, managedMcpServers);
   // Built-in Sunbeam MCP server (#66): IDE context tools; never in untrusted workspaces.
   const ideContext = new VscodeIdeContext();
   const loopback = new LoopbackMcpServer(log);
@@ -267,6 +272,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const browserPages = new BrowserPages();
   const vscodeBrowser = new VscodeBrowser({
     store,
+    pageOwner: (pageId) => browserPages.ownerOf(pageId),
     prompter: () => prompter,
     logger: log,
   });
@@ -299,7 +305,11 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
     source: ideContext,
     ui: () => late.uiControl,
-    config: new VscodeConfigControl({ registry, prompter: () => prompter }),
+    config: new VscodeConfigControl({
+      registry,
+      prompter: () => prompter,
+      managed: managedMcpServers,
+    }),
     delegation: () => late.delegation,
     browser: {
       port: vscodeBrowser,
@@ -336,7 +346,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
         registry.get(harnessId)?.agentInstructions,
         settings().get<string>('agentInstructions', DEFAULT_AGENT_INSTRUCTIONS),
       ),
-    mcpServers: (harnessId, cwd) => mcpSettings.resolve(harnessId, cwd),
+    mcpServers: (harnessId, cwd, selection) => mcpSettings.resolve(harnessId, cwd, selection),
     onMcpServersSkipped: (harnessId, skipped) => {
       mcpSettings.skipped(harnessId, skipped);
     },
@@ -705,6 +715,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const presetManager = new PresetManager({
     registry,
     probes: harnessProbes,
+    mcpServers: mcpSettings,
     prompter: () => prompter,
     // Created below; only called from the panel, after activation.
     startSession: (harness, preset) => sessionsPanel.newSessionWithPreset(harness, preset),
@@ -758,6 +769,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     workspaceState: context.workspaceState,
     globalState,
     harnessProbes,
+    mcpServers: mcpSettings,
     extensionUri: context.extensionUri,
     testMode,
     temporary: { cancel: (id) => temps.cancel(id), delete: (id) => temps.delete(id) },
@@ -907,6 +919,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     worktrees,
     attention,
     harnessProbes,
+    managedMcpServers,
     workspaceState: context.workspaceState,
     log,
     errors,

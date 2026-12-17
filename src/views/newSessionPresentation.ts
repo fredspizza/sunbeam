@@ -191,6 +191,10 @@ export function describeStartOptions(o: StartOptionsSpec | undefined): string {
       c.rerunOnReconnect ? `${c.text} (again on reconnect)` : c.text,
     ),
     ...(o.meta && Object.keys(o.meta).length ? ['_meta'] : []),
+    // #159: a Custom MCP list (absent: Default, the default set).
+    ...(o.mcpServers
+      ? [`MCP servers: ${o.mcpServers.length ? o.mcpServers.join(', ') : 'none'}`]
+      : []),
   ].join(' · ');
 }
 

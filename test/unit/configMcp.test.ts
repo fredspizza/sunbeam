@@ -52,6 +52,11 @@ class FakeConfig implements ConfigControlPort {
     this.settings[scope].mcpServers = value;
     return Promise.resolve();
   }
+  /** #159: managed MCP servers (the tools only read them). */
+  managed: unknown = undefined;
+  managedServers(): unknown {
+    return this.managed;
+  }
   harnessSettings(scope: SettingsScope): unknown {
     return this.settings[scope].harnesses;
   }
@@ -201,6 +206,50 @@ suite('built-in MCP (#158): configuration tools', function () {
     assert.doesNotMatch(r, /secret-value/);
     assert.match(r, /"envNames": \[\s*"K"\s*\]/);
     assert.match(r, /"headerNames": \[\s*"Authorization"\s*\]/);
+  });
+
+  test('#159: list_mcp_servers shows managed servers read-only and every default-set flag', async () => {
+    port.settings.user.mcpServers = { docs: { command: 'npx', default: false } };
+    port.managed = { gh: { url: 'https://gh.test', headers: { Authorization: 'secret-value' } } };
+    const r = parsed(await client.call('list_mcp_servers')) as {
+      settings: { scope: string; servers: { name: string; inDefaultSet: boolean }[] }[];
+      managed: { readOnly: boolean; servers: { name: string; inDefaultSet: boolean }[] };
+    };
+    assert.deepEqual(
+      r.settings[0]?.servers.map((s) => [s.name, s.inDefaultSet]),
+      [['docs', false]],
+    );
+    assert.equal(r.managed.readOnly, true);
+    assert.deepEqual(
+      r.managed.servers.map((s) => [s.name, s.inDefaultSet]),
+      [['gh', true]],
+    );
+    assert.doesNotMatch(JSON.stringify(r), /secret-value/);
+  });
+
+  test('#159: set_mcp_server keeps a server out of the default set and notes a managed server of that name', async () => {
+    port.settings.user.mcpServers = { docs: { command: 'npx', default: false } };
+    port.managed = { docs: { command: 'other' } };
+    const r = await client.call('set_mcp_server', { name: 'docs', args: ['-y', 'docs'] });
+    assert.equal(parsed(r)['ok'], true, text(r));
+    assert.deepEqual(port.settings.user.mcpServers, {
+      docs: { command: 'npx', args: ['-y', 'docs'], default: false },
+    });
+    assert.match(port.confirms[0]?.detail ?? '', /managed server "docs" replaces this entry/);
+  });
+
+  test('#159 review: no default-set flag on harness servers; prototype keys are no managed servers', async () => {
+    port.settings.user.harnesses = [{ id: 'h', mcpServers: { tool: { command: 't' } } }];
+    const r = parsed(await client.call('list_mcp_servers')) as {
+      harnesses: { servers: Record<string, unknown>[] }[];
+    };
+    assert.equal('inDefaultSet' in (r.harnesses[0]?.servers[0] ?? {}), false);
+    port.managed = { docs: { args: [] } };
+    const set = await client.call('set_mcp_server', { name: 'toString', command: 'x' });
+    assert.equal(parsed(set)['ok'], true, text(set));
+    const docs = await client.call('set_mcp_server', { name: 'docs', command: 'x' });
+    assert.equal(parsed(docs)['ok'], true, text(docs));
+    assert.doesNotMatch(port.confirms.map((c) => c.detail).join('\n'), /managed server/);
   });
 
   test('set_harness adds a custom harness and overrides a built-in', async () => {

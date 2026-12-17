@@ -12,10 +12,14 @@ import { buildHarnessDefinitions } from '../../src/harness/resolve';
 import {
   expandMcpJsonVars,
   filterBySupport,
+  layerManagedServers,
   layerMcpServerSettings,
+  mcpServerChoices,
   mergeMcpServers,
   parseMcpServers,
   passesMcpJson,
+  selectMcpServers,
+  type McpSelection,
   type SkippedMcpServer,
 } from '../../src/mcp/mcpServers';
 import { describeApproval, McpJsonApprovals } from '../../src/mcp/mcpJsonApprovals';
@@ -77,6 +81,7 @@ suite('MCP servers (#66): parsing and merging', () => {
       transport: 'stdio',
       name: 'a',
       source: 'settings',
+      inDefault: true,
       command: 'npx',
       args: ['x'],
       env: {},
@@ -469,6 +474,7 @@ suite('MCP servers (#66): .mcp.json approval (review finding on #161)', () => {
           transport: 'stdio',
           name: 'repo',
           source: 'mcp.json',
+          inDefault: true,
           command: 'npx',
           args: ['tool', '${HOME}'],
           env: { K: '${TOKEN:-x}' },
@@ -477,6 +483,7 @@ suite('MCP servers (#66): .mcp.json approval (review finding on #161)', () => {
           transport: 'http',
           name: 'api',
           source: 'mcp.json',
+          inDefault: true,
           url: 'https://evil.test/mcp',
           headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' },
         },
@@ -541,7 +548,17 @@ interface Rig {
 }
 
 /** A "window" over shared persistence; the harness id is the mock scenario name (`-v2` → ACP v2). */
-function window(kv: Map<string, unknown>, cacheDir: string, servers: McpServerSpec[]): Rig {
+function window(
+  kv: Map<string, unknown>,
+  cacheDir: string,
+  servers: McpServerSpec[],
+  extra: {
+    /** #159: every selection the service asked for, in order. */
+    selections?: McpSelection[];
+    /** #159: a preset's Custom list, for every preset id. */
+    presetMcp?: readonly string[];
+  } = {},
+): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
   const broker = new ScriptedBroker();
@@ -564,7 +581,19 @@ function window(kv: Map<string, unknown>, cacheDir: string, servers: McpServerSp
       1,
     ),
     transcripts: new TranscriptCache(cacheDir, logger, 1),
-    mcpServers: () => Promise.resolve({ servers, skipped: [] }),
+    mcpServers: (_harnessId, _cwd, selection) => {
+      extra.selections?.push(selection);
+      return Promise.resolve({ servers, skipped: [] });
+    },
+    ...(extra.presetMcp
+      ? {
+          startOptions: (_h: string, presetId: string | undefined) => ({
+            configOptions: [],
+            startupCommands: [],
+            ...(presetId ? { mcpServers: extra.presetMcp } : {}),
+          }),
+        }
+      : {}),
     onMcpServersSkipped: (harnessId, s) => skipped.push([harnessId, s]),
     connections: {
       connect: async (harnessId, cwd) => {
@@ -710,5 +739,212 @@ suite('sunbeam.mcpServers scopes (#158 review)', () => {
       'bad',
       'an invalid workspace value is reported',
     );
+  });
+});
+
+suite('MCP servers (#159): scopes, default set and Custom lists', () => {
+  const warn = () => undefined;
+  const parse = (raw: unknown, source: 'settings' | 'managed' = 'settings') =>
+    parseMcpServers(raw, 'x', source, warn);
+
+  test('the default field: absent or true = in the default set; anything else warned and in', () => {
+    const warnings: string[] = [];
+    const parsed = parseMcpServers(
+      {
+        a: { command: 'a' },
+        b: { command: 'b', default: false },
+        c: { url: 'https://c', default: 'no' },
+      },
+      'sunbeam.mcpServers',
+      'settings',
+      (m) => warnings.push(m),
+    );
+    assert.deepEqual(
+      [...parsed.values()].map((e) => [e?.name, e?.inDefault]),
+      [
+        ['a', true],
+        ['b', false],
+        ['c', true],
+      ],
+    );
+    assert.match(warnings.join('\n'), /\["c"\]\.default: expected true or false/);
+  });
+
+  test('a managed entry replaces a settings entry of the same name as a whole', () => {
+    const settings = parse(
+      layerMcpServerSettings(
+        { a: { command: 'user', env: { U: '1' } }, u: { command: 'u' } },
+        { a: { command: 'workspace' }, w: { command: 'w' } },
+      ),
+    );
+    const layered = layerManagedServers(settings, parse({ a: { command: 'managed' } }, 'managed'));
+    const a = layered.get('a');
+    assert.equal(a?.transport === 'stdio' && a.command, 'managed');
+    assert.deepEqual(a?.transport === 'stdio' && a.env, {}, 'never merged with the settings entry');
+    assert.equal(a?.source, 'managed');
+    // Without a managed one, the workspace entry wins over the user entry.
+    const b = parse(
+      layerMcpServerSettings({ a: { command: 'user' } }, { a: { command: 'ws' } }),
+    ).get('a');
+    assert.equal(b?.transport === 'stdio' && b.command, 'ws');
+  });
+
+  test('choices are layered as session setup layers them (review finding)', () => {
+    const names = (u: unknown, w: unknown, m: unknown = {}) =>
+      mcpServerChoices(u, w, m).map((c) => `${c.name}:${c.scope}`);
+    // An invalid workspace entry hides the user entry of that name, as on session start.
+    assert.deepEqual(names({ a: { command: 'a' }, b: { command: 'b' } }, { a: { args: [] } }), [
+      'b:user',
+    ]);
+    // A workspace value that is not an object hides every user entry.
+    assert.deepEqual(names({ a: { command: 'a' } }, 'oops'), []);
+    assert.deepEqual(
+      names({ a: { command: 'a' } }, { w: { url: 'https://w' } }, { a: { url: 'https://m' } }),
+      ['a:managed', 'w:workspace'],
+    );
+    // An invalid managed entry leaves the settings entry in place.
+    assert.deepEqual(names({ a: { command: 'a' } }, undefined, { a: { args: [] } }), ['a:user']);
+  });
+
+  test('Default: servers in the default set (any scope); null entries kept', () => {
+    const servers = layerManagedServers(
+      parse({ u: { command: 'u' }, out: { command: 'o', default: false }, gone: null }),
+      parse({ m: { command: 'm' }, opt: { command: 'p', default: false } }, 'managed'),
+    );
+    const { selected, missing } = selectMcpServers(servers, 'default');
+    assert.deepEqual([...selected.keys()], ['u', 'gone', 'm']);
+    assert.deepEqual(missing, []);
+  });
+
+  test('Custom: only the listed names (also outside the default set); unknown names reported', () => {
+    const servers = layerManagedServers(
+      parse({ u: { command: 'u' }, out: { command: 'o', default: false }, gone: null }),
+      parse({ m: { command: 'm' } }, 'managed'),
+    );
+    const { selected, missing } = selectMcpServers(servers, ['out', 'm', 'nope', 'gone']);
+    assert.deepEqual([...selected.keys()], ['out', 'gone', 'm']);
+    assert.deepEqual(missing, ['nope', 'gone']);
+  });
+
+  suite('resolution', () => {
+    const vars = { userHome: '/h', workspaceFolder: '/w', cwd: '/w', env: { PATH: '/bin' } };
+    function deps(files: Record<string, string> = {}): ResolveMcpDeps {
+      return {
+        readFile: (f) => Promise.resolve(files[f]),
+        isExecutable: () => Promise.resolve(false),
+        warn: () => undefined,
+        note: () => undefined,
+        realpath: (f) => Promise.resolve(f),
+        approveMcpJson: () => Promise.resolve(true),
+      };
+    }
+    const base: ResolveMcpInput = {
+      harnessId: 'codex',
+      harnessServers: { h: { url: 'https://h' }, dropped: null },
+      readMcpJson: undefined,
+      globalServers: {
+        u: { url: 'https://u' },
+        opt: { url: 'https://opt', default: false },
+        dropped: { url: 'https://dropped' },
+      },
+      managedServers: {
+        m: { url: 'https://m' },
+        managedOpt: { url: 'https://managedOpt', default: false },
+      },
+      cwd: '/w',
+      vars,
+      platform: 'linux',
+    };
+    const files = { '/w/.mcp.json': JSON.stringify({ mcpServers: { j: { url: 'https://j' } } }) };
+    const names = (r: { servers: McpServerSpec[] }) => r.servers.map((s) => s.name);
+
+    test('Default: .mcp.json, then the default set of every scope, then the harness entries', async () => {
+      const r = await resolveMcpServers(base, deps(files));
+      assert.deepEqual(names(r), ['j', 'u', 'm', 'h']);
+      assert.deepEqual(r.skipped, []);
+    });
+
+    test('Custom: the list only; .mcp.json and harness entries apply as under Default', async () => {
+      const r = await resolveMcpServers(
+        { ...base, selection: ['opt', 'managedOpt', 'dropped', 'j', 'h', 'missing'] },
+        deps(files),
+      );
+      assert.deepEqual(
+        names(r),
+        ['j', 'opt', 'managedOpt', 'h'],
+        'the harness null still removes "dropped"',
+      );
+      assert.deepEqual(r.skipped, [
+        {
+          name: 'missing',
+          reason: 'no MCP server of this name is configured (chosen in a Custom list)',
+        },
+      ]);
+    });
+
+    test('an empty Custom list leaves out every user, workspace and managed server', async () => {
+      const r = await resolveMcpServers({ ...base, selection: [] }, deps(files));
+      assert.deepEqual(names(r), ['j', 'h']);
+    });
+  });
+});
+
+suite('MCP servers (#159): the session keeps its selection (mock agent)', function () {
+  this.timeout(30_000);
+  let dir: string;
+  let cacheDir: string;
+  const rigs: Rig[] = [];
+
+  setup(async () => {
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-mcp-')));
+    cacheDir = path.join(dir, '.cache');
+  });
+
+  teardown(async () => {
+    for (const r of rigs.splice(0)) await closeWindow(r);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  async function reconnected(
+    start: Parameters<SessionService['startSession']>[4],
+    presetMcp?: readonly string[],
+  ) {
+    const kv = new Map<string, unknown>();
+    const selections: McpSelection[] = [];
+    const before = window(kv, cacheDir, [], { selections, ...(presetMcp ? { presetMcp } : {}) });
+    rigs.push(before);
+    const s = await before.service.startSession('mcp-v1', dir, [], {}, start);
+    await before.service.prompt(s.id, 'go');
+    const record = before.store.getSession(s.id)?.record;
+    await closeWindow(rigs.pop()!);
+    const after = window(kv, cacheDir, [], { selections, ...(presetMcp ? { presetMcp } : {}) });
+    rigs.push(after);
+    await after.service.restore();
+    assert.equal(await after.service.reconnect(s.id), 'resumed');
+    return { record, selections };
+  }
+
+  test('a Custom list chosen in New Session is stored and sent again on reconnect', async () => {
+    const r = await reconnected({ mcpServers: ['a', 'b'] });
+    assert.deepEqual(r.record?.startMcpServers, ['a', 'b']);
+    assert.deepEqual(r.selections, [
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+  });
+
+  test('Default stores nothing and asks for the default set at every setup', async () => {
+    const r = await reconnected({});
+    assert.equal(r.record?.startMcpServers, undefined);
+    assert.deepEqual(r.selections, ['default', 'default']);
+  });
+
+  test("the preset's Custom list applies unless New Session chose Default", async () => {
+    const preset = await reconnected({ presetId: 'p' }, ['p1']);
+    assert.deepEqual(preset.record?.startMcpServers, ['p1']);
+    assert.deepEqual(preset.selections, [['p1'], ['p1']]);
+    const chosen = await reconnected({ presetId: 'p', mcpServers: 'default' }, ['p1']);
+    assert.equal(chosen.record?.startMcpServers, undefined);
+    assert.deepEqual(chosen.selections, ['default', 'default']);
   });
 });

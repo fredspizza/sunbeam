@@ -24,6 +24,11 @@ export interface StartOptionsSpec {
   /** Merged into `_meta` of `session/new`, `session/load` and `session/resume`. */
   meta?: Record<string, unknown> | undefined;
   startupCommands: StartupCommand[];
+  /**
+   * #159, presets only: the preset's Custom list of MCP server names (user, workspace and managed servers); undefined:
+   * Default (the default set as it is when the session starts).
+   */
+  mcpServers?: readonly string[] | undefined;
 }
 
 export interface StartPreset extends StartOptionsSpec {
@@ -114,14 +119,32 @@ export function parseStartPresets(
     }
     const spec = parseStartOptions(p, at, warn) ?? EMPTY;
     const id = p['id'].trim();
+    const mcpServers = parsePresetMcpServers(p['mcpServers'], `${at}.mcpServers`, warn);
     presets.push({
       ...spec,
+      ...(mcpServers ? { mcpServers } : {}),
       id,
       label: typeof p['label'] === 'string' && p['label'].trim() ? p['label'].trim() : id,
       description: typeof p['description'] === 'string' ? p['description'] : undefined,
     });
   });
   return presets;
+}
+
+/**
+ * #159: a preset's `mcpServers`: an array of server names is its Custom list; absent or `"default"` means Default.
+ * Anything else is reported and means Default.
+ */
+function parsePresetMcpServers(
+  raw: unknown,
+  where: string,
+  warn: (message: string) => void,
+): string[] | undefined {
+  if (raw === undefined || raw === 'default') return undefined;
+  if (Array.isArray(raw) && raw.every((n) => typeof n === 'string'))
+    return [...new Set(raw.map((n: string) => n.trim()).filter(Boolean))];
+  warn(`${where}: expected "default" or an array of MCP server names; the default set is used.`);
+  return undefined;
 }
 
 /** Presets by id: later lists replace earlier entries with the same id (settings over built-ins). */
@@ -258,6 +281,7 @@ function mergeStart(defaults: StartOptionsSpec, preset: StartPreset | undefined)
     configOptions: [...config].map(([configId, value]) => ({ configId, value })),
     ...(meta ? { meta } : {}),
     startupCommands: [...defaults.startupCommands, ...preset.startupCommands],
+    ...(preset.mcpServers ? { mcpServers: preset.mcpServers } : {}),
   };
 }
 

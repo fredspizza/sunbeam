@@ -4,6 +4,7 @@ import { type SessionRecord } from '../../src/model/types';
 import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
 import { type HarnessProbeResult, type HarnessProbeState } from '../../src/model/harnessProbe';
 import { type RepoInfo } from '../../src/git/WorktreeService';
+import { describeStartOptions } from '../../src/views/newSessionPresentation';
 import {
   type FormContext,
   type FormLookups,
@@ -130,6 +131,7 @@ suite('New Session form model (#32)', () => {
       prompt: 'do it',
       title: 'free',
       presetId: undefined,
+      mcpServers: 'default',
       replaces: undefined,
     });
   });
@@ -623,5 +625,147 @@ suite('replacing a session (#33)', () => {
       },
     });
     assert.deepEqual(replacementPatches(old, false).forOld, { archived: true });
+  });
+});
+
+suite('New Session: MCP servers (#159)', () => {
+  const probeResult: HarnessProbeResult = {
+    harnessId: 'claude',
+    probedAt: '2026-12-17T00:00:00.000Z',
+    protocolVersion: 1,
+    options: [],
+  };
+  const mcpContext: FormContext = {
+    ...context,
+    recentHarnesses: ['claude'],
+    harnesses: [
+      {
+        id: 'claude',
+        displayName: 'Claude Agent',
+        startPresets: [
+          { id: 'review', label: 'Review', configOptions: [], startupCommands: [], mcpServers: [] },
+          {
+            id: 'front',
+            label: 'Frontend',
+            configOptions: [],
+            startupCommands: [],
+            mcpServers: ['figma'],
+          },
+          { id: 'plain', label: 'Plain', configOptions: [], startupCommands: [] },
+        ],
+      },
+      context.harnesses[1]!,
+    ],
+    mcpServers: [
+      { name: 'figma', scope: 'managed', inDefault: false, transport: 'http' },
+      { name: 'github', scope: 'user', inDefault: true, transport: 'http' },
+    ],
+  };
+  async function mcpModel(prefill?: ConstructorParameters<typeof NewSessionFormModel>[2]) {
+    const m = new NewSessionFormModel(
+      mcpContext,
+      lookups({ probe: () => ({ running: false, result: probeResult }) }),
+      prefill,
+    );
+    await m.init();
+    return m;
+  }
+
+  test("starts with the preset's value: Default, or its Custom list", async () => {
+    const m = await mcpModel();
+    assert.deepEqual(m.view().mcp, {
+      choices: mcpContext.mcpServers,
+      value: null,
+      presetValue: null,
+      overridden: false,
+    });
+    assert.equal(m.toPlan().mcpServers, 'default');
+    await m.change('preset', 'front');
+    assert.deepEqual(m.view().mcp.value, ['figma']);
+    assert.deepEqual(m.toPlan().mcpServers, ['figma']);
+    await m.change('preset', 'review');
+    assert.deepEqual(m.toPlan().mcpServers, [], 'an empty Custom list sends no listed servers');
+  });
+
+  test('a change overrides the preset for this session; picking another preset drops it', async () => {
+    const m = await mcpModel();
+    await m.change('preset', 'front');
+    m.setMcp(['figma', 'github']);
+    assert.deepEqual(m.view().mcp.value, ['figma', 'github']);
+    assert.deepEqual(m.view().mcp.presetValue, ['figma']);
+    assert.equal(m.view().mcp.overridden, true);
+    assert.deepEqual(m.toPlan().mcpServers, ['figma', 'github']);
+    await m.change('preset', 'plain');
+    assert.equal(m.view().mcp.value, null, "the new preset's value");
+    assert.equal(m.view().mcp.overridden, false);
+    m.setMcp(['github']);
+    await m.change('harness', 'codex');
+    assert.equal(m.view().mcp.overridden, false, 'a new harness drops it too');
+  });
+
+  test("Reset: the preset's own value again is no override", async () => {
+    const m = await mcpModel();
+    await m.change('preset', 'front');
+    m.setMcp(null);
+    assert.equal(m.view().mcp.overridden, true);
+    m.setMcp(['figma']);
+    assert.equal(m.view().mcp.overridden, false);
+  });
+
+  test('no override once the preset is edited to match the chosen list (review finding)', async () => {
+    const m = await mcpModel();
+    await m.change('preset', 'front');
+    m.setMcp(['github']);
+    assert.equal(m.view().mcp.overridden, true);
+    await m.setHarnesses(
+      mcpContext.harnesses.map((h) =>
+        h.id === 'claude'
+          ? {
+              ...h,
+              startPresets: h.startPresets?.map((p) =>
+                p.id === 'front' ? { ...p, mcpServers: ['github'] } : p,
+              ),
+            }
+          : h,
+      ),
+    );
+    assert.equal(m.view().mcp.overridden, false);
+  });
+
+  test('the start option summary names a Custom MCP list (review finding)', () => {
+    const base = { configOptions: [], startupCommands: [] };
+    assert.equal(describeStartOptions({ ...base, mcpServers: ['a', 'b'] }), 'MCP servers: a, b');
+    assert.equal(describeStartOptions({ ...base, mcpServers: [] }), 'MCP servers: none');
+    assert.equal(describeStartOptions(base), '');
+  });
+
+  test('Save as Start Option keeps the Custom list; "new session from this one" starts with the old one', async () => {
+    const m = await mcpModel();
+    m.setMcp(['github']);
+    const draft = m.startOptionDraft();
+    assert.ok(!('unavailable' in draft));
+    assert.deepEqual(draft.spec.mcpServers, ['github']);
+    m.setMcp(null);
+    const plainDraft = m.startOptionDraft();
+    assert.ok(!('unavailable' in plainDraft));
+    assert.equal(plainDraft.spec.mcpServers, undefined, 'Default saves no list');
+    const replaced = await mcpModel({
+      harnessId: 'claude',
+      presetId: 'front',
+      mcpServers: null,
+      replaces: { sessionId: 's', title: 'Old' },
+    });
+    assert.equal(replaced.view().mcp.value, null, 'the session used Default, the preset is Custom');
+    assert.equal(replaced.view().mcp.overridden, true);
+    assert.equal(replaced.toPlan().mcpServers, 'default');
+  });
+
+  test('servers added or removed meanwhile show in the choices', async () => {
+    const m = await mcpModel();
+    m.setMcpChoices([{ name: 'new', scope: 'workspace', inDefault: true, transport: 'stdio' }]);
+    assert.deepEqual(
+      m.view().mcp.choices.map((c) => c.name),
+      ['new'],
+    );
   });
 });

@@ -1,14 +1,15 @@
 /**
  * MCP servers passed to agents on session setup (#66). Three sources, later ones winning on a name clash:
- * the workspace `.mcp.json` (skipped for harnesses that read it themselves), the `sunbeam.mcpServers` setting
- * (user and workspace scope; a workspace entry replaces the user entry of that name as a whole, see
- * `layerMcpServerSettings`), and a harness's own `sunbeam.harnesses[].mcpServers`. A `null`
+ * the workspace `.mcp.json` (skipped for harnesses that read it themselves), the session's selection (#159) of the
+ * user, workspace and managed servers (`sunbeam.mcpServers` in user and workspace settings, and the managed servers
+ * kept in `globalState`; managed replaces workspace, workspace replaces user, each as a whole entry, see
+ * `layerMcpServerSettings` and `layerManagedServers`), and a harness's own `sunbeam.harnesses[].mcpServers`. A `null`
  * entry removes a server of the same name from the earlier sources. Pure: no VS Code API, no file system.
  */
 import type { McpServerSpec, McpSupport, McpTransport } from '../acp/types';
 import { expandTemplate, type TemplateVars } from '../harness/resolve';
 
-export type McpServerSource = 'mcp.json' | 'settings' | 'harness';
+export type McpServerSource = 'mcp.json' | 'settings' | 'managed' | 'harness';
 
 /** A parsed, not yet expanded server entry. */
 export type McpServerEntry =
@@ -16,6 +17,8 @@ export type McpServerEntry =
       transport: 'stdio';
       name: string;
       source: McpServerSource;
+      /** #159: in the default set (the entry's `default` field; absent = in). */
+      inDefault: boolean;
       command: string;
       args: string[];
       env: Record<string, string>;
@@ -24,6 +27,8 @@ export type McpServerEntry =
       transport: 'http' | 'sse';
       name: string;
       source: McpServerSource;
+      /** #159: in the default set (the entry's `default` field; absent = in). */
+      inDefault: boolean;
       url: string;
       headers: Record<string, string>;
     };
@@ -65,11 +70,6 @@ function stringMap(
 }
 
 /**
- * Parses one `mcpServers` object (`{name: {type?, command, args, env} | {type, url, headers} | null}`), the shape
- * of `.mcp.json`, `sunbeam.mcpServers` and `sunbeam.harnesses[].mcpServers`. `type` defaults to `stdio` with a
- * `command`, `http` with a `url`. Invalid entries are warned about and left out.
- */
-/**
  * `sunbeam.mcpServers` from the user and workspace scopes, by name: a workspace entry replaces the user entry of the
  * same name as a whole. VS Code's own merge (`getConfiguration().get`) is deep, so a workspace entry would inherit the
  * user entry's `args`, `env` or `headers` it does not set, and launch with values nobody saw together (review
@@ -81,6 +81,104 @@ export function layerMcpServerSettings(user: unknown, workspace: unknown): unkno
   return { ...user, ...workspace };
 }
 
+/**
+ * #159: the managed servers (kept in `globalState`) over the user and workspace `sunbeam.mcpServers` (already layered
+ * by `layerMcpServerSettings`): a managed entry replaces a settings entry of the same name as a whole.
+ */
+export function layerManagedServers(
+  settings: ReadonlyMap<string, McpServerEntry | null>,
+  managed: ReadonlyMap<string, McpServerEntry | null>,
+): Map<string, McpServerEntry | null> {
+  const out = new Map(settings);
+  for (const [name, entry] of managed) out.set(name, entry);
+  return out;
+}
+
+/**
+ * #159: which user, workspace and managed servers a session gets: `'default'` (the servers in the default set as they
+ * are now) or an explicit list of names (a Custom list of a preset or a session).
+ */
+export type McpSelection = 'default' | readonly string[];
+
+/**
+ * #159: the selected servers of `servers` (user, workspace and managed, layered). `null` entries are kept (they
+ * remove a `.mcp.json` server of that name, as before #159). A Custom name that no server has is reported in
+ * `missing`, in list order.
+ */
+export function selectMcpServers(
+  servers: ReadonlyMap<string, McpServerEntry | null>,
+  selection: McpSelection,
+): { selected: Map<string, McpServerEntry | null>; missing: string[] } {
+  const selected = new Map<string, McpServerEntry | null>();
+  if (selection === 'default') {
+    for (const [name, entry] of servers) if (!entry || entry.inDefault) selected.set(name, entry);
+    return { selected, missing: [] };
+  }
+  const wanted = new Set(selection);
+  const missing: string[] = [];
+  for (const [name, entry] of servers) if (!entry || wanted.has(name)) selected.set(name, entry);
+  for (const name of wanted) if (!servers.get(name)) missing.push(name);
+  return { selected, missing };
+}
+
+/** #159: a user, workspace or managed server as Manage Presets and New Session offer it. */
+export interface McpServerChoice {
+  name: string;
+  scope: 'user' | 'workspace' | 'managed';
+  /** In the default set. */
+  inDefault: boolean;
+  transport: McpTransport;
+}
+
+/**
+ * #159: the servers a Default/Custom list chooses from, by name, layered exactly as session setup layers them
+ * (`layerMcpServerSettings`, then `layerManagedServers`): managed replaces workspace, which replaces user. So a `null`
+ * or invalid workspace entry hides the user entry of that name, and a workspace value that is not an object hides all
+ * user entries, as it does when a session starts. Invalid entries are left out (session setup reports them). Sorted by
+ * name.
+ */
+export function mcpServerChoices(
+  user: unknown,
+  workspace: unknown,
+  managed: unknown,
+): McpServerChoice[] {
+  const quiet = () => undefined;
+  const fromWorkspace = new Set(
+    isRecord(workspace) ? Object.keys(workspace).map((k) => k.trim()) : [],
+  );
+  const settings = parseMcpServers(
+    layerMcpServerSettings(user, workspace),
+    'settings',
+    'settings',
+    quiet,
+  );
+  const servers = layerManagedServers(
+    settings,
+    parseMcpServers(managed, 'managed', 'managed', quiet),
+  );
+  const choices: McpServerChoice[] = [];
+  for (const [name, e] of servers) {
+    if (!e) continue;
+    const scope =
+      e.source === 'managed' ? 'managed' : fromWorkspace.has(name) ? 'workspace' : 'user';
+    choices.push({ name, scope, inDefault: e.inDefault, transport: e.transport });
+  }
+  return choices.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The `default` field of an entry: a boolean, else (with a warning) in the default set. */
+function inDefault(value: Record<string, unknown>, at: string, warn: (m: string) => void): boolean {
+  const raw = value['default'];
+  if (raw === undefined || typeof raw === 'boolean') return raw !== false;
+  warn(`${at}.default: expected true or false; the server stays in the default set.`);
+  return true;
+}
+
+/**
+ * Parses one `mcpServers` object (`{name: {type?, command, args, env} | {type, url, headers} | null}`), the shape
+ * of `.mcp.json`, `sunbeam.mcpServers` and `sunbeam.harnesses[].mcpServers`. `type` defaults to `stdio` with a
+ * `command`, `http` with a `url`. Invalid entries are warned about and left out.
+ */
 export function parseMcpServers(
   raw: unknown,
   at: string,
@@ -138,6 +236,7 @@ export function parseMcpServers(
         transport: 'stdio',
         name,
         source,
+        inDefault: inDefault(value, here, warn),
         command: command.trim(),
         args: args ?? [],
         env,
@@ -154,6 +253,7 @@ export function parseMcpServers(
         transport: type as 'http' | 'sse',
         name,
         source,
+        inDefault: inDefault(value, here, warn),
         url: url.trim(),
         headers,
       });

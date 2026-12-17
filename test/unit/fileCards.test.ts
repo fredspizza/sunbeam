@@ -940,6 +940,41 @@ suite('File cards (#187)', () => {
     assert.equal(confirmed.has(back.confirmKey), true);
   });
 
+  test('browser screenshots: after their own call, never a send_file one; dropped when a replay lacks it (review)', () => {
+    const store = newStore();
+    const call = (id: string, title: string) => ({
+      type: 'ToolCallUpsert' as const,
+      toolCallId: id,
+      replace: true,
+      patch: { title, status: 'in_progress' as const, content: [], locations: [] },
+    });
+    const shot = { type: 'image', mimeType: 'image/png', data: 'YWJj' };
+    store.apply('s', [
+      call('send', 'mcp__sunbeam__send_file'),
+      call('shot', 'mcp__sunbeam__screenshot_page'),
+    ]);
+    store.addSentFiles('s', [shot], 'Browser screenshot', { screenshot: true });
+    store.addSentFiles('s', [LINK]);
+    const anchors = () =>
+      store
+        .get('s')!
+        .transcript.flatMap((t) =>
+          t.kind === 'files' ? [`${t.afterToolCallId}:${t.screenshot ?? false}`] : [],
+        );
+    assert.deepEqual(anchors(), ['send:false', 'shot:true']);
+    // The cache keeps no screenshot data.
+    const cached = cacheSnapshot(store.get('s')!, 10).items.find(
+      (t) => t.kind === 'files' && t.screenshot,
+    );
+    assert.ok(cached?.kind === 'files');
+    assert.deepEqual(cached.files, [{ type: 'image', mimeType: 'image/png', bytes: 3 }]);
+    // A replay after /clear brings neither call back: the send_file item stays (at the end), the screenshot goes.
+    store.beginReconnect('s', 'replay');
+    store.apply('s', [{ type: 'MessageChunk', role: 'user', messageId: 'u', text: 'new' }]);
+    store.endReplay('s', true);
+    assert.deepEqual(anchors(), ['send:false']);
+  });
+
   test('send_file items survive a history replay, back after their tool call', () => {
     const store = newStore();
     const tool = {
@@ -1248,6 +1283,50 @@ suite('File cards (#187)', () => {
       await settle();
       assert.equal(cache.thumbnail(files[0]!, ['/elsewhere'], 1e6), undefined, 'refused outside');
       assert.ok(cache.thumbnail(files[0]!, [dir], 1e6), 'still shown where it is inside');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+  test('a thumbnail that left the cache while its data is still registered is shown, not missed (review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-thumbs-'));
+    try {
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      const files: string[] = [];
+      for (let i = 0; i < 70; i++) {
+        const f = path.join(dir, `shot${i}.png`);
+        await fs.writeFile(f, Buffer.concat([png, Buffer.from([i])]));
+        files.push(f);
+      }
+      let clock = 0;
+      const registry = new ImageRegistry();
+      const cache = new FileFactsCache(
+        () => undefined,
+        registry,
+        () => clock,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      for (const f of files) cache.stat(f);
+      await settle();
+      const first = cache.thumbnail(files[0]!, [dir], 1e6);
+      assert.equal(first, undefined, 'read first');
+      await settle();
+      const key = cache.thumbnail(files[0]!, [dir], 1e6);
+      assert.ok(key);
+      // Something else holds the same data (a chat item), so the registry keeps it after the cache lets go.
+      const holder = {
+        type: 'image',
+        mimeType: 'image/png',
+        data: Buffer.concat([png, Buffer.from([0])]).toString('base64'),
+      };
+      assert.equal(registry.key(holder), key);
+      // Time passes and the other 69 are read: the first leaves the cache.
+      clock = 10 * 60_000;
+      for (const f of files.slice(1)) cache.thumbnail(f, [dir], 1e6);
+      await settle();
+      assert.equal(cache.thumbnail(files[0]!, [dir], 1e6), key, 'shown at once');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

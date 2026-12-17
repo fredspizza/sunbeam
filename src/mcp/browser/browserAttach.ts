@@ -65,8 +65,12 @@ export function urlForLog(url: string): string {
 
 /** An error for the log: URLs in it cut to their origin, then known secret shapes redacted (#265). */
 export function errorForLog(err: unknown): string {
+  // Through parentheses (a path or query may have them); trailing punctuation of the sentence stays (#265 review).
   return redactSecrets(
-    errorMessage(err).replace(/\b[a-z][\w+.-]*:\/\/[^\s"'<>()]+/gi, (u) => urlForLog(u)),
+    errorMessage(err).replace(/\b[a-z][\w+.-]*:\/\/[^\s"'<>]+/gi, (u) => {
+      const tail = /[).,;:!?\]]+$/.exec(u)?.[0] ?? '';
+      return urlForLog(u.slice(0, u.length - tail.length)) + tail;
+    }),
   );
 }
 

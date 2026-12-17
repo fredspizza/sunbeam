@@ -266,15 +266,22 @@ export function embeddedBytes(
 let embeddedDir: Promise<string> | undefined;
 
 function embeddedFolder(): Promise<string> {
-  embeddedDir ??= fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-files-'));
+  if (!embeddedDir) {
+    const dir = fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-files-'));
+    embeddedDir = dir;
+    // A failure is not kept: the next file tries again (#188 review).
+    dir.catch(() => {
+      if (embeddedDir === dir) embeddedDir = undefined;
+    });
+  }
   return embeddedDir;
 }
 
-/** Removes the folder embedded content was written to (on shutdown). */
+/** Removes the folder embedded content was written to (on shutdown); never rejects. */
 export async function disposeEmbeddedFiles(): Promise<void> {
   const dir = embeddedDir;
   embeddedDir = undefined;
-  if (dir) await fs.rm(await dir, { recursive: true, force: true }).catch(() => undefined);
+  if (dir) await dir.then((d) => fs.rm(d, { recursive: true, force: true })).catch(() => undefined);
 }
 
 /**
@@ -1122,8 +1129,14 @@ export class FileFactsCache implements FileFacts {
       // Most recently used last.
       this.thumbs.delete(id);
       this.thumbs.set(id, { ...cached, used: this.now() });
+      // Registered again: the registry may point the key at a block that is gone (#188 review).
+      if (cached.block) this.images.register(cached.block);
       return cached.key || undefined;
     }
+    // A thumbnail that left this cache whose data the registry still has: shown now (the render must not miss it,
+    // and its read below would not re-render; #188 review), and read again to be cached.
+    const evicted = this.evictedKeys.get(id);
+    const shown = evicted && this.images.get(evicted) ? evicted : undefined;
     if (!this.thumbPending.has(id)) {
       this.thumbPending.add(id);
       void readThumbnail(absPath, roots, stat.bytes, limitBytes).then((data) => {
@@ -1142,7 +1155,7 @@ export class FileFactsCache implements FileFacts {
         if (key && !known) this.onChange();
       });
     }
-    return undefined;
+    return shown;
   }
 
   text(

@@ -27,6 +27,8 @@ export interface ConfigControlPort {
   mcpServers(scope: SettingsScope): unknown;
   /** Writes `sunbeam.mcpServers` in `scope`; undefined removes the value. */
   writeMcpServers(scope: SettingsScope, value: Record<string, unknown> | undefined): Promise<void>;
+  /** #159: the raw managed MCP servers (kept in `globalState`); the tools only read them. */
+  managedServers(): unknown;
   /** The raw `sunbeam.harnesses` value set in `scope`. */
   harnessSettings(scope: SettingsScope): unknown;
   /** Writes `sunbeam.harnesses` in user settings (agents never write the workspace list; decision on #158). */

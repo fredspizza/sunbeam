@@ -43,6 +43,27 @@ export interface SettingField {
   hint?: string | undefined;
 }
 
+/** #159: a user, workspace or managed MCP server a Default/Custom list chooses from. */
+export interface McpChoiceView {
+  name: string;
+  scope: 'user' | 'workspace' | 'managed';
+  inDefault: boolean;
+  transport: string;
+}
+
+/** #159: an MCP selection: null = Default (the default set when the session starts), else a Custom list of names. */
+export type McpValue = string[] | null;
+
+/** #159: the MCP Servers section of New Session. */
+interface McpSectionView {
+  choices: McpChoiceView[];
+  value: McpValue;
+  /** What Reset goes back to: the preset's value. */
+  presetValue: McpValue;
+  /** The value differs from the preset's (an override for this session only). */
+  overridden: boolean;
+}
+
 /** #212: why settings are missing or may be out of date. */
 export interface SettingsNote {
   text: string;
@@ -58,6 +79,8 @@ export interface FormView {
   /** #212: the harness's settings, after the preset. */
   settings: SettingField[];
   settingsNote?: SettingsNote | undefined;
+  /** #159: the MCP Servers section. */
+  mcp: McpSectionView;
   /** #222: the Save as Start Option button; `reason` says why it is disabled. */
   saveStartOption: { enabled: boolean; reason?: string | undefined };
   /** Creating: fields and buttons are disabled. */
@@ -85,7 +108,11 @@ export type HostMessage =
   /** Test mode only: choose a setting like a user would. */
   | { type: 'testSetting'; configId: string; value: string }
   /** Test mode only: press a button. */
-  | { type: 'testClick'; action: TestAction };
+  | { type: 'testClick'; action: TestAction }
+  /** Test mode only (#159): choose Default (null) or a Custom list, like a user would. */
+  | { type: 'testMcp'; value: McpValue }
+  /** Test mode only (#159): press the MCP section's Reset. */
+  | { type: 'testMcpReset' };
 
 export type TestAction =
   'create' | 'cancel' | 'browse' | 'manageHarnesses' | 'retryProbe' | 'saveStartOption';
@@ -107,6 +134,8 @@ export type FormMessage =
   | { type: 'setting'; configId: string; value: string }
   /** #212: probe the harness again. */
   | { type: 'retryProbe' }
+  /** #159: the MCP Servers section changed (null: Default). */
+  | { type: 'mcp'; value: McpValue }
   | { type: 'browse' }
   /** #160: open Manage Harnesses. */
   | { type: 'manageHarnesses' }
@@ -124,5 +153,8 @@ export type FormMessage =
       busy: boolean;
       /** #222: the Save as Start Option button is enabled. */
       canSaveStartOption: boolean;
+      /** #159: the MCP section as shown: null = Default, else the checked names. */
+      mcp: McpValue;
+      mcpOverridden: boolean;
       formError: string;
     };

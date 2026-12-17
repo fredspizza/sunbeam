@@ -167,6 +167,7 @@ interface SessionRecord {            // persisted
   startPresetId?: string;            // #28: start preset chosen in New Session (reconnect re-sends its _meta/commands)
   startRemoteControl?: boolean;      // #222: New Session Remote Control checkbox (over the preset's commands)
   startConfigOptions?: { configId: string; value: string | boolean }[]; // #212: settings chosen in New Session
+  startMcpServers?: string[];        // #159: Custom list of MCP server names; absent = Default (default set at each setup)
   archived: boolean; group?: string; // #102: `pinned` removed; old records may still carry it (ignored)
   createdAt: string;
   lastSeenAt: string;                // last activity received from the session
@@ -562,12 +563,15 @@ layout (#240):
   the preset sets are marked "Set by this preset"; without a probe result — not loaded, failed, harness disabled — they
   are read-only and kept, and a note offers **Check Again**); **When a session starts** (the Remote Control checkbox
   where the harness has a command, the preset's own Remote Control command locked in its place; startup commands as
-  multi-line fields with "Again on reconnect"); **Advanced: \_meta** (read-only, kept, as are keys Sunbeam does not
-  know); **Use this preset** (checkboxes for the default, the harness default and code reviews; they apply at once, not
-  on Save; a new preset has to be saved first; for a disabled harness they can only be cleared, and the extension
-  refuses designating it). A sticky footer shows "Unsaved changes", **Revert** and **Save** (enabled only with changes,
-  disabled until the extension answers; while a save is in flight the editor is locked, so no edit is made that the save
-  would drop). A harness without a user entry is read-only, with the reason.
+  multi-line fields with "Again on reconnect"); **MCP servers** (#159: **Default**, the default set as it is when each
+  session starts, or **Custom**, a list of user, workspace and managed servers by name that starts as a copy of the
+  default set; **Reset** checks the default set as it is now; saved as the preset's `mcpServers`); **Advanced: \_meta**
+  (read-only, kept, as are keys Sunbeam does not know); **Use this preset** (checkboxes for the default, the harness
+  default and code reviews; they apply at once, not on Save; a new preset has to be saved first; for a disabled harness
+  they can only be cleared, and the extension refuses designating it). A sticky footer shows "Unsaved changes",
+  **Revert** and **Save** (enabled only with changes, disabled until the extension answers; while a save is in flight
+  the editor is locked, so no edit is made that the save would drop). A harness without a user entry is read-only, with
+  the reason.
 - **Unsaved changes:** selecting another preset (or New Preset) asks **Save / Discard / Cancel** in a modal; Save
   switches only when it succeeds. A state update rebuilds the editor only when it has no unsaved changes. Closing
   the panel cannot ask, so the extension keeps the unsaved changes (in memory, for this window) and reopening the
@@ -656,10 +660,12 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   built-in's default env, e.g. Claude Agent's `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, #53;
   `agentInstructions` overrides the global one, `""` turns it off; `mcpServers` adds to or overrides the global servers,
   `null` removes one; `readMcpJson` decides whether the session folder's `.mcp.json` is passed, default every harness
-  but Claude Agent, #66), `agentInstructions` (text appended to every session's system prompt, default: keep a checklist
-  for tasks of 3 or more steps; empty = off; #55), `mcpServers` (MCP servers by name, `.mcp.json` shape: stdio
+  but Claude Agent, #66; a preset's `mcpServers`, `"default"` or an array of server names, is its MCP selection,
+  #159), `agentInstructions` (text appended to every session's system prompt, default: keep a checklist for tasks
+  of 3 or more steps; empty = off; #55), `mcpServers` (MCP servers by name, `.mcp.json` shape: stdio
   `command`/`args`/`env` or http/sse `url`/`headers`; `${env:NAME}` templates; a workspace entry replaces the user entry
-  of the same name as a whole, never merged with it; passed on new, load and resume; a session folder's `.mcp.json`
+  of the same name as a whole, never merged with it; `default: false` takes a server out of the default set (#159);
+  passed on new, load and resume to sessions whose selection includes them; a session folder's `.mcp.json`
   servers only after the user approves that file's content, asked again when it changes; a server the agent has no
   transport for, or whose command is not on PATH, is skipped with one warning per harness and server; #66),
   `mcp.ideContext` (default `true`: the built-in `sunbeam` MCP server with read-only IDE context tools; #66),
@@ -685,6 +691,16 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   `defaultPreset` (`{ harness, preset? }` or `null`), `harnessDefaultPresets` (harness id → preset id) and
   `reviewPresets` (array of `{ harness, preset? }`); no `preset` means the harness defaults only, and a `preset` that
   is given but is no id makes the entry invalid (reported, skipped).
+- **MCP server scopes and selection** (#159): **user** and **workspace** servers (`sunbeam.mcpServers`) and
+  **managed** servers (kept in `globalState` on this machine, never in a settings file; secrets only as `${env:NAME}`
+  templates). On a name clash managed replaces workspace and workspace replaces user, each as a whole entry. Servers
+  of any scope are in the default set unless taken out (`default: false`). A session gets **Default** (the default set
+  as it is at each setup) or a **Custom** list of names: from New Session (MCP servers section, starting with the
+  preset's value; a change overrides the preset for that session only; another preset or harness drops the change;
+  **Reset** returns to the preset's value), else from its preset (§6.6), else Default. The choice is kept on the record
+  (`startMcpServers`) and used on reconnect, fresh start, reset and New Session from This One; a Custom name no server
+  has is skipped with one warning. `.mcp.json` servers and a harness's own `mcpServers` are applied around the
+  selection exactly as before, under Default and Custom alike.
 - **Security:** never auto-approve permissions; workspace trust required to launch agents; restrict
   `fs/*` requests to the session's effective roots (cwd + additionalDirectories); redact env/secret-
   looking values in the traffic log. The built-in Sunbeam MCP server (#66) is never attached in untrusted

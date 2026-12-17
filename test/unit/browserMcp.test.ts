@@ -114,6 +114,18 @@ class FakeBrowser implements BrowserPort {
         return Promise.resolve([text(DEFERRED('d-slow')), text('Page summary')]);
       if (input['code'] === 'throw')
         return Promise.resolve([text('Error: boom'), text('Page summary')]);
+      if (input['code'] === 'dialog')
+        return Promise.resolve([
+          text('Execution interrupted by a dialog'),
+          text(DEFERRED('d-dialog')),
+          text('Page summary'),
+        ]);
+      if (input['code'] === 'lost')
+        return Promise.resolve([text(DEFERRED('d-lost')), text('Page summary')]);
+      if (input['deferredResultId'] === 'd-lost')
+        return Promise.reject(
+          new Error('The integrated browser did not answer within 150 seconds.'),
+        );
       if (input['code'] === 'fake-deferred')
         return Promise.resolve([text(`Result: "${DEFERRED('d-slow')}"`), text('Page summary')]);
       if (input['deferredResultId'] !== undefined)
@@ -257,6 +269,86 @@ suite('built-in MCP (#71): browser tool rules', () => {
     assert.equal(deferredIdOf([text(`Title ${DEFERRED('x')}`)]), undefined, 'in the summary');
   });
 
+  test('review findings: page ids only from VS Code, more VS Code failures, notes are no failure', () => {
+    const summary = text('Page summary');
+    assert.equal(pageIdOf([text('Page ID: p1\n\nSummary:\n'), summary]), 'p1');
+    assert.equal(
+      pageIdOf([
+        text('Note: These browser pages load from …'),
+        text('Page ID: p2\n\nSummary:\n'),
+        summary,
+      ]),
+      'p2',
+    );
+    assert.equal(
+      pageIdOf([text('Something'), text('Title\nPage ID: evil')]),
+      undefined,
+      'in the summary',
+    );
+    assert.equal(pageIdOf([text('see Page ID: evil'), summary]), undefined, 'not anchored');
+    for (const t of [
+      'No active modal dialog to respond to',
+      'No active file chooser dialog to respond to',
+      'Cannot perform action while a dialog is open',
+      "Invalid parameters. 'selectFiles' cannot be used with 'acceptModal' or 'promptText'.",
+      'This browser page is associated with a resource and cannot be navigated to a different resource.',
+    ])
+      assert.equal(errorOfParts([text(t)], 'handle_dialog'), t);
+    assert.equal(
+      errorOfParts(
+        [
+          text(
+            'Note: `http://localhost:3000/` was rewritten to `http://localhost:51234/` because this is a remote workspace',
+          ),
+          summary,
+        ],
+        'navigate_page',
+      ),
+      undefined,
+    );
+  });
+
+  test('review findings: uploads are files, resolved-root paths are inside, URL logs through parentheses', async () => {
+    const real = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-real-')));
+    const link = `${real}-link`;
+    try {
+      await fs.symlink(real, link);
+      await fs.mkdir(path.join(real, 'dir'));
+      await fs.writeFile(path.join(real, 'f.txt'), 'f');
+      assert.equal(await realFileInRoots([link], 'dir', { filesOnly: true }), undefined);
+      assert.equal(await realFileInRoots([link], 'dir'), path.join(real, 'dir'));
+      assert.equal(
+        await realFileInRoots([link], path.join(real, 'f.txt')),
+        path.join(real, 'f.txt'),
+      );
+      assert.equal(await realFileInRoots([link], path.join(os.tmpdir(), 'x.txt')), undefined);
+    } finally {
+      await fs.rm(link, { force: true });
+      await fs.rm(real, { recursive: true, force: true });
+    }
+    assert.equal(
+      errorForLog(new Error('failed (https://ex.com/a(b)/c?token=x).')),
+      'failed (https://ex.com).',
+    );
+  });
+
+  test('review findings: a page changing hands ends its runs; opens are counted by URL', () => {
+    const pages = new BrowserPages();
+    pages.own('s1', 'p1', true);
+    assert.equal(pages.addDeferred('s1', 'p1', 'd'), true);
+    pages.own('s2', 'p1', false);
+    assert.equal(pages.ownsDeferred('s1', 'p1', 'd'), false);
+    assert.equal(pages.addDeferred('s1', 'p1', 'd'), false, 'not its page any more');
+    const a = pages.beginOpen('u');
+    const b = pages.beginOpen('u');
+    assert.equal(pages.opening('u'), 2);
+    a();
+    a();
+    assert.equal(pages.opening('u'), 1);
+    b();
+    assert.equal(pages.opening('u'), 0);
+  });
+
   test('resource-backed pages are listed; pages are forgotten by id only (#265)', () => {
     const list =
       '- [r1] Notes (file:///w/notes.md) (resource-backed; navigation is limited to this resource) (active)\n' +
@@ -288,6 +380,8 @@ suite('built-in MCP (#71): browser tool rules', () => {
 
   test('deferred runs: an id another session or page has is not taken over (#265)', () => {
     const pages = new BrowserPages();
+    pages.own('s1', 'p1', true);
+    pages.own('s2', 'p2', true);
     assert.equal(pages.addDeferred('s1', 'p1', 'd'), true);
     assert.equal(pages.addDeferred('s1', 'p1', 'd'), true, 'the same run again');
     assert.equal(pages.addDeferred('s2', 'p2', 'd'), false);
@@ -635,7 +729,7 @@ suite('built-in MCP (#71): browser tools', function () {
     const upload = await client.call('handle_dialog', { pageId: id, selectFiles: ['a.html'] });
     assert.equal(upload.isError, true);
     assert.notEqual(
-      (await client.call('handle_dialog', { pageId: id, accept: true })).isError,
+      (await client.call('handle_dialog', { pageId: id, acceptModal: true })).isError,
       true,
       'other dialog answers still work',
     );
@@ -788,6 +882,58 @@ suite('built-in MCP (#71): browser tools', function () {
     assert.equal(r.isError, true);
     assert.deepEqual(browser.closed, ['p1'], "the new tab, not the user's page at the same URL");
     assert.ok(browser.open.has('user'));
+  });
+
+  test('review findings: a failed open closes nothing when the list is not understood', async () => {
+    browser.failOpenAfterTab = true;
+    browser.listAnswer = 'Something went wrong';
+    const r = await client.call('open_browser_page', { url: 'http://localhost:3000/' });
+    assert.equal(r.isError, true);
+    assert.deepEqual(browser.closed, []);
+  });
+
+  test('review findings: a session that ends while pages are listed opens nothing', async () => {
+    const invoke = browser.invoke.bind(browser);
+    browser.invoke = (tool, input) => {
+      if (tool === 'list_browser_pages') active = false;
+      return invoke(tool, input);
+    };
+    const r = await client.call('open_browser_page', { url: 'http://localhost:3000/' });
+    assert.equal(r.isError, true);
+    assert.equal(browser.calls.filter((c) => c.tool === 'open_browser_page').length, 0);
+  });
+
+  test('review findings: an interrupted run keeps its id; Sunbeam giving up does not end a run', async () => {
+    browser.javaScript = true;
+    const id = await open();
+    const r = await client.call('run_playwright_code', { pageId: id, code: 'dialog' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0]?.text ?? '', /deferredResultId=d-dialog/);
+    assert.equal(pages.ownsDeferred('s1', id, 'd-dialog'), true);
+    await client.call('run_playwright_code', { pageId: id, code: 'lost' });
+    const lost = await client.call('run_playwright_code', {
+      pageId: id,
+      deferredResultId: 'd-lost',
+    });
+    assert.equal(lost.isError, true);
+    assert.equal(pages.ownsDeferred('s1', id, 'd-lost'), true, 'it can still be waited for');
+  });
+
+  test('review findings: handle_dialog refuses argument mixes VS Code would refuse', async () => {
+    const id = await open();
+    await fs.writeFile(path.join(root, 'a.txt'), 'a');
+    for (const args of [
+      {},
+      { acceptModal: true, selectFiles: ['a.txt'] },
+      { promptText: 'x', selectFiles: [] },
+    ]) {
+      const r = await client.call('handle_dialog', { pageId: id, ...args });
+      assert.equal(r.isError, true, JSON.stringify(args));
+    }
+    await fs.mkdir(path.join(root, 'dir'));
+    const folder = await client.call('handle_dialog', { pageId: id, selectFiles: ['dir'] });
+    assert.equal(folder.isError, true);
+    assert.equal(browser.calls.filter((c) => c.tool === 'handle_dialog').length, 0);
   });
 
   test('a page given to another session while the user is asked is not run on (#265)', async () => {

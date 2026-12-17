@@ -1629,6 +1629,21 @@
                         ]
                       },
                       "markdownDescription": "Prompts or slash commands sent in order once the session is set up, before the initial prompt."
+                    },
+                    "mcpServers": {
+                      "anyOf": [
+                        {
+                          "const": "default"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ],
+                      "default": "default",
+                      "markdownDescription": "MCP servers for sessions started with this preset: `\"default\"` (or absent) gives the default set as it is when the session starts; an array of names (user, workspace and managed servers) is a **Custom** list. A session folder's `.mcp.json` and the harness's own `mcpServers` apply either way."
                     }
                   }
                 }
@@ -1749,6 +1764,11 @@
                       "type": "string"
                     },
                     "description": "http/sse: request headers, e.g. `Authorization: Bearer ${env:GITHUB_TOKEN}`. Values are redacted in the protocol log."
+                  },
+                  "default": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "In the default set: sessions whose preset and New Session use **Default** get this server. `false`: only sessions that list it in a **Custom** list get it."
                   }
                 }
               },
@@ -1758,7 +1778,7 @@
               }
             ]
           },
-          "markdownDescription": "MCP servers passed to every session Sunbeam starts, loads or resumes (ACP `mcpServers`), by name: `{\"github\": {\"type\": \"http\", \"url\": \"https://api.githubcopilot.com/mcp/\", \"headers\": {\"Authorization\": \"Bearer ${env:GITHUB_TOKEN}\"}}}` or `{\"playwright\": {\"command\": \"npx\", \"args\": [\"@playwright/mcp@latest\"]}}`. User and workspace values are merged. Servers in the session folder's `.mcp.json` are added too, after you approve that file's content (asked again when it changes; `Sunbeam: Reset MCP Server Approvals` forgets all decisions) (except for Claude Agent, which reads it itself; see `readMcpJson` in `#sunbeam.harnesses#`), and a harness's own `mcpServers` win on a name clash. Servers using a transport the agent does not advertise are skipped with a warning."
+          "markdownDescription": "MCP servers passed to the sessions Sunbeam starts, loads or resumes (ACP `mcpServers`), by name: `{\"github\": {\"type\": \"http\", \"url\": \"https://api.githubcopilot.com/mcp/\", \"headers\": {\"Authorization\": \"Bearer ${env:GITHUB_TOKEN}\"}}}` or `{\"playwright\": {\"command\": \"npx\", \"args\": [\"@playwright/mcp@latest\"]}}`. A workspace entry replaces the user entry of the same name as a whole, and a managed server (added in Sunbeam, kept outside settings) replaces both. Sessions get the servers in the default set (`default` not `false`) unless their preset or New Session chose a **Custom** list. Servers in the session folder's `.mcp.json` are added too, after you approve that file's content (asked again when it changes; `Sunbeam: Reset MCP Server Approvals` forgets all decisions) (except for Claude Agent, which reads it itself; see `readMcpJson` in `#sunbeam.harnesses#`), and a harness's own `mcpServers` win on a name clash. Servers using a transport the agent does not advertise are skipped with a warning."
         },
         "sunbeam.mcp.ideContext": {
           "type": "boolean",

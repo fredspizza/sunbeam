@@ -19,6 +19,7 @@ import {
   type RenderedPresets,
   type StaleNote,
 } from '../chat/webview/presetManagerProtocol';
+import { type McpChoiceView, type McpValue } from './newSession/webview/protocol';
 import { readDesignations, writeDesignations } from '../harness/designationStore';
 import { type HarnessRegistry } from '../harness/HarnessRegistry';
 import {
@@ -66,6 +67,13 @@ export interface PresetManagerDeps {
   registry: HarnessRegistry;
   probes?: Pick<HarnessProbes, 'get' | 'probe' | 'onDidChange'> | undefined;
   prompter(): Prompter;
+  /** #159: the MCP servers a preset's Custom list chooses from (`McpServerSettings`). */
+  mcpServers?:
+    | {
+        choices(): McpChoiceView[];
+        onDidChangeChoices(listener: () => void): vscode.Disposable;
+      }
+    | undefined;
   /** #240: opens New Session filled in with the preset (`preset` undefined: the harness defaults). */
   startSession?(harness: string, preset: string | undefined): Promise<void>;
   extensionUri: vscode.Uri;
@@ -81,6 +89,7 @@ const KNOWN_PRESET_KEYS = new Set([
   'configOptions',
   'meta',
   'startupCommands',
+  'mcpServers',
 ]);
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -124,7 +133,13 @@ function parseForm(raw: unknown): PresetForm | undefined {
         : [],
     ),
     remoteControl: raw['remoteControl'],
+    mcpServers: parseMcpValue(raw['mcpServers']),
   };
+}
+
+/** #159: null (Default) or an array of names; anything else is Default. */
+function parseMcpValue(raw: unknown): McpValue {
+  return Array.isArray(raw) ? raw.filter(isString) : null;
 }
 
 function parseDraft(raw: unknown): PresetDraft | undefined {
@@ -230,6 +245,7 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
                 description: isString(m['values']['description']) ? m['values']['description'] : '',
                 commands: [],
                 remoteControl: m['values']['remoteControl'] === true,
+                mcpServers: parseMcpValue(m['values']['mcpServers']),
               },
             }
           : {}),
@@ -307,6 +323,12 @@ export class PresetManager implements vscode.Disposable {
     if (deps.probes)
       this.disposables.push(
         deps.probes.onDidChange(() => {
+          this.postState();
+        }),
+      );
+    if (deps.mcpServers)
+      this.disposables.push(
+        deps.mcpServers.onDidChangeChoices(() => {
           this.postState();
         }),
       );
@@ -459,6 +481,7 @@ export class PresetManager implements vscode.Disposable {
           : c,
       ),
       remoteControl: !!command && hasRemoteControl(preset, command),
+      mcpServers: preset.mcpServers ? [...preset.mcpServers] : null,
       ...(preset.meta ? { meta: JSON.stringify(preset.meta, null, 2) } : {}),
       version,
     };
@@ -562,6 +585,7 @@ export class PresetManager implements vscode.Disposable {
       ]),
       staleNotes,
       shadowed: this.shadowed(),
+      mcpServers: this.deps.mcpServers?.choices() ?? [],
     };
   }
 
@@ -873,6 +897,7 @@ export class PresetManager implements vscode.Disposable {
       configOptions,
       ...(existing?.meta ? { meta: existing.meta } : {}),
       startupCommands,
+      ...(values.mcpServers ? { mcpServers: values.mcpServers } : {}),
     });
     const extras = Object.entries(before ?? {}).filter(([k]) => !KNOWN_PRESET_KEYS.has(k));
     return { ...Object.fromEntries(extras), ...raw };
