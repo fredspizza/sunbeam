@@ -334,6 +334,38 @@ suite('Account quota (#51, #183)', () => {
       snapshot: snapshot([{ poolId: 'credits', meters: [{ meterId: 'balance', remaining: 120 }] }]),
     };
     assert.equal(quotaHarnessListed(balances, quotaHarnessView(balances, harness)), false);
+    // Every pool left out, one as unavailable and one for a balance: listed with "No quota data" (#278 review).
+    const mixed = {
+      ...entry,
+      snapshot: snapshot([balances.snapshot.pools[0]!, entry.snapshot.pools[3]!]),
+    };
+    const mixedView = quotaHarnessView(mixed, harness);
+    assert.deepEqual(mixedView.pools, []);
+    assert.equal(quotaHarnessListed(mixed, mixedView), true);
+
+    // #278 review: status bar tags count only shown meters; a balance pool or a pool without meters first does not
+    // give the first shown pool a prefix.
+    const tagged = {
+      ...entry,
+      snapshot: snapshot([
+        { poolId: 'credits', label: 'Credits', meters: [{ meterId: 'balance', remaining: 120 }] },
+        { poolId: 'used-up', label: 'Used', state: 'exhausted', meters: [] },
+        {
+          poolId: 'plan',
+          label: 'Plan',
+          meters: [{ meterId: '5h', window: 'PT5H', usedPercent: 40 }],
+        },
+        {
+          poolId: 'opus',
+          label: 'Opus only',
+          meters: [{ meterId: '7d', window: 'P7D', usedPercent: 10 }],
+        },
+      ]),
+    };
+    assert.deepEqual(
+      quotaStatusEntries(tagged, harness, NOW, 'en-US').map((e) => e.text),
+      ['$(hubot) 5h 60%', '$(hubot) Opus 7d 90%'],
+    );
   });
 
   test('#183 QuotaTracker: newest snapshot per harness, kept after disconnect, empty ones ignored, disabled dropped', async () => {

@@ -41,9 +41,9 @@ export function shownPools(pools: readonly QuotaPoolInfo[]): QuotaPoolInfo[] {
 }
 
 /**
- * Whether a harness is listed in the Quota panel: when it has a pool to show, or when all it reported was left out as
- * unavailable, so it is listed with a "No quota data" note (#278). One that only reports meters without a percent is
- * not listed (#186).
+ * Whether a harness is listed in the Quota panel: when it has a pool to show, or when every pool was left out and at
+ * least one of them as unavailable, so it is listed with a "No quota data" note (#278). One whose pools were all left
+ * out for meters without a percent is not listed (#186).
  */
 export function quotaHarnessListed(entry: HarnessQuota, view: QuotaHarnessView): boolean {
   return view.pools.length > 0 || !entry.snapshot.pools.every(isShown);
@@ -208,9 +208,17 @@ export function quotaStatusEntries(
   locale?: string,
 ): QuotaStatusEntry[] {
   if (!entry.connected) return [];
-  const tags = meterTags(shownPools(entry.snapshot.pools));
+  const pools = quotaPools(entry, locale);
+  // Tags from the meters shown only (#278 review): a pool left out, or one without shown meters, takes no place.
+  const shown = new Set(pools.flatMap((p) => p.meters.map((m) => m.key)));
+  const tags = meterTags(
+    entry.snapshot.pools.flatMap((pool) => {
+      const meters = pool.meters.filter((m) => shown.has(`${pool.poolId}/${m.meterId}`));
+      return meters.length ? [{ ...pool, meters }] : [];
+    }),
+  );
   const out: QuotaStatusEntry[] = [];
-  for (const pool of quotaPools(entry, locale))
+  for (const pool of pools)
     for (const meter of pool.meters) {
       const tag = tags.get(meter.key) ?? meter.label;
       // Past its reset time the usage is from the window that ended (#183 review).
