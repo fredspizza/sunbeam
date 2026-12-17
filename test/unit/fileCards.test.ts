@@ -11,6 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   disposeEmbeddedFiles,
+  editorChoice,
   embeddedBytes,
   fileCard,
   type FileFacts,
@@ -27,6 +28,8 @@ import {
   opensInDefaultApp,
   audioType,
   safeFileName,
+  sourceAudio,
+  sourceVideo,
   videoType,
   writeChatImage,
   writeEmbedded,
@@ -272,6 +275,66 @@ suite('File cards (#187)', () => {
     assert.equal(fileCard({ ...ctx, remote: true }, mov, 0).defaultApp, undefined);
   });
 
+  test('#278 review: editorChoice opens by name what VS Code plays, previews by type, else says it cannot play', () => {
+    // VS Code's previews take these by name, whatever the type says.
+    assert.equal(editorChoice('/r/a.mp3', undefined, 'audio/x-unknown'), 'open');
+    assert.equal(editorChoice('/r/a.mp4', 'video/quicktime', undefined), 'open');
+    assert.equal(editorChoice('/r/notes.txt', undefined, undefined), 'open', 'not media');
+    // A type the preview plays on a name it does not take: the preview by its editor id.
+    assert.equal(editorChoice('/r/recording', 'video/mp4', undefined), 'videoPreview');
+    assert.equal(editorChoice('/r/clip.mov', 'video/mp4', undefined), 'videoPreview');
+    assert.equal(editorChoice('/r/clip.m4a', undefined, 'audio/mpeg'), 'audioPreview');
+    assert.equal(editorChoice('/r/clip.opus', undefined, 'audio/ogg'), 'audioPreview');
+    assert.equal(editorChoice('/r/a.flac', undefined, 'audio/wav'), 'audioPreview');
+    // Media neither plays: a message, never the binary text editor.
+    assert.equal(editorChoice('/r/clip.mov', 'video/quicktime', undefined), 'cannotPlay');
+    assert.equal(editorChoice('/r/clip.m4v', 'video/x-m4v', undefined), 'cannotPlay');
+    assert.equal(editorChoice('/r/a.flac', undefined, 'audio/flac'), 'cannotPlay');
+  });
+
+  test('#278 review: text is never audio or video by its name', () => {
+    assert.equal(audioType('notes.m4a', 'text/plain'), undefined);
+    assert.equal(videoType('notes.mov', 'text/plain; charset=utf-8'), undefined);
+    const ctx = {
+      roots: ['/repo'],
+      limitBytes: 1000,
+      images: new ImageRegistry(),
+      facts: facts({}),
+    };
+    // Embedded text named like audio: its own name, a text card, no Open in Default App.
+    const text = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/notes.m4a', text: 'hi' },
+    })!;
+    assert.equal(text.name, 'notes.m4a');
+    assert.equal(sourceAudio(text), undefined);
+    assert.equal(sourceVideo(text), undefined);
+    const textCard = fileCard(ctx, text, 0);
+    assert.notEqual(textCard.icon, 'music');
+    assert.equal(textCard.defaultApp, undefined);
+    // A resource without a type holding text named like video, and a text-typed link named like audio.
+    const movText = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/a.mov', text: 'x' },
+    })!;
+    assert.equal(sourceVideo(movText), undefined);
+    assert.equal(fileCard(ctx, movText, 0).defaultApp, undefined);
+    const local = fileSource({
+      type: 'resource_link',
+      uri: pathToFileURL('/repo/notes.opus').href,
+      name: 'notes.opus',
+      mimeType: 'text/plain',
+    })!;
+    assert.equal(sourceAudio(local), undefined);
+    assert.equal(fileCard(ctx, local, 0).defaultApp, undefined);
+    // Embedded media data is still media.
+    const blob = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/a.m4a', blob: 'AAAA' },
+    })!;
+    assert.equal(sourceAudio(blob), 'audio/mp4');
+  });
+
   test('audio (#188): ACP audio blocks, by MIME type or extension, default app for types VS Code cannot play', () => {
     assert.equal(audioType('a.mp3', undefined), 'audio/mpeg');
     assert.equal(audioType('a.OGA', undefined), 'audio/ogg');
@@ -459,6 +522,31 @@ suite('File cards (#187)', () => {
       assert.equal(card.audio, undefined, uri);
     }
     assert.deepEqual(asked, []);
+    // #278 review: a large secret labelled as audio or an image is never flagged "Too large to show".
+    const large = {
+      ...ctx,
+      facts: {
+        ...f,
+        ...facts({ '/repo/.env': 5000, '/repo/id_rsa': 5000, '/repo/clip.mp3': 5000 }),
+      },
+    };
+    for (const [uri, mimeType] of [
+      ['file:///repo/.env', 'audio/mpeg'],
+      ['file:///repo/id_rsa', 'image/png'],
+    ] as const) {
+      const card = fileCard(
+        large,
+        fileSource({ type: 'resource_link', uri, name: 'x', mimeType })!,
+        0,
+      );
+      assert.equal(card.tooLarge, undefined, uri);
+    }
+    const big = fileCard(
+      large,
+      fileSource({ type: 'resource_link', uri: 'file:///repo/clip.mp3', name: 'clip.mp3' })!,
+      0,
+    );
+    assert.equal(big.tooLarge, true, 'an ordinary large audio file still is');
 
     // The reader refuses a secret path and a symlink to one, and reads an ordinary file.
     const dir = await fs.realpath(

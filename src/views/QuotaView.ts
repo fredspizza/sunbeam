@@ -19,8 +19,10 @@ import { errorMessage, type Logger } from '../util/logger';
 import { resetPassed } from '../chat/webview/quotaFormat';
 import {
   harnessCodicon,
+  quotaHarnessListed,
   quotaHarnessView,
   quotaStatusEntries,
+  shownPools,
   type QuotaStatusEntry,
 } from './quotaPresentation';
 
@@ -198,7 +200,7 @@ export class QuotaView implements vscode.WebviewViewProvider, vscode.Disposable 
   private refreshAfterReset(now = Date.now()): void {
     for (const entry of this.deps.tracker.entries()) {
       if (!entry.connected) continue;
-      const passed = entry.snapshot.pools
+      const passed = shownPools(entry.snapshot.pools)
         .flatMap((p) => p.meters.map((m) => m.resetsAt))
         .filter((at): at is string => resetPassed(at, now))
         .sort()
@@ -245,14 +247,13 @@ export class QuotaView implements vscode.WebviewViewProvider, vscode.Disposable 
     const view = this.view;
     if (!view || !this.ready) return;
     const state: QuotaPanelState = {
-      harnesses: this.deps.tracker
-        .entries()
-        .map((entry) => ({
-          ...quotaHarnessView(entry, this.harnessInfo(entry.harnessId)),
-          image: this.image(entry.harnessId, view.webview),
-        }))
+      harnesses: this.deps.tracker.entries().flatMap((entry) => {
+        const harness = quotaHarnessView(entry, this.harnessInfo(entry.harnessId));
         // A harness that only reports meters without a percent has nothing to show (#186).
-        .filter((harness) => harness.pools.length > 0),
+        return quotaHarnessListed(entry, harness)
+          ? [{ ...harness, image: this.image(entry.harnessId, view.webview) }]
+          : [];
+      }),
     };
     const message: QuotaHostMessage = {
       type: 'state',

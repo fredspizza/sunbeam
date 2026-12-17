@@ -73,6 +73,39 @@ suite('chat view model', () => {
     ]);
   });
 
+  test('#278 review: a session message whose sender and recipient come after its text is one collapsed card', () => {
+    const { store, ctx } = setup();
+    const msg = (messageId: string, text: string, chunk: boolean, from?: string, to?: string) => ({
+      type: 'SessionMessage' as const,
+      messageId,
+      text,
+      chunk,
+      ...(from ? { senderSessionId: from } : {}),
+      ...(to ? { recipientSessionId: to } : {}),
+    });
+    store.apply('s', [
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+      msg('m1', 'Hel', true),
+      msg('m1', 'lo', true),
+      // The sender and recipient alone, as a full message without content.
+      msg('m1', '', false, 'c', 's'),
+      // As a chunk without text, after a full message.
+      msg('m2', 'Full', false),
+      msg('m2', '', true, 's', 'c'),
+      // A later full message with text replaces it.
+      msg('m3', 'draft', false, 's', 'c'),
+      msg('m3', 'final', false),
+    ]);
+    const cards = chatItems(ctx, store.get('s')!).flatMap((i) =>
+      i.kind === 'sessionMessage' ? [[i.text, i.direction, i.otherTitle, i.subagent]] : [],
+    );
+    assert.deepEqual(cards, [
+      ['Hello', 'from', 'Child', true],
+      ['Full', 'to', 'Child', true],
+      ['final', 'to', 'Child', true],
+    ]);
+  });
+
   test('messages, tool calls with diff / terminal / locations, plans, subagents, stop reasons', () => {
     const { store, ctx } = setup();
     store.apply('s', [

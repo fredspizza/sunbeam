@@ -41,11 +41,18 @@ suite('Quota panel and status bar (integration, #183)', function () {
     workspace = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
     await config().update(
       'harnesses',
-      [harness('mock-quota', 'quota'), harness('mock-quota-reset', 'quota-reset')],
+      [
+        harness('mock-quota', 'quota'),
+        harness('mock-quota-reset', 'quota-reset'),
+        harness('mock-quota-unavailable', 'quota-unavailable'),
+      ],
       vscode.ConfigurationTarget.Global,
     );
     await waitFor(
-      () => !!api.registry.get('mock-quota') && !!api.registry.get('mock-quota-reset'),
+      () =>
+        !!api.registry.get('mock-quota') &&
+        !!api.registry.get('mock-quota-reset') &&
+        !!api.registry.get('mock-quota-unavailable'),
       5000,
       'harnesses',
     );
@@ -80,8 +87,9 @@ suite('Quota panel and status bar (integration, #183)', function () {
         ],
         ['Extra usage', [['Spend cap', '75% left', 25]]],
       ],
-      'the spend cap percent is worked out from used / limit',
+      'the spend cap percent is worked out from used / limit; unavailable and unknown-state pools are left out (#278)',
     );
+    assert.equal(h.empty, '');
     assert.match(h.pools[0]!.meters[0]!.reset, /^resets in \d+d( \d+h)?$/);
     assert.deepEqual(statusTexts(), [
       '$(sparkle) 5h 58%',
@@ -113,6 +121,7 @@ suite('Quota panel and status bar (integration, #183)', function () {
       [
         harness('mock-quota', 'quota', { enabled: false }),
         harness('mock-quota-reset', 'quota-reset'),
+        harness('mock-quota-unavailable', 'quota-unavailable'),
       ],
       vscode.ConfigurationTarget.Global,
     );
@@ -151,6 +160,17 @@ suite('Quota panel and status bar (integration, #183)', function () {
     } finally {
       api.sessions.refreshQuota = refreshQuota;
     }
+  });
+
+  test('#278: a harness whose pools are all unavailable is listed with "No quota data"', async () => {
+    await vscode.commands.executeCommand('sunbeam.quota.focus');
+    const id = (await api.sessions.startSession('mock-quota-unavailable', workspace)).id;
+    const mine = () => rendered()?.harnesses.find((h) => h.harnessId === 'mock-quota-unavailable');
+    await waitFor(() => mine() !== undefined, 10_000, 'harness in the panel');
+    assert.deepEqual(mine()!.pools, []);
+    assert.equal(mine()!.empty, 'No quota data.');
+    assert.deepEqual(statusTexts(), [], 'no status bar items (the other sessions are closed)');
+    await api.sessions.close(id);
   });
 
   test('the harness icon image is shown beside its name', async () => {

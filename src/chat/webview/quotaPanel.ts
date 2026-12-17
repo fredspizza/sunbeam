@@ -29,6 +29,8 @@ const post = (message: QuotaWebviewMessage) => {
 const EMPTY =
   'No quota reported yet. It appears once a session of an agent that reports its account limits (Claude Agent, ' +
   'Codex) is connected.';
+/** A harness whose pools are all left out, e.g. unavailable ones (#278). */
+const HARNESS_EMPTY = 'No quota data.';
 /** How often the countdowns are redrawn. */
 const TICK_MS = 30_000;
 
@@ -145,6 +147,7 @@ function render(): void {
           name: harness.name,
           connected: harness.connected,
           icon: harness.image ? (imageState.get(harness.image.light) ?? 'loading') : 'codicon',
+          empty: harness.pools.length ? '' : HARNESS_EMPTY,
           pools: [],
         };
         rendered.harnesses.push(out);
@@ -165,6 +168,7 @@ function render(): void {
             h('span', { class: 'harness-name' }, harness.name),
             harness.connected ? null : h('span', { class: 'muted' }, 'not connected'),
           ),
+          out.empty ? h('p', { class: 'empty' }, out.empty) : null,
           ...harness.pools.map((pool) => {
             const poolOut: RenderedQuota['harnesses'][number]['pools'][number] = {
               label: pool.label,
