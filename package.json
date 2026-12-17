@@ -298,6 +298,11 @@
         "icon": "$(git-branch)"
       },
       {
+        "command": "sunbeam.info.openLastTurn",
+        "title": "Show Last Turn in Chat",
+        "category": "Sunbeam"
+      },
+      {
         "command": "sunbeam.info.openAllChanges",
         "title": "Open All Changes",
         "category": "Sunbeam",
@@ -750,6 +755,10 @@
         },
         {
           "command": "sunbeam.info.openBranchGraph",
+          "when": "false"
+        },
+        {
+          "command": "sunbeam.info.openLastTurn",
           "when": "false"
         },
         {

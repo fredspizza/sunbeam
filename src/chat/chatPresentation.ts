@@ -897,6 +897,8 @@ export function chatItemIdOf(node: SessionNode, target: TranscriptTarget): strin
   const found = findTarget(node.transcript, target);
   if (!found || (found.kind === 'toolCall' && !node.toolCalls.has(found.toolCallId)))
     return undefined;
+  // A turn end with a walkthrough stands for its card (#114: the Session Info "Last turn" row).
+  if (found.kind === 'turnEnd' && found.summary) return `${idOf(found)}w`;
   return idOf(found);
 }
 
@@ -1112,7 +1114,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 /** A command's first line, cut to fit a row. */
-function shortCommand(command: string): string {
+export function shortCommand(command: string): string {
   const lines = command.trim().split('\n');
   const first = lines[0] ?? '';
   return first.length > MAX_COMMAND || lines.length > 1
@@ -1120,7 +1122,8 @@ function shortCommand(command: string): string {
     : first;
 }
 
-function commandStatus(c: TurnCommand): string {
+/** How a command ended, e.g. `exit 1`, `killed (SIGTERM)`, `done`. */
+export function commandStatus(c: TurnCommand): string {
   if (c.signal) return `killed (${c.signal})`;
   if (typeof c.exitCode === 'number') return `exit ${c.exitCode}`;
   switch (c.outcome) {
@@ -1160,15 +1163,13 @@ export function contextDifference(
   return `${now} (${d === 0 ? '±0' : `${d < 0 ? '−' : '+'}${formatTokens(Math.abs(d))}`})`;
 }
 
-function walkthroughItem(
-  ctx: ChatContext,
-  id: string,
-  s: TurnSummary,
-  cwd: string | undefined,
-  toolItemIds: ReadonlyMap<string, string>,
-): ChatItem {
+/**
+ * What a turn did, in one line (#73): changed files, commands (with failures) and completed steps; also the Session
+ * Info "Last turn" row (#114).
+ */
+export function walkthroughHeadline(s: TurnSummary): string {
   const failed = s.commands.filter((c) => c.outcome === 'failed').length;
-  const headline = [
+  return [
     s.files.length ? `${plural(s.files.length, 'file')} changed` : '',
     s.commands.length
       ? `${plural(s.commands.length, 'command')}${failed ? ` (${failed} failed)` : ''}`
@@ -1177,6 +1178,16 @@ function walkthroughItem(
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+function walkthroughItem(
+  ctx: ChatContext,
+  id: string,
+  s: TurnSummary,
+  cwd: string | undefined,
+  toolItemIds: ReadonlyMap<string, string>,
+): ChatItem {
+  const headline = walkthroughHeadline(s);
   const context = contextDifference(s.usageBefore, s.usageAfter);
   const subagents = s.subagents.map((childId) => ({
     childId,

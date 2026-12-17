@@ -822,6 +822,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     selection,
     git: gitService,
     links,
+    chat,
     log,
   });
   resetSession = (id) => sessionsPanel.resetSession(id);

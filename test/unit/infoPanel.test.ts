@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { type InternalEvent } from '../../src/model/events';
 import { findPlan, proposedPlan } from '../../src/model/plans';
 import { SessionStore } from '../../src/model/SessionStore';
-import { type SessionRecord, type SubagentNode } from '../../src/model/types';
+import { chatItemIdOf, chatItems } from '../../src/chat/chatPresentation';
+import { lastTurnEnd, targetOf } from '../../src/model/transcriptSearch';
+import { type SessionRecord, type SubagentNode, type TurnSummary } from '../../src/model/types';
 import {
   breadcrumb,
   directoryRow,
   fileRows,
+  lastTurnRow,
   planDocLabel,
   planEntryIcon,
   planLabel,
@@ -481,5 +484,94 @@ suite('Environment directory rows (#203)', () => {
       icon: 'warning',
     });
     assert.equal(directoryRow('/gone', 'additional', false).description, 'additional · not found');
+  });
+});
+
+suite('Last turn row (#114)', () => {
+  const usd = (amount: number) => ({
+    used: 1000,
+    size: 200_000,
+    cost: { amount, currency: 'USD' },
+  });
+  const work: TurnSummary = {
+    files: [
+      { path: '/repo/src/a.ts', kind: 'modified' },
+      { path: '/elsewhere/b.ts', kind: 'added' },
+    ],
+    commands: [
+      { toolCallId: 'c1', command: 'npm test', outcome: 'failed', exitCode: 1 },
+      { toolCallId: 'c2', command: 'npm run build', outcome: 'ok', exitCode: 0 },
+    ],
+    completedSteps: ['Add the row'],
+    subagents: [],
+    usageBefore: usd(0.1),
+    usageAfter: usd(0.35),
+  };
+  const nodeWith = (...items: SubagentNode['transcript']) => {
+    const store = storeWithSession();
+    const node = store.get('s')!;
+    node.transcript.push(...items);
+    return { store, node };
+  };
+
+  test('shows the counts and the cost the turn added; the tooltip lists the details', () => {
+    const { node } = nodeWith({ kind: 'turnEnd', stopReason: 'end_turn', summary: work });
+    const row = lastTurnRow(node, '/repo', 'en-US');
+    assert.ok(row);
+    assert.equal(row.label, 'Last turn');
+    assert.equal(row.description, '2 files changed · 2 commands (1 failed) · 1 step done · +$0.25');
+    const tip = row.tooltip;
+    assert.match(tip, /^Last turn: 2 files changed/);
+    assert.match(tip, /Cost: \+\$0\.25/);
+    assert.ok(tip.includes('\n  src/a.ts\n'), 'relative to the cwd');
+    assert.ok(tip.includes('\n  /elsewhere/b.ts\n'), 'absolute outside it');
+    assert.match(tip, /✗ npm test \(exit 1\)/);
+    assert.match(tip, /✓ npm run build \(exit 0\)/);
+    assert.ok(tip.includes('Steps done:\n  Add the row'));
+  });
+
+  test('the cost is — when either end is unknown', () => {
+    const { usageBefore: _b, ...noBefore } = work;
+    const { node } = nodeWith({ kind: 'turnEnd', summary: noBefore });
+    assert.match(lastTurnRow(node, '/repo')!.description, / · —$/);
+  });
+
+  test('long lists are cut in the tooltip', () => {
+    const files = Array.from({ length: 13 }, (_, i) => ({ path: `/repo/f${i}.ts` }));
+    const { node } = nodeWith({ kind: 'turnEnd', summary: { ...work, files } });
+    assert.ok(lastTurnRow(node, '/repo')!.tooltip.includes('f9.ts\n  … and 3 more'));
+  });
+
+  test('hidden when the latest finished turn did no work, or there is none since /clear', () => {
+    const done = { kind: 'turnEnd' as const, summary: work };
+    assert.equal(lastTurnRow(nodeWith().node, '/repo'), undefined, 'no turn yet');
+    assert.equal(
+      lastTurnRow(nodeWith(done, { kind: 'turnEnd', stopReason: 'end_turn' }).node, '/repo'),
+      undefined,
+      'a chat-only last turn hides an earlier walkthrough',
+    );
+    assert.equal(
+      lastTurnRow(nodeWith(done, { kind: 'message', role: 'user', text: '/clear' }).node, '/repo'),
+      undefined,
+      'a /clear starts over',
+    );
+  });
+
+  test('a running turn keeps the previous turn until it ends', () => {
+    const { node } = nodeWith(
+      { kind: 'turnEnd', summary: work },
+      { kind: 'message', role: 'user', text: 'next' },
+    );
+    assert.ok(lastTurnRow(node, '/repo'));
+  });
+
+  test('a click target scrolls the chat to the walkthrough card', () => {
+    const { store, node } = nodeWith({ kind: 'turnEnd', summary: work });
+    const end = lastTurnEnd(node.transcript)!;
+    const id = chatItemIdOf(node, targetOf(node.transcript, end));
+    const card = chatItems({ store, harnessDisplayName: () => 'Codex' }, node).find(
+      (i) => i.id === id,
+    );
+    assert.equal(card?.kind, 'walkthrough');
   });
 });
