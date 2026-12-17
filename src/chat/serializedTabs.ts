@@ -7,7 +7,7 @@
  *
  * Pure logic (no `vscode` import): maps `(viewColumn, tab order among tabs of this viewType)` to `sessionId`
  * in `workspaceState`, matches un-deserialized tabs back to their sessions on reload, and keeps live tab
- * identities in sync as tabs open, activate, move and close.
+ * identities in sync as tabs open, become visible, move, rebuild and close.
  */
 
 export interface TabSnapshot<TTab, TColumn extends number = number> {
@@ -70,6 +70,8 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
   private readonly tabToPending = new Map<TTab, string>();
   /** Tabs currently being closed asynchronously; excluded from persisted snapshots. */
   private readonly closingTabs = new Set<TTab>();
+  /** Previous tab order per column so wholesale `Tab` object rebuilds (splitting/closing groups) preserve bindings. */
+  private lastTabsByColumn = new Map<TColumn, readonly TTab[]>();
 
   /**
    * Maps current un-deserialized tabs to sessionIds using the persisted `workspaceState` snapshot.
@@ -80,22 +82,29 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
     this.pendingBySession.clear();
     this.tabToPending.clear();
     const persisted = parsePersistedTabs(stored);
-    if (persisted.groups.length === 0 || currentTabs.length === 0) return;
-    const byColumn = groupByColumn(currentTabs);
-    const persistedByColumn = new Map<number, readonly (string | null)[]>();
-    for (const group of persisted.groups) persistedByColumn.set(group.viewColumn, group.sessionIds);
+    if (persisted.groups.length > 0 && currentTabs.length > 0) {
+      const byColumn = groupByColumn(currentTabs);
+      const persistedByColumn = new Map<number, readonly (string | null)[]>();
+      for (const group of persisted.groups)
+        persistedByColumn.set(group.viewColumn, group.sessionIds);
 
-    for (const [viewColumn, tabs] of byColumn) {
-      const ids = persistedByColumn.get(viewColumn);
-      if (ids?.length !== tabs.length) continue;
-      for (let i = 0; i < tabs.length; i++) {
-        const sessionId = ids[i];
-        const snap = tabs[i];
-        if (!sessionId || !snap) continue;
-        if (this.tabToLive.has(snap.tab) || this.closingTabs.has(snap.tab)) continue;
-        this.addPending(sessionId, snap.tab);
+      for (const [viewColumn, tabs] of byColumn) {
+        const ids = persistedByColumn.get(viewColumn);
+        if (ids?.length !== tabs.length) continue;
+        for (let i = 0; i < tabs.length; i++) {
+          const sessionId = ids[i];
+          const snap = tabs[i];
+          if (!sessionId || !snap) continue;
+          if (this.tabToLive.has(snap.tab) || this.closingTabs.has(snap.tab)) continue;
+          this.addPending(sessionId, snap.tab);
+        }
       }
     }
+    this.rememberLayout(currentTabs);
+  }
+
+  hasUnmatchedLive(): boolean {
+    return this.unmatchedLive.size > 0;
   }
 
   hasPending(sessionId: string, currentTabs: readonly TabSnapshot<TTab, TColumn>[]): boolean {
@@ -133,6 +142,7 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
     }
     const first = tabs[0];
     const snap = first ? currentTabs.find((t) => t.tab === first) : undefined;
+    this.rememberLayout(currentTabs);
     if (!snap) return undefined;
     return { tabs, viewColumn: snap.viewColumn };
   }
@@ -161,84 +171,109 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
     );
     const match = pickBestTab(added, viewColumn, true);
     if (match) {
+      this.clearPendingSession(sessionId);
       this.bindLive(sessionId, match.tab);
+      this.rememberLayout(currentTabs);
       return;
     }
     this.unmatchedLive.set(sessionId, viewColumn);
+    this.rememberLayout(currentTabs);
   }
 
   /**
    * Binds a panel restored by `WebviewPanelSerializer.deserializeWebviewPanel` to its existing `Tab`.
+   * Checks the group's selected (`isActive`) tab first when `isVisible` is true so VS Code's ground-truth
+   * `state.sessionId` overrides any stale persisted order.
    */
   registerRestored(
     sessionId: string,
     viewColumn: TColumn | undefined,
-    isActive: boolean,
+    isVisible: boolean,
     currentTabs: readonly TabSnapshot<TTab, TColumn>[],
   ): void {
     this.pruneDeadPending(currentTabs);
-    // 1. Prefer a pending tab already mapped to this sessionId.
-    const pending = this.pendingBySession.get(sessionId);
-    if (pending?.length) {
-      const pendingSnaps = pending
-        .map((tab) => currentTabs.find((t) => t.tab === tab))
-        .filter((t): t is TabSnapshot<TTab, TColumn> => t !== undefined);
-      const match = pickBestTab(pendingSnaps, viewColumn, isActive);
-      if (match) {
-        this.removePendingTab(match.tab);
-        this.bindLive(sessionId, match.tab);
-        return;
-      }
-    }
-    // 2. When active, VS Code's state.sessionId is ground truth for the active tab in viewColumn
-    //    even if a stale pending mapping pointed elsewhere.
-    if (isActive && viewColumn !== undefined) {
-      const active = currentTabs.find(
+    // 1. When visible in a known column, VS Code's state.sessionId is ground truth for the group's
+    //    selected (`isActive`) tab — check this BEFORE pendingBySession so stale order cannot mis-bind.
+    if (isVisible && viewColumn !== undefined) {
+      const selected = currentTabs.find(
         (t) =>
           t.viewColumn === viewColumn &&
           t.isActive &&
           !this.tabToLive.has(t.tab) &&
           !this.closingTabs.has(t.tab),
       );
-      if (active) {
-        this.removePendingTab(active.tab);
-        this.bindLive(sessionId, active.tab);
+      if (selected) {
+        const prevPending = this.tabToPending.get(selected.tab);
+        if (prevPending !== undefined && prevPending !== sessionId) {
+          this.invalidatePendingColumn(viewColumn, currentTabs);
+        }
+        this.clearPendingSession(sessionId);
+        this.bindLive(sessionId, selected.tab);
+        this.rememberLayout(currentTabs);
         return;
       }
     }
-    // 3. Otherwise pick an unbound tab in viewColumn.
-    const unbound = currentTabs.filter(
-      (t) =>
-        !this.tabToLive.has(t.tab) && !this.tabToPending.has(t.tab) && !this.closingTabs.has(t.tab),
-    );
-    const match = pickBestTab(unbound, viewColumn, isActive);
-    if (match) {
-      this.bindLive(sessionId, match.tab);
-      return;
+    // 2. Otherwise prefer a pending tab already mapped to this sessionId in the same column.
+    const pending = this.pendingBySession.get(sessionId);
+    if (pending?.length) {
+      const pendingSnaps = pending
+        .map((tab) => currentTabs.find((t) => t.tab === tab))
+        .filter((t): t is TabSnapshot<TTab, TColumn> => t !== undefined);
+      const match = pickBestTab(pendingSnaps, viewColumn, isVisible);
+      if (match) {
+        this.clearPendingSession(sessionId);
+        this.bindLive(sessionId, match.tab);
+        this.rememberLayout(currentTabs);
+        return;
+      }
+    }
+    // 3. Only bind an unbound tab when it is unambiguous (single unbound tab in the column).
+    if (viewColumn !== undefined) {
+      const unboundInCol = currentTabs.filter(
+        (t) =>
+          t.viewColumn === viewColumn &&
+          !this.tabToLive.has(t.tab) &&
+          !this.tabToPending.has(t.tab) &&
+          !this.closingTabs.has(t.tab),
+      );
+      if (unboundInCol.length === 1 && unboundInCol[0]) {
+        this.clearPendingSession(sessionId);
+        this.bindLive(sessionId, unboundInCol[0].tab);
+        this.rememberLayout(currentTabs);
+        return;
+      }
     }
     this.unmatchedLive.set(sessionId, viewColumn);
+    this.rememberLayout(currentTabs);
   }
 
   /**
-   * Re-binds a live panel when it becomes active (handles tab moves across editor groups where VS Code
-   * replaces the `Tab` object, or delayed `tabGroups` updates after `createWebviewPanel`).
+   * Re-binds a live panel when it becomes visible in its editor group (handles tab moves across
+   * editor groups, unfocused split groups, and delayed `tabGroups` updates after `createWebviewPanel`).
    */
-  onPanelActive(
+  onPanelVisible(
     sessionId: string,
     viewColumn: TColumn | undefined,
     currentTabs: readonly TabSnapshot<TTab, TColumn>[],
   ): void {
     if (viewColumn === undefined) return;
-    const active = currentTabs.find(
+    const selected = currentTabs.find(
       (t) => t.viewColumn === viewColumn && t.isActive && !this.closingTabs.has(t.tab),
     );
-    if (!active) return;
-    const currentOwner = this.tabToLive.get(active.tab);
-    if (currentOwner === sessionId) return;
-    // Another live panel shouldn't own the active tab, but clear any stale pending binding on it.
+    if (!selected) return;
+    const currentOwner = this.tabToLive.get(selected.tab);
+    if (currentOwner === sessionId) {
+      this.rememberLayout(currentTabs);
+      return;
+    }
     if (currentOwner !== undefined) return;
-    this.removePendingTab(active.tab);
-    this.bindLive(sessionId, active.tab);
+    const prevPending = this.tabToPending.get(selected.tab);
+    if (prevPending !== undefined && prevPending !== sessionId) {
+      this.invalidatePendingColumn(viewColumn, currentTabs);
+    }
+    this.clearPendingSession(sessionId);
+    this.bindLive(sessionId, selected.tab);
+    this.rememberLayout(currentTabs);
   }
 
   /** Removes a live panel binding when its `WebviewPanel` is disposed. */
@@ -254,15 +289,20 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
   /**
    * Reconciles live and pending tab references against the current `tabGroups.all` snapshot
    * (called on `onDidChangeTabs` and `onDidChangeTabGroups`).
+   * `opened` lists newly opened tabs from `onDidChangeTabs` (`[]` from `onDidChangeTabGroups` so
+   * pre-existing unmapped tabs are never mis-bound to newly created sessions).
    */
-  syncTabs(currentTabs: readonly TabSnapshot<TTab, TColumn>[], opened?: readonly TTab[]): void {
+  syncTabs(currentTabs: readonly TabSnapshot<TTab, TColumn>[], opened: readonly TTab[] = []): void {
     const alive = new Set(currentTabs.map((t) => t.tab));
     for (const tab of [...this.closingTabs]) {
       if (!alive.has(tab)) this.closingTabs.delete(tab);
     }
+
+    // Reconcile wholesale Tab object rebuilds (splitting/closing/moving editor groups) before pruning.
+    this.reconcileRebuiltTabs(currentTabs, alive);
     this.pruneDeadPending(currentTabs);
 
-    // Detect live tabs whose `Tab` object disappeared (e.g. moved to another editor group).
+    // Detect live tabs whose `Tab` object genuinely disappeared (e.g. dragged to another group).
     for (const [sessionId, tab] of [...this.liveTabs]) {
       if (!alive.has(tab)) {
         this.liveTabs.delete(sessionId);
@@ -271,33 +311,32 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
       }
     }
 
-    // Bind any newly opened unbound tabs to waiting live sessions.
-    if (this.unmatchedLive.size > 0) {
-      const openedSet = opened ? new Set(opened) : undefined;
+    // Bind newly opened unbound tabs to waiting live sessions in creation order.
+    if (this.unmatchedLive.size > 0 && opened.length > 0) {
+      const openedSet = new Set(opened);
       const candidates = currentTabs.filter(
         (t) =>
+          openedSet.has(t.tab) &&
           !this.tabToLive.has(t.tab) &&
           !this.tabToPending.has(t.tab) &&
-          !this.closingTabs.has(t.tab) &&
-          (!openedSet || openedSet.has(t.tab)),
+          !this.closingTabs.has(t.tab),
       );
-      if (this.unmatchedLive.size === 1) {
-        const entry = this.unmatchedLive.entries().next().value;
-        if (entry) {
-          const [sessionId, preferredColumn] = entry;
-          const match = pickBestTab(candidates, preferredColumn, true);
-          if (match) this.bindLive(sessionId, match.tab);
-        }
-      } else {
-        for (const [sessionId, preferredColumn] of [...this.unmatchedLive]) {
-          if (preferredColumn === undefined) continue;
-          const inCol = candidates.filter(
-            (t) => t.viewColumn === preferredColumn && !this.tabToLive.has(t.tab),
-          );
-          if (inCol.length === 1 && inCol[0]) this.bindLive(sessionId, inCol[0].tab);
+      for (const [sessionId, preferredColumn] of [...this.unmatchedLive]) {
+        const remaining = candidates.filter((t) => !this.tabToLive.has(t.tab));
+        const match =
+          preferredColumn !== undefined
+            ? pickBestTab(remaining, preferredColumn, false)
+            : this.unmatchedLive.size === 1
+              ? pickBestTab(remaining, undefined, true)
+              : remaining[0];
+        if (match) {
+          this.clearPendingSession(sessionId);
+          this.bindLive(sessionId, match.tab);
         }
       }
     }
+
+    this.rememberLayout(currentTabs);
   }
 
   /** Builds the `PersistedTabs` snapshot for `workspaceState` from the current `tabGroups.all`. */
@@ -311,6 +350,120 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
       groups.push({ viewColumn, sessionIds });
     }
     return { groups };
+  }
+
+  /**
+   * When VS Code rebuilds editor groups (e.g. splitting or closing a group), it creates fresh `Tab`
+   * objects for every tab in the rebuilt group(s). Re-map each bound slot by position before pruning
+   * so neither live nor pending bindings are lost.
+   */
+  private reconcileRebuiltTabs(
+    currentTabs: readonly TabSnapshot<TTab, TColumn>[],
+    alive: ReadonlySet<TTab>,
+  ): void {
+    if (this.lastTabsByColumn.size === 0) return;
+    const newByColumn = groupByColumn(currentTabs.filter((t) => !this.closingTabs.has(t.tab)));
+
+    const deadOldCols = new Map<TColumn, readonly TTab[]>();
+    for (const [col, oldTabs] of this.lastTabsByColumn) {
+      let hasBound = false;
+      let anyBoundAlive = false;
+      for (const tab of oldTabs) {
+        if (this.tabToLive.has(tab) || this.tabToPending.has(tab)) {
+          hasBound = true;
+          if (alive.has(tab)) {
+            anyBoundAlive = true;
+            break;
+          }
+        }
+      }
+      if (hasBound && !anyBoundAlive) deadOldCols.set(col, oldTabs);
+    }
+    if (deadOldCols.size === 0) return;
+
+    const unboundNewCols = new Map<TColumn, readonly TabSnapshot<TTab, TColumn>[]>();
+    for (const [col, newTabs] of newByColumn) {
+      if (newTabs.every((t) => !this.tabToLive.has(t.tab) && !this.tabToPending.has(t.tab))) {
+        unboundNewCols.set(col, newTabs);
+      }
+    }
+
+    // Pass 1: same viewColumn with matching tab count.
+    for (const [col, oldTabs] of [...deadOldCols]) {
+      const newTabs = unboundNewCols.get(col);
+      if (newTabs?.length !== oldTabs.length) continue;
+      this.transferColumnBindings(oldTabs, newTabs);
+      deadOldCols.delete(col);
+      unboundNewCols.delete(col);
+    }
+
+    // Pass 2: shifted viewColumns (e.g. an earlier group was closed or split), matched in column order
+    // when remaining columns match 1-to-1 by tab count, or when a single rebuilt column uniquely matches
+    // one dead column by tab count.
+    if (deadOldCols.size > 0 && deadOldCols.size === unboundNewCols.size) {
+      const oldEntries = [...deadOldCols.entries()].sort((a, b) => a[0] - b[0]);
+      const newEntries = [...unboundNewCols.entries()].sort((a, b) => a[0] - b[0]);
+      const allLengthsMatch = oldEntries.every(
+        ([, oldTabs], i) => newEntries[i]?.[1].length === oldTabs.length,
+      );
+      if (allLengthsMatch) {
+        for (let i = 0; i < oldEntries.length; i++) {
+          const oldTabs = oldEntries[i]?.[1];
+          const newTabs = newEntries[i]?.[1];
+          if (oldTabs && newTabs) this.transferColumnBindings(oldTabs, newTabs);
+        }
+      }
+    } else if (unboundNewCols.size === 1) {
+      const newEntry = unboundNewCols.entries().next().value;
+      if (newEntry) {
+        const [, newTabs] = newEntry;
+        const matchingOld = [...deadOldCols.values()].filter(
+          (oldTabs) => oldTabs.length === newTabs.length,
+        );
+        if (matchingOld.length === 1 && matchingOld[0]) {
+          this.transferColumnBindings(matchingOld[0], newTabs);
+        }
+      }
+    }
+  }
+
+  private transferColumnBindings(
+    oldTabs: readonly TTab[],
+    newTabs: readonly TabSnapshot<TTab, TColumn>[],
+  ): void {
+    for (let i = 0; i < oldTabs.length; i++) {
+      const oldTab = oldTabs[i];
+      const newSnap = newTabs[i];
+      if (!oldTab || !newSnap) continue;
+      const liveId = this.tabToLive.get(oldTab);
+      if (liveId !== undefined) {
+        this.tabToLive.delete(oldTab);
+        this.liveTabs.set(liveId, newSnap.tab);
+        this.tabToLive.set(newSnap.tab, liveId);
+        continue;
+      }
+      const pendingId = this.tabToPending.get(oldTab);
+      if (pendingId !== undefined) {
+        this.tabToPending.delete(oldTab);
+        this.tabToPending.set(newSnap.tab, pendingId);
+        const list = this.pendingBySession.get(pendingId);
+        if (list) {
+          const idx = list.indexOf(oldTab);
+          if (idx >= 0) list[idx] = newSnap.tab;
+        }
+      }
+    }
+  }
+
+  private rememberLayout(currentTabs: readonly TabSnapshot<TTab, TColumn>[]): void {
+    const byCol = groupByColumn(currentTabs.filter((t) => !this.closingTabs.has(t.tab)));
+    const next = new Map<TColumn, readonly TTab[]>();
+    for (const [col, tabs] of byCol)
+      next.set(
+        col,
+        tabs.map((t) => t.tab),
+      );
+    this.lastTabsByColumn = next;
   }
 
   private bindLive(sessionId: string, tab: TTab): void {
@@ -327,6 +480,26 @@ export class SerializedTabTracker<TTab, TColumn extends number = number> {
     if (existing) existing.push(tab);
     else this.pendingBySession.set(sessionId, [tab]);
     this.tabToPending.set(tab, sessionId);
+  }
+
+  private clearPendingSession(sessionId: string): void {
+    const list = this.pendingBySession.get(sessionId);
+    if (!list) return;
+    this.pendingBySession.delete(sessionId);
+    for (const tab of list) {
+      if (this.tabToPending.get(tab) === sessionId) this.tabToPending.delete(tab);
+    }
+  }
+
+  private invalidatePendingColumn(
+    viewColumn: TColumn,
+    currentTabs: readonly TabSnapshot<TTab, TColumn>[],
+  ): void {
+    for (const t of currentTabs) {
+      if (t.viewColumn === viewColumn && this.tabToPending.has(t.tab)) {
+        this.removePendingTab(t.tab);
+      }
+    }
   }
 
   private removePendingTab(tab: TTab): void {
@@ -366,9 +539,9 @@ function pickBestTab<TTab, TColumn extends number>(
   preferActive: boolean,
 ): TabSnapshot<TTab, TColumn> | undefined {
   if (candidates.length === 0) return undefined;
-  const inColumn =
+  const pool =
     viewColumn === undefined ? candidates : candidates.filter((t) => t.viewColumn === viewColumn);
-  const pool = inColumn.length > 0 ? inColumn : candidates;
+  if (pool.length === 0) return undefined;
   if (preferActive) {
     const active = pool.find((t) => t.isActive);
     if (active) return active;

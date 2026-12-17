@@ -80,6 +80,17 @@ above are deliberate policy, not suppressions.
   persisting before closing panels so a window reload keeps the open tab layout.
 - Fallback: if `restore()` ever receives a duplicate panel for a session that already has a live tab, it disposes
   the duplicate and reveals the existing live tab.
+- Review committee fixes (#281 review; Claude, Antigravity and Codex reviewers):
+  - **Unsent drafts:** chat composer drafts (`sunbeam.chatDrafts`) and prompt editor text/format
+    (`sunbeam.promptDrafts`) are mirrored from the webviews to `workspaceState` and restored when replacing an
+    un-deserialized tab (cleared on send/cancel/normal close; kept across window reload `dispose()`).
+  - **Stale order & unfocused groups:** `registerRestored` checks the group's visible selected tab (`panel.visible`)
+    before `pendingBySession`, clears all pending entries for the restored session, invalidates a contradicted column,
+    and refuses to guess among multiple unbound hidden tabs; `onPanelVisible` tracks visibility instead of focus.
+  - **Rebuilt groups & concurrent creation:** `syncTabs` reconciles wholesale `Tab` object rebuilds (same and shifted
+    columns) before pruning; `persist()` skips overwriting stored state while live panels are transiently unmatched;
+    `onDidChangeTabGroups` passes `opened = []`; `pickBestTab` does not fall back across columns; `registerCreated`
+    uses a resolved positive `ViewColumn` and binds concurrent creations in order.
 - Tests: unit `serializedTabs.test.ts`; integration `chat.test.ts` and `promptEditor.test.ts` (#281).
 
 ### 2026-12-15 — Speed in the header and row; prompt suggestions (overview §3.1, §3.3, §6.1, §6.3; chat spec §2; #88)

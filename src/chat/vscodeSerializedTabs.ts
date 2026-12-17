@@ -33,7 +33,8 @@ export class VscodeSerializedTabs implements vscode.Disposable {
       }),
       vscode.window.tabGroups.onDidChangeTabGroups(() => {
         if (this.disposed) return;
-        this.tracker.syncTabs(this.currentTabs());
+        // Pass `[]` for `opened` so pre-existing unmapped tabs are never mis-bound to waiting creations.
+        this.tracker.syncTabs(this.currentTabs(), []);
         this.persist();
       }),
     );
@@ -43,6 +44,16 @@ export class VscodeSerializedTabs implements vscode.Disposable {
   rehydrate(): void {
     const stored = this.workspaceState?.get(this.storageKey);
     this.tracker.hydrate(stored, this.currentTabs());
+  }
+
+  /** Resolves a concrete editor column right after `createWebviewPanel` (where `panel.viewColumn` may be undefined). */
+  resolveColumn(
+    panelColumn: vscode.ViewColumn | undefined,
+    requestedColumn: vscode.ViewColumn,
+  ): vscode.ViewColumn {
+    if (panelColumn !== undefined && panelColumn >= vscode.ViewColumn.One) return panelColumn;
+    if (requestedColumn >= vscode.ViewColumn.One) return requestedColumn;
+    return vscode.window.tabGroups.activeTabGroup.viewColumn;
   }
 
   /** Snapshot of all current `Tab`s of this `viewType`, for passing to `registerCreated`. */
@@ -90,14 +101,14 @@ export class VscodeSerializedTabs implements vscode.Disposable {
   registerRestored(
     sessionId: string,
     viewColumn: vscode.ViewColumn | undefined,
-    isActive: boolean,
+    isVisible: boolean,
   ): void {
-    this.tracker.registerRestored(sessionId, viewColumn, isActive, this.currentTabs());
+    this.tracker.registerRestored(sessionId, viewColumn, isVisible, this.currentTabs());
     this.persist();
   }
 
-  onPanelActive(sessionId: string, viewColumn: vscode.ViewColumn | undefined): void {
-    this.tracker.onPanelActive(sessionId, viewColumn, this.currentTabs());
+  onPanelVisible(sessionId: string, viewColumn: vscode.ViewColumn | undefined): void {
+    this.tracker.onPanelVisible(sessionId, viewColumn, this.currentTabs());
     this.persist();
   }
 
@@ -128,7 +139,10 @@ export class VscodeSerializedTabs implements vscode.Disposable {
 
   private persist(): void {
     if (this.disposed || !this.workspaceState) return;
-    const snap = this.tracker.snapshot(this.currentTabs());
+    const current = this.currentTabs();
+    // Don't overwrite stored layout with a degraded snapshot while live panels await Tab binding.
+    if (current.length > 0 && this.tracker.hasUnmatchedLive()) return;
+    const snap = this.tracker.snapshot(current);
     const json = JSON.stringify(snap);
     if (json === this.lastPersisted) return;
     this.lastPersisted = json;

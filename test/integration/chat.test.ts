@@ -3,7 +3,12 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { chatHtml, CHAT_VIEW_TYPE, OPEN_CHAT_TABS_KEY } from '../../src/chat/ChatPanels';
+import {
+  CHAT_DRAFTS_KEY,
+  chatHtml,
+  CHAT_VIEW_TYPE,
+  OPEN_CHAT_TABS_KEY,
+} from '../../src/chat/ChatPanels';
 import { matchesWebviewType } from '../../src/chat/serializedTabs';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
@@ -507,17 +512,26 @@ suite('Chat view (integration)', function () {
     await api.workspaceState.update(OPEN_CHAT_TABS_KEY, {
       groups: [{ viewColumn: vscode.ViewColumn.Two, sessionIds: [sessionId] }],
     });
+    await api.workspaceState.update(CHAT_DRAFTS_KEY, {
+      [sessionId]: 'unsent draft before reload',
+    });
     api.chat.rehydrateTabs();
     assert.equal(api.chat.isOpen(sessionId), true, 'pending tab counts as open');
     assert.equal(api.chat.panelFor(sessionId), undefined, 'not deserialized yet');
 
-    // Opening the session replaces the un-deserialized tab in the same editor group (no duplicate).
+    // Opening the session replaces the un-deserialized tab in the same editor group (no duplicate)
+    // and restores the mirrored unsent composer draft.
     api.chat.open(sessionId);
     await waitFor(() => staleDisposed, 5000, 'un-deserialized tab closed');
     await waitFor(
       () => api.chat.panelFor(sessionId)?.viewColumn === vscode.ViewColumn.Two,
       5000,
       'live tab opened in column two',
+    );
+    await waitFor(
+      () => rendered(sessionId)?.input === 'unsent draft before reload',
+      10_000,
+      'unsent draft restored into replacement chat tab',
     );
     assert.equal(chatTabsIn(vscode.ViewColumn.Two).length, 1, 'no duplicate chat tab');
 

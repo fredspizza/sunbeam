@@ -426,10 +426,49 @@ function renderStatus(): void {
   scheduleReport();
 }
 
+let lastPostedText = '';
+let lastPostedFormat: PromptFormatId | undefined;
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushDraft(immediate = false): void {
+  if (!sessionId) return;
+  const text = view.state.doc.toString();
+  if (text === lastPostedText && format === lastPostedFormat) {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    return;
+  }
+  if (immediate || format !== lastPostedFormat) {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    lastPostedText = text;
+    lastPostedFormat = format;
+    post({ type: 'draft', text, format });
+    return;
+  }
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    draftTimer = undefined;
+    flushDraft(true);
+  }, 150);
+}
+
+window.addEventListener('pagehide', () => {
+  flushDraft(true);
+});
+window.addEventListener('blur', () => {
+  flushDraft(true);
+});
+
 function saveState(): void {
   if (!sessionId) return;
   const state: PromptEditorState = { sessionId, text: view.state.doc.toString(), format };
   vscode.setState(state);
+  flushDraft(false);
 }
 
 // Links in the preview are not followed (the CSP blocks navigation anyway).

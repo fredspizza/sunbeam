@@ -1011,6 +1011,42 @@ function savedState(): ChatWebviewState | undefined {
   return typeof s?.sessionId === 'string' ? (s as ChatWebviewState) : undefined;
 }
 
+let lastPostedDraft = '';
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushDraft(immediate = false): void {
+  if (!view) return;
+  const text = input.value;
+  if (text === lastPostedDraft) {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    return;
+  }
+  if (immediate || text === '') {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    lastPostedDraft = text;
+    post({ type: 'draft', text });
+    return;
+  }
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    draftTimer = undefined;
+    flushDraft(true);
+  }, 150);
+}
+
+window.addEventListener('pagehide', () => {
+  flushDraft(true);
+});
+input.addEventListener('blur', () => {
+  flushDraft(true);
+});
+
 function saveDraft(): void {
   if (!view) return;
   vscode.setState({
@@ -1018,6 +1054,7 @@ function saveDraft(): void {
     draft: input.value,
     selection: [input.selectionStart, input.selectionEnd],
   } satisfies ChatWebviewState);
+  flushDraft(false);
 }
 
 /** After the page was destroyed (hidden tab) or reloaded: the draft typed before, if this is a new page. */

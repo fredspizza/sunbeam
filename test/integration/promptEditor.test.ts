@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
-import { OPEN_PROMPT_TABS_KEY, PROMPT_EDITOR_VIEW_TYPE } from '../../src/chat/promptEditor';
+import {
+  OPEN_PROMPT_TABS_KEY,
+  PROMPT_DRAFTS_KEY,
+  PROMPT_EDITOR_VIEW_TYPE,
+} from '../../src/chat/promptEditor';
 import { matchesWebviewType } from '../../src/chat/serializedTabs';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
@@ -248,14 +252,22 @@ suite('Prompt editor panel (integration, #97)', function () {
     await api.workspaceState.update(OPEN_PROMPT_TABS_KEY, {
       groups: [{ viewColumn: vscode.ViewColumn.Two, sessionIds: [sessionId] }],
     });
+    await api.workspaceState.update(PROMPT_DRAFTS_KEY, {
+      [sessionId]: { text: 'unsaved prompt edit', format: 'plaintext' },
+    });
     api.promptEditors.rehydrateTabs();
 
-    await api.promptEditors.openEditor(sessionId, 'fresh text');
+    await api.promptEditors.openEditor(sessionId, 'composer text');
     await waitFor(() => staleDisposed, 5000, 'un-deserialized prompt tab closed');
     await waitFor(
       () => editorPanel()?.viewColumn === vscode.ViewColumn.Two,
       5000,
       'live prompt editor opened in column two',
+    );
+    await waitFor(
+      () => editor()?.text === 'unsaved prompt edit' && editor()?.format === 'plaintext',
+      10_000,
+      'unsaved prompt text and format restored into replacement editor',
     );
     assert.equal(promptTabsIn(vscode.ViewColumn.Two).length, 1, 'no duplicate prompt editor tab');
 
