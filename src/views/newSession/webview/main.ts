@@ -5,6 +5,7 @@
 import '@vscode/codicons/dist/codicon.css';
 import './form.css';
 import { h, icon } from '../../../chat/webview/dom';
+import { mcpPicker } from '../../../chat/webview/mcpServerPicker';
 import {
   type Choice,
   type FieldName,
@@ -236,6 +237,26 @@ const remoteControlRow = fields.get('remoteControl')?.row;
 fields
   .get('preset')
   ?.row.after(settingsBox, settingsNote, ...(remoteControlRow ? [remoteControlRow] : []));
+// #159: the MCP servers, after the preset's other values.
+const mcpOverride = h('div', { class: 'hint muted mcp-override', hidden: true });
+const mcp = mcpPicker({
+  name: 'new-session',
+  choices: [],
+  value: null,
+  resetTo: () => view?.mcp.presetValue ?? null,
+  resetTitle: 'Go back to the MCP servers of the chosen start options',
+  onChange: (value) => {
+    post({ type: 'mcp', value });
+  },
+});
+const mcpRow = h(
+  'div',
+  { class: 'row' },
+  h('span', { class: 'label' }, 'MCP servers'),
+  h('div', { class: 'input' }, mcp.root, mcpOverride),
+);
+(remoteControlRow ?? settingsNote).after(mcpRow);
+
 /** The settings last built (ids, labels, choices), to rebuild the rows only when they change. */
 let settingsKey = '';
 const settingSelects = new Map<string, HTMLSelectElement>();
@@ -388,6 +409,12 @@ function render(v: FormView): void {
       (el as HTMLInputElement).disabled = v.busy;
   }
   renderSettings(v);
+  mcp.set(v.mcp.value, v.mcp.choices);
+  mcp.setDisabled(v.busy);
+  mcpOverride.hidden = !v.mcp.overridden;
+  mcpOverride.textContent = v.mcp.overridden
+    ? 'Changed for this session only; the start options are not changed.'
+    : '';
   formError.textContent = v.formError ?? '';
   formError.hidden = !v.formError;
   create.disabled = v.busy;
@@ -434,6 +461,8 @@ function reportRendered(): void {
     busy: create.disabled,
     canSaveStartOption: !saveStartOption.disabled,
     formError: formError.hidden ? '' : formError.textContent,
+    mcp: mcp.read(),
+    mcpOverridden: !mcpOverride.hidden,
   });
 }
 
@@ -473,6 +502,12 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       if (!view?.testMode) return;
       if (msg.action === 'create') form.requestSubmit();
       else ({ cancel, browse, manageHarnesses, retryProbe, saveStartOption })[msg.action].click();
+      return;
+    case 'testMcp':
+      if (view?.testMode) mcp.choose(msg.value);
+      return;
+    case 'testMcpReset':
+      if (view?.testMode) mcp.reset();
       return;
   }
 });

@@ -364,6 +364,42 @@ suite('Chat view (integration)', function () {
     }
   });
 
+  test('a message to a subagent is collapsed by default and toggles, across re-renders (#260)', async () => {
+    api.chat.open(sessionId);
+    const card = () => items().find((i) => i.kind === 'sessionMessage');
+    await waitFor(() => card() !== undefined, 10_000, 'session message card');
+    assert.equal(card()?.expanded, false, 'collapsed by default');
+    assert.match(card()?.text ?? '', /to Helper/);
+    await click('[data-kind="sessionMessage"] summary');
+    await waitFor(() => card()?.expanded === true, 5000, 'expanded');
+    // A chunk of the same message changes the item, so its card is rendered again: it stays open.
+    api.store.apply(sessionId, [
+      {
+        type: 'SessionMessage',
+        messageId: 'tu-helper',
+        senderSessionId: sessionId,
+        recipientSessionId: helper(),
+        text: ' and the changelog',
+        chunk: true,
+      },
+    ]);
+    await waitFor(
+      () => (card()?.text ?? '').includes('and the changelog'),
+      5000,
+      'card re-rendered',
+    );
+    assert.equal(card()?.expanded, true, 'still open after a re-render');
+    await click('[data-kind="sessionMessage"] summary');
+    await waitFor(() => card()?.expanded === false, 5000, 'collapsed again');
+    // Jumping to it (search) opens it.
+    const item = api.store
+      .get(sessionId)
+      ?.transcript.find((t) => t.kind === 'sessionMessage' && t.messageId === 'tu-helper');
+    assert.ok(item);
+    api.chat.open(sessionId, { scrollToItem: { item, fromEnd: 0 } });
+    await waitFor(() => card()?.expanded === true, 5000, 'opened by the jump');
+  });
+
   test('the subagent link opens the child tab: read-only, no input', async () => {
     api.chat.open(sessionId);
     await click('[data-action="open-subagent"]');

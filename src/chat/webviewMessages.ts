@@ -25,6 +25,7 @@ const FILE_CARD_ACTIONS: ReadonlySet<FileCardAction> = new Set<FileCardAction>([
   'preview',
   'open',
   'openSide',
+  'openDefault',
   'saveAs',
   'revealExplorer',
   'revealOs',

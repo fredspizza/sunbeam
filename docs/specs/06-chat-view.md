@@ -84,7 +84,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     to the whole history of every open chat.
   - Plan snapshot cards when plans change (collapsed by default; latest expanded). Hidden with the plan toggle (#122).
   - `session_message` items: "↘ from \<sender title>" / "↗ to \<recipient title>" with a link to the
-    other session's chat; subagent announcements: "Started subagent \<title>" with link.
+    other session's chat; subagent announcements: "Started subagent \<title>" with link. A message between a
+    session and one of its subagents (#260) is collapsible like a tool call and collapsed by default: the
+    "↘ from / ↗ to \<title>" line is its summary, the text its body; its open state is kept like a card's.
   - Notices and compaction status lines; errors and stop reasons (`max_tokens`, `refusal`, …).
   - Walkthrough card (#73) after the last item of each turn that changed files, ran commands or completed plan
     steps, built only from what the session recorded (nothing is asked of the agent). It also shows for cancelled or
@@ -172,16 +174,22 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   resource link content blocks
   (only if the agent's prompt capabilities allow embedded context/resource links; otherwise plain
   path text).
+- `@browser` (#71): when the browser tools work (overview §8), the `@` QuickPick starts with **Browser page…**: a
+  QuickPick of the pages VS Code's integrated browser shares with agents, then the page's screenshot (an image chip)
+  and a text attachment with its title, URL and console errors (newest 20, from Playwright's
+  `page.consoleMessages()`), plus its page id when the page belongs to this session.
 - Images (#59): a pasted image (`Cmd/Ctrl+V`) or an image dropped onto the composer becomes a removable chip with a
   thumbnail and is sent as an ACP `image` block. Only when the agent advertises `image` (v1
   `promptCapabilities.image`, v2 `session.prompt.image`); otherwise the image is refused with a notice under the
   composer. Accepted: PNG, JPEG, GIF, WebP (no SVG). Images wider or taller than 2000 px are resized in the webview;
   anything whose base64 is still over 5 MB (about 3.75 MB of image data) is re-encoded as JPEG, else refused; at
-  most 10 images per prompt. Files dragged from the
-  Explorer or an editor tab: image files become image attachments (with their `file:` URI), other files become file
+  most 10 images per prompt. A clipboard that also holds text (a table from Excel, a file copied in Finder) pastes
+  the text only; `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches its images instead (#145). A prompt with no text
+  whose images the agent no longer accepts is not sent; a notice says so (#145). Files dragged from the Explorer
+  or an editor tab: image files become image attachments (with their `file:` URI), other files become file
   references like `@`. Files dropped from outside VS Code: only images.
 - Image blocks in the user's own prompts render inline as `data:` images (CSP `img-src data:`, accepted types
-  only); clicking one opens it in VS Code's image preview (a temp file under `<tmpdir>/sunbeam-images`). The
+  only); clicking one opens it in VS Code's image preview (a temp file in the private folder of file cards, #145). The
   transcript cache keeps no image data: after a reload an image shows as a placeholder with its type and size.
 - File cards (#187): `image`, `resource_link` and embedded `resource` blocks in tool calls, agent and thought
   messages are cards, not text. In a message each card sits where its block came in the stream, at the end of the
@@ -197,6 +205,24 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     `<hash>/<name>` in a private, owner-only `mkdtemp` folder `<tmpdir>/sunbeam-files-XXXXXX`, created exclusively and
     removed on shutdown) and Save As. After a reload the data is not kept: the card says so and
     has no actions.
+  - video (#189): `.mp4`, `.webm`, `.mov`, `.m4v` or a `video/*` MIME type (animated GIF and WebP stay images), as a
+    local file or embedded: a card only (video icon, its type also when only the extension tells it), no player in
+    the chat. Preview and Open play it in VS Code's built-in video preview (embedded video through the temporary copy,
+    named with its type's extension when it has none). `.mov` and `.m4v`, which that preview does not play, also offer
+    Open in Default App (the system's player): only when both the path and its resolved target have one of those
+    extensions, handing the system the resolved path, and never in remote windows. A local video only its MIME type
+    tells opens in the video preview by its editor id (`vscode.openWith`).
+  - audio (#188): an ACP `audio` block (embedded, named `audio.<ext>` by its type), or `.mp3`, `.wav`, `.ogg`, `.oga`,
+    `.opus`, `.m4a`, `.aac`, `.flac` or an `audio/*` MIME type as a local file or embedded resource: a card with the
+    `music` icon and a compact native player (`<audio controls>`, never played automatically, `preload="none"`) for embedded
+    audio and local files inside the session's folders within `sunbeam.chat.inlineContentLimit`. Its data reaches the
+    webview by key like an image's, as a `data:` URI of an accepted audio type (CSP `media-src data:`). Larger audio
+    is flagged "Too large to show"; audio outside the folders, remote links and types the chat does not play get no
+    player. Preview and Open use VS Code's built-in audio preview (`*.mp3`, `*.wav`, `*.ogg`, `*.oga`; by editor id
+    when only the MIME type tells); `.opus`, `.m4a`, `.aac` and `.flac` also offer Open in Default App under the same
+    rules as video. Save As as for other files. Audio is never read from files that usually hold secrets (also through
+    a symlink). Audio data, and the blobs of embedded image, audio and video resources, are not cached: after a reload
+    the card says "Not kept". Text-only consumers and user message chips read `[audio]`.
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI. So are network locations (#209): a `file:` URI naming a host other than `localhost`, and UNC or
     `//`-prefixed paths (also once converted); they are never stat-ed or read.

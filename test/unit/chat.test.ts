@@ -36,6 +36,76 @@ function setup(): { store: SessionStore; ctx: ChatContext } {
 }
 
 suite('chat view model', () => {
+  test('session messages between a session and its subagent are marked to collapse (#260)', () => {
+    const { store, ctx } = setup();
+    store.addSession(record('other'), { connected: true });
+    const message = (id: string, from: string, to: string) => ({
+      type: 'SessionMessage' as const,
+      messageId: id,
+      senderSessionId: from,
+      recipientSessionId: to,
+      text: id,
+      chunk: false,
+    });
+    store.apply('s', [
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+      message('to-child', 's', 'c'),
+      message('from-child', 'c', 's'),
+      message('to-other', 's', 'other'),
+    ]);
+    store.apply('c', [message('from-parent', 's', 'c')]);
+    const flags = (id: string) =>
+      chatItems(ctx, store.get(id)!).flatMap((i) =>
+        i.kind === 'sessionMessage' ? [[i.text, i.subagent]] : [],
+      );
+    assert.deepEqual(flags('s'), [
+      ['to-child', true],
+      ['from-child', true],
+      ['to-other', false],
+    ]);
+    assert.deepEqual(flags('c'), [['from-parent', true]], 'in the subagent’s chat too');
+    // A restored, archived or reconnected session has no live subagent nodes: its transcript still names them.
+    store.removeSession('c');
+    assert.deepEqual(flags('s'), [
+      ['to-child', true],
+      ['from-child', true],
+      ['to-other', false],
+    ]);
+  });
+
+  test('#278 review: a session message whose sender and recipient come after its text is one collapsed card', () => {
+    const { store, ctx } = setup();
+    const msg = (messageId: string, text: string, chunk: boolean, from?: string, to?: string) => ({
+      type: 'SessionMessage' as const,
+      messageId,
+      text,
+      chunk,
+      ...(from ? { senderSessionId: from } : {}),
+      ...(to ? { recipientSessionId: to } : {}),
+    });
+    store.apply('s', [
+      { type: 'SubagentUpsert', childId: 'c', patch: { title: 'Child' } },
+      msg('m1', 'Hel', true),
+      msg('m1', 'lo', true),
+      // The sender and recipient alone, as a full message without content.
+      msg('m1', '', false, 'c', 's'),
+      // As a chunk without text, after a full message.
+      msg('m2', 'Full', false),
+      msg('m2', '', true, 's', 'c'),
+      // A later full message with text replaces it.
+      msg('m3', 'draft', false, 's', 'c'),
+      msg('m3', 'final', false),
+    ]);
+    const cards = chatItems(ctx, store.get('s')!).flatMap((i) =>
+      i.kind === 'sessionMessage' ? [[i.text, i.direction, i.otherTitle, i.subagent]] : [],
+    );
+    assert.deepEqual(cards, [
+      ['Hello', 'from', 'Child', true],
+      ['Full', 'to', 'Child', true],
+      ['final', 'to', 'Child', true],
+    ]);
+  });
+
   test('messages, tool calls with diff / terminal / locations, plans, subagents, stop reasons', () => {
     const { store, ctx } = setup();
     store.apply('s', [

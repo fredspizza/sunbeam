@@ -80,6 +80,8 @@ export function presetToRaw(
           ),
         }
       : {}),
+    // #159: a Custom list of MCP server names; absent = Default.
+    ...(spec.mcpServers ? { mcpServers: [...spec.mcpServers] } : {}),
   };
 }
 

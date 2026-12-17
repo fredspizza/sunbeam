@@ -101,6 +101,20 @@ export function imageFiles(files: Iterable<File>): File[] {
   return [...files].filter((f) => isImageMime(f.type || imageMimeForName(f.name) || ''));
 }
 
+/**
+ * The images on the system clipboard (#145, Shift+Cmd/Ctrl+V), read with the async Clipboard API: VS Code's
+ * webview keeps that shortcut from firing a `paste` event. One image per clipboard item, in its first image type.
+ */
+export async function clipboardImages(): Promise<{ blob: Blob; name: string }[]> {
+  const images: { blob: Blob; name: string }[] = [];
+  for (const item of await navigator.clipboard.read()) {
+    const type = item.types.find((t) => isImageMime(t));
+    if (type)
+      images.push({ blob: await item.getType(type), name: `image.${extensionForMime(type)}` });
+  }
+  return images;
+}
+
 /** URIs in a drag from VS Code (Explorer, editor tabs): `application/vnd.code.uri-list` or `text/uri-list`. */
 export function droppedUris(data: DataTransfer): string[] {
   const code = data.getData('application/vnd.code.uri-list');

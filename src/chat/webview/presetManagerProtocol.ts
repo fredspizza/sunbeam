@@ -2,7 +2,11 @@
  * Messages between the Manage Presets panel (#237, master-detail layout #240) and the extension host (types only, shared by both sides). The
  * panel only shows the host's state and sends edits; the host validates them and writes user settings.
  */
-import { type SettingField } from '../../views/newSession/webview/protocol';
+import {
+  type McpChoiceView,
+  type McpValue,
+  type SettingField,
+} from '../../views/newSession/webview/protocol';
 
 /** A harness and one of its presets; no preset: the harness defaults only. */
 export interface PresetRefMessage {
@@ -32,6 +36,8 @@ export interface PresetRow {
   /** Startup commands in order; the Remote Control command is marked (the form locks it to the checkbox). */
   commands: { text: string; rerunOnReconnect: boolean; remoteControl?: boolean | undefined }[];
   remoteControl: boolean;
+  /** #159: the preset's MCP servers: null = Default, else its Custom list. */
+  mcpServers: McpValue;
   /** `_meta` as JSON; kept as it is on save. */
   meta?: string | undefined;
   /** The user settings entry as the panel showed it (JSON; empty when none): a save refuses when it changed since. */
@@ -98,6 +104,8 @@ export interface PresetsState {
   staleNotes: StaleNote[];
   /** This workspace sets its own `sunbeam.harnesses`, which replaces the user list here. */
   shadowed: boolean;
+  /** #159: the user, workspace and managed MCP servers a Custom list chooses from. */
+  mcpServers: McpChoiceView[];
 }
 
 /** The edit form's values. `settings` is null when the harness has no probe result (config options kept). */
@@ -107,6 +115,8 @@ export interface PresetForm {
   settings: Record<string, string> | null;
   commands: { text: string; rerunOnReconnect: boolean }[];
   remoteControl: boolean;
+  /** #159: null = Default, else the Custom list. */
+  mcpServers: McpValue;
 }
 
 /** #240 review: the open editor's unsaved changes, kept by the host when the panel closes. */
@@ -148,7 +158,11 @@ export type PresetsHostMessage =
   | { type: 'testClick'; seq: number; selector: string }
   | { type: 'testInput'; seq: number; selector: string; value: string }
   /** Drags `from` onto `to` (its lower half when `after`). */
-  | { type: 'testDrag'; seq: number; from: string; to: string; after: boolean };
+  | { type: 'testDrag'; seq: number; from: string; to: string; after: boolean }
+  /** #159: chooses Default (null) or a Custom list in the open form's MCP section. */
+  | { type: 'testMcp'; seq: number; value: McpValue }
+  /** #159: presses the open form's MCP Reset. */
+  | { type: 'testMcpReset'; seq: number };
 
 export type PresetsWebviewMessage =
   | { type: 'ready' }

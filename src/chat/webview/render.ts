@@ -1,7 +1,7 @@
 import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
 import { renderHtmlPreview } from './htmlPreview';
-import { formatBytes, imageDataUri } from './images';
+import { audioDataUri, formatBytes, imageDataUri } from './images';
 import { renderCode, renderMarkdown } from './markdown';
 import { blockBoundary } from './textSplit';
 import {
@@ -68,6 +68,7 @@ const FILE_ACTIONS: Record<FileCardAction, { icon: string; label: string }> = {
   preview: { icon: 'open-preview', label: 'Preview' },
   open: { icon: 'go-to-file', label: 'Open in Editor' },
   openSide: { icon: 'split-horizontal', label: 'Open to the Side' },
+  openDefault: { icon: 'play', label: 'Open in Default App' },
   saveAs: { icon: 'save-as', label: 'Save As…' },
   revealExplorer: { icon: 'list-tree', label: 'Reveal in Explorer' },
   revealOs: { icon: 'folder-opened', label: 'Reveal in File Manager' },
@@ -79,14 +80,25 @@ function fileActions(
   card: FileCardView,
 ): { action: FileCardAction; label: string; icon: string }[] {
   const pick = (...actions: FileCardAction[]) =>
-    actions.map((a) => ({ action: a, ...FILE_ACTIONS[a] }));
+    actions
+      .filter((a) => a !== 'openDefault' || card.defaultApp)
+      .map((a) => ({ action: a, ...FILE_ACTIONS[a] }));
   switch (card.source) {
     case 'file':
       return card.missing
         ? pick('copyPath')
-        : pick('preview', 'open', 'openSide', 'saveAs', 'revealExplorer', 'revealOs', 'copyPath');
+        : pick(
+            'preview',
+            'open',
+            'openSide',
+            'openDefault',
+            'saveAs',
+            'revealExplorer',
+            'revealOs',
+            'copyPath',
+          );
     case 'embedded':
-      return card.unavailable ? [] : pick('preview', 'open', 'openSide', 'saveAs');
+      return card.unavailable ? [] : pick('preview', 'open', 'openSide', 'openDefault', 'saveAs');
     case 'remote':
       return [
         { action: 'open', icon: 'link-external', label: 'Open in Browser' },
@@ -169,12 +181,27 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       });
     } else thumbnail = img;
   }
+  // Inline audio (#188): the browser's own player, never played automatically; a `data:` URI of an accepted type only.
+  const audioData = card.audio?.key ? ctx.image(card.audio.key) : undefined;
+  const audioSrc = audioData && audioDataUri(audioData.mimeType, audioData.data);
+  const player = audioSrc
+    ? h('audio', {
+        class: 'file-card-audio',
+        controls: true,
+        preload: 'none',
+        src: audioSrc,
+        'aria-label': `Play ${card.name}`,
+      })
+    : null;
   return h(
     'div',
     {
       class: `file-card${card.missing || card.unavailable ? ' file-card-gone' : ''}`,
       'data-file-source': card.source,
       'data-file-name': card.name,
+      'data-item-id': itemId,
+      'data-file-index': String(card.index),
+      'data-file-ref': card.ref,
     },
     h(
       'div',
@@ -195,6 +222,7 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       toolbar,
     ),
     thumbnail,
+    player,
     card.text !== undefined &&
       (card.preview === 'markdown' || card.preview === 'text' || card.preview === 'html')
       ? filePreview(ctx, itemId, card, card.preview, card.text)
@@ -1357,23 +1385,36 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
     case 'plan':
       el = planCard(ctx, item);
       break;
-    case 'sessionMessage':
-      el = h(
-        'div',
-        { class: 'card session-message' },
-        h(
-          'div',
-          { class: 'muted' },
-          item.direction === 'from' ? '↘ from ' : '↗ to ',
-          item.otherId
-            ? link(item.otherTitle, () => {
-                ctx.post({ type: 'openChat', sessionId: item.otherId ?? '' });
-              })
-            : item.otherTitle,
-        ),
-        md(ctx, item.text),
-      );
+    case 'sessionMessage': {
+      const head = [
+        item.direction === 'from' ? '↘ from ' : '↗ to ',
+        item.otherId
+          ? link(item.otherTitle, () => {
+              ctx.post({ type: 'openChat', sessionId: item.otherId ?? '' });
+            })
+          : item.otherTitle,
+      ];
+      // A message between a session and its subagent (#260) folds like a tool call, collapsed by default.
+      el = item.subagent
+        ? h(
+            'div',
+            { class: 'card session-message' },
+            collapsible(
+              ctx,
+              `${item.id}/message`,
+              false,
+              [h('span', { class: 'muted' }, ...head)],
+              [md(ctx, item.text)],
+            ),
+          )
+        : h(
+            'div',
+            { class: 'card session-message' },
+            h('div', { class: 'muted' }, ...head),
+            md(ctx, item.text),
+          );
       break;
+    }
     case 'subagent': {
       const a = link(item.title, () => {
         ctx.post({ type: 'openChat', sessionId: item.childId });

@@ -132,8 +132,8 @@ extension.ts
  ├─ chat/          ChatPanelManager (WebviewPanel per session), serializer, webview app; prompt editor tab (#97)
  ├─ prompts/       Prompt Library (#131): built-ins, user library (synced), repository prompts, variables
  ├─ mcp/           MCP servers passed on session setup (#66): settings, `.mcp.json`, resolution, filtering;
- │                 built-in Sunbeam MCP server (ide/ and ui/ tools, loopback HTTP host, stdio bridge
- │                 `dist/mcpBridge.js`)
+ │                 built-in Sunbeam MCP server (ide/, ui/, config/, delegation/ and browser/ tools, loopback
+ │                 HTTP host, stdio bridge `dist/mcpBridge.js`)
  ├─ links/         LinkService: openBranchGraph, openFileDiff, openAllChanges, openFile, reveal…
  └─ attention/     badge, status bar item, notifications
 ```
@@ -167,6 +167,7 @@ interface SessionRecord {            // persisted
   startPresetId?: string;            // #28: start preset chosen in New Session (reconnect re-sends its _meta/commands)
   startRemoteControl?: boolean;      // #222: New Session Remote Control checkbox (over the preset's commands)
   startConfigOptions?: { configId: string; value: string | boolean }[]; // #212: settings chosen in New Session
+  startMcpServers?: string[];        // #159: Custom list of MCP server names; absent = Default (default set at each setup)
   archived: boolean; group?: string; // #102: `pinned` removed; old records may still carry it (ignored)
   createdAt: string;
   lastSeenAt: string;                // last activity received from the session
@@ -373,8 +374,10 @@ action.
   any view): per harness (its icon image, else its codicon, and name) its pools, and under each pool its meters:
   a bar of what is used, the **percent left**, and the time until the reset (`2d 4h`, `3h 12m`, `45m`; ticks while
   shown). Each meter takes two lines around its bar (user decision, #186): the pool name (repeated on every meter of
-  the pool) left and the percent left right above the bar; the meter label left and the reset right below it. A pool
-  that cannot be used shows its state and description. Bars are green when normal (user decision,
+  the pool) left and the percent left right above the bar; the meter label left and the reset right below it. An
+  exhausted pool shows its state and description. An unavailable pool, or one in a state not in the schema, is not
+  shown in the view or the status bar; a harness left with no pools to show, at least one of them unavailable, is
+  still listed, with "No quota data." (user decision, #278). Bars are green when normal (user decision,
   #191), yellow for warning and red for exceeded, on a neutral track; the state follows the meter's `status` (or
   ≥ 80% / ≥ 100% used without one) and the pool's `state`.
 - **Percent:** the agent's `usedPercent`; else `used / limit` or `1 − remaining / limit` when `limit > 0`. Never
@@ -560,12 +563,15 @@ layout (#240):
   the preset sets are marked "Set by this preset"; without a probe result — not loaded, failed, harness disabled — they
   are read-only and kept, and a note offers **Check Again**); **When a session starts** (the Remote Control checkbox
   where the harness has a command, the preset's own Remote Control command locked in its place; startup commands as
-  multi-line fields with "Again on reconnect"); **Advanced: \_meta** (read-only, kept, as are keys Sunbeam does not
-  know); **Use this preset** (checkboxes for the default, the harness default and code reviews; they apply at once, not
-  on Save; a new preset has to be saved first; for a disabled harness they can only be cleared, and the extension
-  refuses designating it). A sticky footer shows "Unsaved changes", **Revert** and **Save** (enabled only with changes,
-  disabled until the extension answers; while a save is in flight the editor is locked, so no edit is made that the save
-  would drop). A harness without a user entry is read-only, with the reason.
+  multi-line fields with "Again on reconnect"); **MCP servers** (#159: **Default**, the default set as it is when each
+  session starts, or **Custom**, a list of user, workspace and managed servers by name that starts as a copy of the
+  default set; **Reset** checks the default set as it is now; saved as the preset's `mcpServers`); **Advanced: \_meta**
+  (read-only, kept, as are keys Sunbeam does not know); **Use this preset** (checkboxes for the default, the harness
+  default and code reviews; they apply at once, not on Save; a new preset has to be saved first; for a disabled harness
+  they can only be cleared, and the extension refuses designating it). A sticky footer shows "Unsaved changes",
+  **Revert** and **Save** (enabled only with changes, disabled until the extension answers; while a save is in flight
+  the editor is locked, so no edit is made that the save would drop). A harness without a user entry is read-only, with
+  the reason.
 - **Unsaved changes:** selecting another preset (or New Preset) asks **Save / Discard / Cancel** in a modal; Save
   switches only when it succeeds. A state update rebuilds the editor only when it has no unsaved changes. Closing
   the panel cannot ask, so the extension keeps the unsaved changes (in memory, for this window) and reopening the
@@ -654,10 +660,12 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   built-in's default env, e.g. Claude Agent's `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, #53;
   `agentInstructions` overrides the global one, `""` turns it off; `mcpServers` adds to or overrides the global servers,
   `null` removes one; `readMcpJson` decides whether the session folder's `.mcp.json` is passed, default every harness
-  but Claude Agent, #66), `agentInstructions` (text appended to every session's system prompt, default: keep a checklist
-  for tasks of 3 or more steps; empty = off; #55), `mcpServers` (MCP servers by name, `.mcp.json` shape: stdio
+  but Claude Agent, #66; a preset's `mcpServers`, `"default"` or an array of server names, is its MCP selection,
+  #159), `agentInstructions` (text appended to every session's system prompt, default: keep a checklist for tasks
+  of 3 or more steps; empty = off; #55), `mcpServers` (MCP servers by name, `.mcp.json` shape: stdio
   `command`/`args`/`env` or http/sse `url`/`headers`; `${env:NAME}` templates; a workspace entry replaces the user entry
-  of the same name as a whole, never merged with it; passed on new, load and resume; a session folder's `.mcp.json`
+  of the same name as a whole, never merged with it; `default: false` takes a server out of the default set (#159);
+  passed on new, load and resume to sessions whose selection includes them; a session folder's `.mcp.json`
   servers only after the user approves that file's content, asked again when it changes; a server the agent has no
   transport for, or whose command is not on PATH, is skipped with one warning per harness and server; #66),
   `mcp.ideContext` (default `true`: the built-in `sunbeam` MCP server with read-only IDE context tools; #66),
@@ -665,7 +673,14 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   navigation, and `send_file` to show files to the user as chat file cards; #158, #187), `mcp.configuration`
   (default `true`: tools on the same server to list and change `mcpServers` in user or workspace settings, and
   harnesses and their start presets in user settings; #158), `mcp.delegation` (default
-  `true`: delegation tools on the same server; delegates never get them; #29), `delegation.waitSeconds` (default 45),
+  `true`: delegation tools on the same server; delegates never get them; #29), `mcp.browser` (default `true`: browser
+  tools on the same server, through VS Code's integrated browser, only when VS Code offers every one of its browser
+  tools: VS Code 1.110 or later with `chat.agent.enabled` on, `chat.disableAIFeatures` off and
+  `workbench.browser.enableChatTools` on; #71, #268), `browser.allowedHosts` (application scope, default `[]`: hosts
+  agents may open without asking; an entry without a port matches any port; Always Allow adds the host with its port,
+  `example.com:443` for https, #265; `*` allows every navigation, #269)
+  and `browser.allowJavaScript` (application scope, default `false`: Playwright code runs without asking; #71),
+  `delegation.waitSeconds` (default 45),
   `delegation.lifetime` (`turn` (default) | `caller`), `delegation.maxRunning` (default 0: no limit),
   `delegation.turnTimeoutMinutes` (default 0: none), `registryUrl`, `experimental.protocolV2`, `reconnectOnStartup`,
   `reconnectConcurrency` (default 3), `transcript.cacheItems` (default 500), `transcript.maxTerminalOutput` (default 1
@@ -676,6 +691,16 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   `defaultPreset` (`{ harness, preset? }` or `null`), `harnessDefaultPresets` (harness id → preset id) and
   `reviewPresets` (array of `{ harness, preset? }`); no `preset` means the harness defaults only, and a `preset` that
   is given but is no id makes the entry invalid (reported, skipped).
+- **MCP server scopes and selection** (#159): **user** and **workspace** servers (`sunbeam.mcpServers`) and
+  **managed** servers (kept in `globalState` on this machine, never in a settings file; secrets only as `${env:NAME}`
+  templates). On a name clash managed replaces workspace and workspace replaces user, each as a whole entry. Servers
+  of any scope are in the default set unless taken out (`default: false`). A session gets **Default** (the default set
+  as it is at each setup) or a **Custom** list of names: from New Session (MCP servers section, starting with the
+  preset's value; a change overrides the preset for that session only; another preset or harness drops the change;
+  **Reset** returns to the preset's value), else from its preset (§6.6), else Default. The choice is kept on the record
+  (`startMcpServers`) and used on reconnect, fresh start, reset and New Session from This One; a Custom name no server
+  has is skipped with one warning. `.mcp.json` servers and a harness's own `mcpServers` are applied around the
+  selection exactly as before, under Default and Custom alike.
 - **Security:** never auto-approve permissions; workspace trust required to launch agents; restrict
   `fs/*` requests to the session's effective roots (cwd + additionalDirectories); redact env/secret-
   looking values in the traffic log. The built-in Sunbeam MCP server (#66) is never attached in untrusted
@@ -689,6 +714,23 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   secret-looking literals (in MCP servers and harness launches they must be `${env:NAME}` templates; presets are sent
   as stored, so they take neither secrets nor templates), write harnesses and presets to user settings only (VS Code
   does not merge the list across scopes), and write nothing when the entry changed while the user was asked.
+  Its browser tools (#71) pass calls to VS Code's integrated-browser agent tools (`vscode.lm.invokeTool`; VS Code
+  asks nothing when an extension calls them), so Sunbeam supplies the checks: a session acts only on pages it opened
+  or the user shared with it (Share Browser Page with Session); every `open_browser_page` and every `navigate_page`
+  to a URL, back or forward asks first (Allow Once / Allow for This Session / Always Allow `<host>` / Allow All Sites
+  for This Session / Always Allow All Sites / Deny; back, forward and `file:` URLs have no host options), unless the
+  host is allowed for the session or in `browser.allowedHosts`, or all sites are (the session's all-sites grant or `*`
+  in `browser.allowedHosts`, which also cover `file:` URLs and back and forward; #269) (navigation a
+  click, form or redirect causes is not checked); `run_playwright_code` shows all of the code (at most 3,000
+  characters; code naming `context`, `browser`, `goto`, `newPage` and the like, or building property names from
+  strings, is refused) with a warning that page code may still reach the browser's other pages, and asks (Run Once /
+  Allow for This Session / Always Allow / Deny) unless allowed; a `deferredResultId` is accepted only from the session
+  and page that started the run. Only http, https and `file:` URLs inside the session's roots open, and dialog file
+  uploads come only from the roots; in a remote window neither `file:` URLs nor uploads are allowed (the browser runs
+  locally, the roots on the remote machine). The grant settings are read from user settings only. Each agent-opened
+  page is pinned (VS Code opens it as a preview tab another page would replace) and closes when its session's agent
+  process ends or the window closes; a page that finishes opening after its session ended is closed, and grants
+  answered after the end are dropped; shared pages stay open. Screenshots also show in the chat as inline image cards.
   Tool groups are read at every MCP request, so turning one off takes effect at the agent's next call.
 
 ## 9. Phase plan

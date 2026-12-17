@@ -6,7 +6,7 @@
  * computed once per block object. Blocks are held weakly: images leave memory with their session.
  */
 import { createHash } from 'node:crypto';
-import { imageDataUri } from './webview/images';
+import { audioDataUri, imageDataUri } from './webview/images';
 
 /** Dead references are swept after this many new keys. */
 const SWEEP_EVERY = 64;
@@ -58,14 +58,18 @@ export class ImageRegistry {
   }
 }
 
-/** `img-<type>-<hash>` for an acceptable image block; '' otherwise. */
+/**
+ * `img-<type>-<hash>` for an acceptable image block, `aud-<type>-<hash>` for inline audio (#188: audio data takes the
+ * same path to the webview); '' otherwise.
+ */
 function contentKey(block: Record<string, unknown>): string {
   const { data, mimeType } = block;
-  if (typeof data !== 'string' || typeof mimeType !== 'string' || !imageDataUri(mimeType, data))
-    return '';
-  const type = mimeType.toLowerCase().replace(/^image\//, '');
+  if (typeof data !== 'string' || typeof mimeType !== 'string') return '';
+  const image = imageDataUri(mimeType, data) !== undefined;
+  if (!image && !audioDataUri(mimeType, data)) return '';
+  const type = mimeType.toLowerCase().replace(/^(image|audio)\//, '');
   const hash = createHash('sha256').update(data).digest('base64url').slice(0, 22);
-  return `img-${type}-${hash}`;
+  return `${image ? 'img' : 'aud'}-${type}-${hash}`;
 }
 
 /**

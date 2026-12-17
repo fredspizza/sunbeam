@@ -12,6 +12,7 @@ import { searchEmptyItem, searchPickItems } from './sessionSearch';
 import { type WorktreeService } from '../git/WorktreeService';
 import { type HarnessRegistry, showLaunchError } from '../harness/HarnessRegistry';
 import { recordRemoteControl, storedRemoteControl } from '../harness/startOptions';
+import { type McpSelection } from '../mcp/mcpServers';
 import { type HarnessProbes } from '../model/harnessProbe';
 import { type KeyValueStore } from '../model/persistence';
 import {
@@ -19,6 +20,7 @@ import {
   getOtherConfig,
   LEGACY_MODE_OPTION_ID,
   recordStartConfig,
+  recordStartMcpServers,
   type ConfigView,
 } from '../model/config';
 import { type SessionService } from '../model/SessionService';
@@ -33,7 +35,7 @@ import {
   type NewSessionPlan,
   RECENT_HARNESSES_KEY,
 } from './newSession/formModel';
-import { NewSessionForms } from './newSession/NewSessionForms';
+import { NewSessionForms, type NewSessionFormsDeps } from './newSession/NewSessionForms';
 import { pushRecent } from './newSessionPresentation';
 import {
   customGroups,
@@ -91,6 +93,8 @@ export interface SessionsPanelDeps {
   globalState: KeyValueStore;
   /** #212: what each harness offers (the New Session form's settings). */
   harnessProbes: HarnessProbes;
+  /** #159: the MCP servers New Session's MCP section chooses from. */
+  mcpServers?: NewSessionFormsDeps['mcpServers'];
   /** For the New Session form's webview (#32). */
   extensionUri: vscode.Uri;
   /** Integration tests: the New Session form reports what it renders. */
@@ -99,6 +103,11 @@ export interface SessionsPanelDeps {
   temporary?: { cancel(id: string): Promise<void>; delete(id: string): Promise<void> } | undefined;
   /** Delegates (#29): Cancel Turn also stops a turn waiting for its delegate to reconnect. */
   delegates?: { cancel(id: string): Promise<void> } | undefined;
+}
+
+/** #159: a session's MCP selection as New Session shows it (null: Default). */
+function mcpPrefill(selection: McpSelection): string[] | null {
+  return selection === 'default' ? null : [...selection];
 }
 
 /**
@@ -146,6 +155,7 @@ export class SessionsPanel implements vscode.Disposable {
       prompter: deps.prompter,
       log: deps.log,
       testMode: deps.testMode,
+      mcpServers: deps.mcpServers,
     });
     this.disposables.push(this.newSessionForms);
     this.provider = new SessionsTreeProvider(
@@ -764,6 +774,8 @@ export class SessionsPanel implements vscode.Disposable {
       folder: session.record.cwd,
       // #212: the form starts with the settings the session had.
       settings: currentSettings(session),
+      // #159: and its MCP servers (null: Default).
+      mcpServers: mcpPrefill(recordStartMcpServers(session.record)),
       replaces: { sessionId: session.id, title: sessionTitle(session) },
     });
   }
@@ -827,6 +839,7 @@ export class SessionsPanel implements vscode.Disposable {
             remoteControl: plan.remoteControl,
             title: plan.title,
             configOptions: plan.configOptions,
+            mcpServers: plan.mcpServers,
           }),
       );
       sessionId = session.id;
@@ -937,6 +950,8 @@ export class SessionsPanel implements vscode.Disposable {
               presetId: record.startPresetId,
               remoteControl: storedRemoteControl(record),
               title: sessionTitle(old),
+              // #159: the same MCP servers (a Custom list, or the default set as it is now).
+              mcpServers: recordStartMcpServers(record),
             },
           ),
       );

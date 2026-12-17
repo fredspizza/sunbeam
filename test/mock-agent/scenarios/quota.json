@@ -22,8 +22,7 @@
       {
         "poolId": "extra",
         "label": "Extra usage",
-        "state": "_paused",
-        "description": "Turned off by an admin",
+        "state": "available",
         "meters": [
           {
             "meterId": "spend",
@@ -34,7 +33,15 @@
             "status": "_soft"
           }
         ]
-      }
+      },
+      {
+        "poolId": "org",
+        "label": "Org pool",
+        "state": "unavailable",
+        "description": "Disabled by your organization",
+        "meters": [{ "meterId": "org-5h", "window": "PT5H", "usedPercent": 10 }]
+      },
+      { "poolId": "paused", "label": "Paused", "state": "_paused", "meters": [] }
     ]
   },
   "prompt": {

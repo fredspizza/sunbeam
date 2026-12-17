@@ -268,6 +268,11 @@ export interface FileCardView {
   bytes?: number | undefined;
   /** Markdown: Preview opens the Markdown preview. */
   markdown?: boolean | undefined;
+  /**
+   * Media VS Code's previews cannot play (`.mov`, `.m4v` #189; `.opus`, `.m4a`, `.aac`, `.flac` #188): the card also
+   * offers Open in Default App.
+   */
+  defaultApp?: boolean | undefined;
   /** A local file outside the session's folders: opening it asks first, and no thumbnail is read. */
   outside?: boolean | undefined;
   /** A local file that is gone (moved or deleted). */
@@ -278,6 +283,11 @@ export interface FileCardView {
   tooLarge?: boolean | undefined;
   /** An image's thumbnail. */
   image?: ImageView | undefined;
+  /**
+   * Audio the chat plays inline (#188): embedded audio, or a local file inside the session's folders, within the
+   * limit. Its data comes by key like an image's.
+   */
+  audio?: ImageView | undefined;
   /** Embedded text shown inline (within the limit); on a `send_file` card also a local text file's start (#241). */
   text?: string | undefined;
   /** A `send_file` card (#241): how it shows its content inline, large, instead of a thumbnail or "Content". */
@@ -306,7 +316,14 @@ export interface MessageFile {
 }
 
 export type FileCardAction =
-  'preview' | 'open' | 'openSide' | 'saveAs' | 'revealExplorer' | 'revealOs' | 'copyPath';
+  | 'preview'
+  | 'open'
+  | 'openSide'
+  | 'openDefault'
+  | 'saveAs'
+  | 'revealExplorer'
+  | 'revealOs'
+  | 'copyPath';
 
 export type ChatItem = { id: string } &
   /** `steered`: sent into the running turn (#84). */
@@ -365,6 +382,8 @@ export type ChatItem = { id: string } &
         otherId?: string | undefined;
         otherTitle: string;
         text: string;
+        /** Between a session and one of its subagents (#260): the card shows collapsed by default. */
+        subagent: boolean;
       }
     | { kind: 'subagent'; childId: string; title: string }
     | { kind: 'notice'; severity: string; title: string; description?: string | undefined }
@@ -572,11 +591,17 @@ export interface RenderedComposerButton {
 export interface RenderedFileCard {
   name: string;
   source: string;
+  /** What a `fileAction` message for the card carries (#189 review: tests send forged ones). */
+  itemId: string;
+  index: number;
+  ref: string;
   /** The flags shown (Missing, Outside session folders, …). */
   flags: string[];
   /** The `data-action` of each action button, e.g. `file-preview`. */
   actions: string[];
   thumbnail: boolean;
+  /** An inline audio player with its data (#188). */
+  audio: boolean;
   /** A `send_file` preview (#241): `image`, `markdown`, `text` or `html` (#243); absent without one. */
   preview?: string | undefined;
   /** The preview's text as shown (Markdown rendered, text cut to its first lines while collapsed). */
@@ -740,8 +765,11 @@ export type HostMessage =
     }
   | { type: 'testHover'; seq: number; selector: string }
   | { type: 'testWidth'; seq: number; width?: number | undefined }
-  /** Test mode only (#59): paste image files into the composer, or drop files / VS Code URIs onto it. */
-  | { type: 'testPaste'; seq: number; files: TestFile[] }
+  /**
+   * Test mode only (#59): paste image files (and clipboard data by MIME type, #145) into the composer, or drop files /
+   * VS Code URIs onto it.
+   */
+  | { type: 'testPaste'; seq: number; files: TestFile[]; data?: Record<string, string> | undefined }
   | { type: 'testDrop'; seq: number; files?: TestFile[] | undefined; uris?: string[] | undefined };
 
 /** A file for `testPaste` / `testDrop` (#59): base64 contents. */

@@ -113,6 +113,8 @@ export interface ChatContext {
   fileFacts?: FileFacts | undefined;
   /** `sunbeam.chat.inlineContentLimit` in MB (#187). */
   inlineLimitMb?: number | undefined;
+  /** A remote window (`vscode.env.remoteName`, #189 review): no Open in Default App. */
+  remote?: boolean | undefined;
 }
 
 /** See `ChatContext.fileExists`; `roots` are the session's absolute roots (for the symlink check). */
@@ -160,6 +162,16 @@ function text(...candidates: unknown[]): string {
 
 function isImageBlock(block: unknown): block is Record<string, unknown> {
   return isRecord(block) && block['type'] === 'image';
+}
+
+/**
+ * The chip label of a user message's attachment: its title, name or URI; blocks without one (an ACP `audio` block
+ * replayed from history, #188 review) by their type, `[audio]`, as their text used to read.
+ */
+function attachmentLabel(a: unknown): string {
+  if (!isRecord(a)) return '';
+  const res = isRecord(a['resource']) ? a['resource'] : undefined;
+  return text(a['title'], a['name'], a['uri'], res?.['uri']) || `[${text(a['type'], 'file')}]`;
 }
 
 /** An ACP image block for the chat (#59): its data by key, or a placeholder (cached blocks keep `bytes`). */
@@ -219,6 +231,7 @@ function cardOf(
       images: ctx.images,
       facts: ctx.fileFacts,
       ...(budget ? { preview: true, budget } : {}),
+      ...(ctx.remote ? { remote: true } : {}),
     },
     source,
     index,
@@ -309,6 +322,8 @@ export function fileCardSource(
 function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
   return cards.flatMap((c) => [
     ...(c?.image?.key ? [c.image.key] : []),
+    // Inline audio (#188) takes the same path.
+    ...(c?.audio?.key ? [c.audio.key] : []),
     // An HTML preview's local images (#243).
     ...Object.values(c?.htmlImages ?? {}),
   ]);
@@ -334,8 +349,8 @@ export function chatImageKeys(items: readonly ChatItem[]): string[] {
 }
 
 /**
- * One ACP content block of a tool call: text as Markdown; images, resource links and embedded resources as file
- * cards (#187). `fileIndex`: the block's position among the call's file cards.
+ * One ACP content block of a tool call: text as Markdown; images, audio (#188), resource links and embedded resources
+ * as file cards (#187). `fileIndex`: the block's position among the call's file cards.
  */
 function blockText(ctx: ChatContext, roots: Roots, block: unknown, fileIndex: number): ToolBlock {
   if (!isRecord(block)) return { type: 'other', text: String(block) };
@@ -913,6 +928,13 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
       sentFileBlocks(t.files).map((f, index) => cardOf(ctx, roots, f, index, budget)),
     );
   }
+  // #260: this node's subagents, from its own transcript too: a restored, archived or reconnected session has no
+  // live subagent nodes, but keeps their announcements (and walkthroughs) in its transcript.
+  const childIds = new Set(node.children);
+  for (const t of node.transcript) {
+    if (t.kind === 'subagent') childIds.add(t.childId);
+    else if (t.kind === 'turnEnd') for (const c of t.summary?.subagents ?? []) childIds.add(c);
+  }
   for (const t of transcript) {
     const id = idOf(t);
     switch (t.kind) {
@@ -925,9 +947,7 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
             id,
             kind: 'user',
             text: t.text,
-            attachments: (t.attachments ?? [])
-              .filter((a) => !isImageBlock(a))
-              .map((a) => (isRecord(a) ? text(a['title'], a['name'], a['uri']) : '')),
+            attachments: (t.attachments ?? []).filter((a) => !isImageBlock(a)).map(attachmentLabel),
             ...(images ? { images } : {}),
             ...(t.steered ? { steered: true } : {}),
             ...(t.title ? { title: t.title } : {}),
@@ -1018,6 +1038,9 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
           otherId,
           otherTitle: otherId ? nodeTitle(store, otherId) : 'unknown session',
           text: t.text,
+          subagent:
+            (otherId !== undefined && childIds.has(otherId)) ||
+            (node.kind === 'subagent' && otherId === node.parentId),
         });
         break;
       }

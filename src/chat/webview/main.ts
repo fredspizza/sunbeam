@@ -22,8 +22,15 @@ import {
   steeringWheelIcon,
   untitledButtons,
 } from './dom';
-import { droppedUris, fromBase64, imageFiles, prepareImage } from './imageInput';
-import { MAX_IMAGES, NO_IMAGES_NOTICE, TOO_MANY_IMAGES_NOTICE } from './images';
+import { clipboardImages, droppedUris, fromBase64, imageFiles, prepareImage } from './imageInput';
+import {
+  clipboardHasText,
+  isImagePasteKey,
+  MAX_IMAGES,
+  NO_CLIPBOARD_IMAGE_NOTICE,
+  NO_IMAGES_NOTICE,
+  TOO_MANY_IMAGES_NOTICE,
+} from './images';
 import {
   type AttachmentView,
   type ChatItem,
@@ -692,7 +699,8 @@ const RUNNING_PLACEHOLDER = 'The agent is working. Enter queues a prompt, sent w
 const STEER_PLACEHOLDER =
   'The agent is working. Enter queues a prompt for when it is done; Steer sends it into the running turn now.';
 /** The steer shortcut as shown in titles (#84). */
-const STEER_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Enter' : 'Ctrl+Enter';
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const STEER_KEY = MAC ? '⌘Enter' : 'Ctrl+Enter';
 const input = h('textarea', {
   class: 'input',
   rows: '1',
@@ -1490,15 +1498,69 @@ async function attachImages(images: { blob: Blob; name: string; uri?: string }[]
   }
 }
 
-// A pasted screenshot or copied image file becomes an attachment; text in the clipboard is pasted as usual.
+/** Set by Shift+Cmd/Ctrl+V for the `paste` event its `execCommand('paste')` fires (#145). */
+let pasteAsImages = false;
+
+/** Whether the paste under way is Shift+Cmd/Ctrl+V's; clears the flag, so it holds for one paste only. */
+function takePasteAsImages(): boolean {
+  const asImages = pasteAsImages;
+  pasteAsImages = false;
+  return asImages;
+}
+
+// A pasted screenshot or copied image file becomes an attachment. A clipboard that also holds text (a table from
+// Excel, a file copied in Finder) pastes the text only (#145); Shift+Cmd/Ctrl+V attaches its images instead.
 input.addEventListener('paste', (e) => {
   const data = e.clipboardData;
+  const asImages = takePasteAsImages();
+  if (asImages) e.preventDefault();
   if (!data) return;
+  if (!asImages && clipboardHasText(data)) return;
   const files = imageFiles(data.files);
-  if (files.length === 0) return;
-  if (!data.types.includes('text/plain')) e.preventDefault();
+  if (files.length === 0) {
+    // Shift+Cmd/Ctrl+V: no image file on the clipboard; a bitmap may still be readable.
+    if (asImages) void pasteClipboardBitmaps();
+    return;
+  }
+  e.preventDefault();
   void attachImages(files.map((f) => ({ blob: f, name: f.name || 'image.png' })));
 });
+
+input.addEventListener('keydown', (e) => {
+  if (!isImagePasteKey(e, MAC)) return;
+  e.preventDefault();
+  // Not one of VS Code's own shortcuts too; a held key pastes once (#145 review).
+  e.stopPropagation();
+  if (e.repeat || !view?.composer.enabled) return;
+  if (!view.composer.acceptsImages) {
+    showNotice(NO_IMAGES_NOTICE);
+    return;
+  }
+  // VS Code's webview keeps this shortcut from firing a `paste` event: fire one. Its `clipboardData` carries
+  // copied files (Finder), which the async Clipboard API does not; that API is the fallback.
+  pasteAsImages = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only way to fire a real `paste`; VS Code's webview host pastes the same way
+    document.execCommand('paste');
+  } catch {
+    // Refused: the fallback below.
+  }
+  // The flag is still set when no `paste` event came (the browser refused the command).
+  if (takePasteAsImages()) void pasteClipboardBitmaps();
+});
+
+/** Shift+Cmd/Ctrl+V without image files (#145): attaches the clipboard's bitmap images. */
+async function pasteClipboardBitmaps(): Promise<void> {
+  let images: { blob: Blob; name: string }[];
+  try {
+    images = await clipboardImages();
+  } catch (err) {
+    showNotice(`Could not read the clipboard: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (images.length === 0) showNotice(NO_CLIPBOARD_IMAGE_NOTICE);
+  else await attachImages(images);
+}
 
 /** A drag the composer takes: files from the OS, or URIs from the Explorer and editor tabs. */
 function isAttachDrag(e: DragEvent): boolean {
@@ -1711,6 +1773,12 @@ function scrollToItem(itemId: string): void {
   if (fold && !fold.open && el.dataset['id']) {
     ctx.open.set(`${el.dataset['id']}/prompt`, true);
     fold.open = true;
+  }
+  // So does a collapsed message between a session and its subagent (#260).
+  const message = el.querySelector<HTMLDetailsElement>(':scope > .card.session-message > details');
+  if (message && !message.open && el.dataset['id']) {
+    ctx.open.set(`${el.dataset['id']}/message`, true);
+    message.open = true;
   }
   scrollToElement(el);
 }
@@ -2007,9 +2075,11 @@ function reportRendered(): void {
                     ? el.querySelector<HTMLDetailsElement>('.elicitation-qa')?.open
                     : el.dataset['kind'] === 'permission'
                       ? el.querySelector<HTMLDetailsElement>(':scope > .card > details')?.open
-                      : el.dataset['kind'] === 'user'
-                        ? el.querySelector<HTMLDetailsElement>('.prompt-fold')?.open
-                        : undefined,
+                      : el.dataset['kind'] === 'sessionMessage'
+                        ? el.querySelector<HTMLDetailsElement>(':scope > .card > details')?.open
+                        : el.dataset['kind'] === 'user'
+                          ? el.querySelector<HTMLDetailsElement>('.prompt-fold')?.open
+                          : undefined,
               oneLine:
                 el.dataset['kind'] === 'tool' || el.dataset['kind'] === 'permission'
                   ? summaryOneLine(el)
@@ -2062,11 +2132,15 @@ function reportRendered(): void {
     fileCards: [...list.querySelectorAll<HTMLElement>('.file-card')].map((card) => ({
       name: card.querySelector('.file-card-name')?.textContent ?? '',
       source: card.dataset['fileSource'] ?? '',
+      itemId: card.dataset['itemId'] ?? '',
+      index: Number(card.dataset['fileIndex']),
+      ref: card.dataset['fileRef'] ?? '',
       flags: [...card.querySelectorAll('.file-card-flag')].map((f) => f.textContent.trim()),
       actions: [...card.querySelectorAll<HTMLElement>('.file-card-actions button')].map(
         (b) => b.dataset['action'] ?? '',
       ),
       thumbnail: card.querySelector('img.inline-image') !== null,
+      audio: card.querySelector('audio.file-card-audio[src^="data:audio/"]') !== null,
       ...renderedPreview(card),
     })),
     untitledButtons: untitledButtons(document),
@@ -2170,8 +2244,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
         new KeyboardEvent('keydown', {
           key: msg.key,
           shiftKey: msg.shift === true,
-          metaKey: msg.mod === true,
-          ctrlKey: msg.mod === true,
+          // The platform's modifier only, as a real keyboard sends it (#145: Shift+Cmd/Ctrl+V tells them apart).
+          metaKey: msg.mod === true && MAC,
+          ctrlKey: msg.mod === true && !MAC,
           bubbles: true,
           cancelable: true,
         }),
@@ -2196,6 +2271,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       for (const f of msg.files ?? [])
         data.items.add(new File([fromBase64(f.data, f.mimeType)], f.name, { type: f.mimeType }));
       if (msg.type === 'testPaste') {
+        for (const [type, value] of Object.entries(msg.data ?? {})) data.setData(type, value);
         input.dispatchEvent(
           new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
         );

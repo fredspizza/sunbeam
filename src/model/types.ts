@@ -39,6 +39,11 @@ export interface SessionRecord {
   startRemoteControl?: boolean | undefined;
   /** #212: settings chosen in New Session (model, effort, mode, …), sent again when a never-prompted session starts fresh. */
   startConfigOptions?: { configId: string; value: string | boolean }[] | undefined;
+  /**
+   * #159: the session's Custom list of MCP server names (user, workspace and managed servers), sent again on every
+   * reconnect, reset and "New session from this one". Undefined: Default, the default set as it is at each setup.
+   */
+  startMcpServers?: string[] | undefined;
   archived: boolean;
   group?: string | undefined;
   createdAt: string;
@@ -526,6 +531,11 @@ export type TranscriptItem =
       files: unknown[];
       /** The `send_file` tool call it follows, so a history replay can put it back in place. */
       afterToolCallId?: string | undefined;
+      /**
+       * A browser screenshot (#71), anchored to its `screenshot_page` call. A replay that does not bring that call
+       * back (a `/clear`, or no anchor) drops it instead of adding it at the end (review finding on #265).
+       */
+      screenshot?: true | undefined;
     }
   /** A marker line in the chat: where cached history ends, where a reconnect happened (phase 8). */
   | { kind: 'divider'; label: string }

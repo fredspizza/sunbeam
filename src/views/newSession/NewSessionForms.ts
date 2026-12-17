@@ -35,6 +35,8 @@ import {
   type FieldName,
   type FormMessage,
   type HostMessage,
+  type McpChoiceView,
+  type McpValue,
   type RenderedField,
   type RenderedSetting,
   type TestAction,
@@ -68,6 +70,13 @@ export interface NewSessionFormsDeps {
   log: Logger;
   testMode?: boolean | undefined;
   now?: (() => Date) | undefined;
+  /** #159: the user, workspace and managed MCP servers a Custom list chooses from (`McpServerSettings`). */
+  mcpServers?:
+    | {
+        choices(): McpChoiceView[];
+        onDidChangeChoices(listener: () => void): vscode.Disposable;
+      }
+    | undefined;
 }
 
 /** Runs the plan; resolves to true when the session started (the form then closes). */
@@ -82,6 +91,15 @@ export interface RenderedForm {
   busy: boolean;
   canSaveStartOption: boolean;
   formError: string;
+  /** #159: null = Default, else the checked names. */
+  mcp: McpValue;
+  mcpOverridden: boolean;
+}
+
+/** #159: an MCP value from the webview (untrusted): null or an array of names. */
+function parseMcpValue(raw: unknown): McpValue | undefined {
+  if (raw === null) return null;
+  return Array.isArray(raw) && raw.every((n) => typeof n === 'string') ? [...raw] : undefined;
 }
 
 function formHtml(webview: vscode.Webview, dist: vscode.Uri, nonce: string): string {
@@ -152,6 +170,10 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
       return typeof m['configId'] === 'string' && typeof m['value'] === 'string'
         ? { type: 'setting', configId: m['configId'], value: m['value'] }
         : undefined;
+    case 'mcp': {
+      const value = parseMcpValue(m['value']);
+      return value === undefined ? undefined : { type: 'mcp', value };
+    }
     case 'change':
       return FIELDS.includes(m['field'] as FieldName) && typeof m['value'] === 'string'
         ? { type: 'change', field: m['field'] as FieldName, value: m['value'] }
@@ -168,6 +190,8 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
             busy: m['busy'] === true,
             canSaveStartOption: m['canSaveStartOption'] === true,
             formError: String(m['formError']),
+            mcp: parseMcpValue(m['mcp']) ?? null,
+            mcpOverridden: m['mcpOverridden'] === true,
           }
         : undefined;
     default:
@@ -259,6 +283,17 @@ class NewSessionForm implements vscode.Disposable {
             deps.log.error(`New Session form: ${errorMessage(err)}`);
           });
       }),
+      // #159: MCP servers added, removed or moved in or out of the default set.
+      ...(deps.mcpServers
+        ? [
+            deps.mcpServers.onDidChangeChoices(() => {
+              this.queue = this.queue.then(() => {
+                this.model.setMcpChoices(deps.mcpServers?.choices() ?? []);
+                this.sendView();
+              });
+            }),
+          ]
+        : []),
       // #212: a probe finished (or started): the settings fields follow.
       deps.probes.onDidChange(() => {
         this.queue = this.queue.then(() => {
@@ -307,6 +342,10 @@ class NewSessionForm implements vscode.Disposable {
         return;
       case 'setting':
         this.model.changeSetting(msg.configId, msg.value);
+        this.sendView();
+        return;
+      case 'mcp':
+        this.model.setMcp(msg.value);
         this.sendView();
         return;
       case 'retryProbe':
@@ -506,7 +545,12 @@ class NewSessionForm implements vscode.Disposable {
   }
 
   /** Test mode: act in the webview like a user would. */
-  sendTest(message: Extract<HostMessage, { type: 'testSet' | 'testSetting' | 'testClick' }>): void {
+  sendTest(
+    message: Extract<
+      HostMessage,
+      { type: 'testSet' | 'testSetting' | 'testClick' | 'testMcp' | 'testMcpReset' }
+    >,
+  ): void {
     this.post(message);
   }
 
@@ -617,6 +661,16 @@ export class NewSessionForms implements vscode.Disposable {
     this.current?.sendTest({ type: 'testClick', action });
   }
 
+  /** Test mode (#159): choose Default (null) or a Custom list in the MCP section. */
+  testMcp(value: McpValue): void {
+    this.current?.sendTest({ type: 'testMcp', value });
+  }
+
+  /** Test mode (#159): press the MCP section's Reset. */
+  testMcpReset(): void {
+    this.current?.sendTest({ type: 'testMcpReset' });
+  }
+
   private async context() {
     const { registry, store, memory } = this.deps;
     const stored = memory.get(RECENT_HARNESSES_KEY);
@@ -640,6 +694,7 @@ export class NewSessionForms implements vscode.Disposable {
       designations: readDesignations((m) => {
         this.deps.log.warn(m);
       }),
+      mcpServers: this.deps.mcpServers?.choices() ?? [],
     };
   }
 

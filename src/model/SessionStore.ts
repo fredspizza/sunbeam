@@ -96,16 +96,27 @@ export const DEFAULT_MAX_TERMINAL_OUTPUT = 1024 * 1024;
 
 type SentFilesItem = Extract<TranscriptItem, { kind: 'files' }>;
 
-/** The tool's own name (`send_file`, `mcp__sunbeam__send_file`, …) or its title, not a mention in other text. */
-const SEND_FILE_NAME = /(^|__|[^A-Za-z0-9_])send_file$/;
-const SEND_FILE_TITLE = 'Send file to the user';
+/** A tool's own name (`send_file`, `mcp__sunbeam__send_file`, …) or its title, not a mention in other text. */
+interface AnchorTool {
+  name: RegExp;
+  title: string;
+}
+const SEND_FILE: AnchorTool = {
+  name: /(^|__|[^A-Za-z0-9_])send_file$/,
+  title: 'Send file to the user',
+};
+/** Browser screenshots go after their own `screenshot_page` call, never a `send_file` one (#265 review). */
+const SCREENSHOT_PAGE: AnchorTool = {
+  name: /(^|__|[^A-Za-z0-9_])screenshot_page$/,
+  title: 'Screenshot page',
+};
 
 /**
- * The tool call `send_file` items go after (#187): a `send_file` call of the current turn (after the last prompt
- * or turn end) that is still pending or in progress and has no files yet; the newest one if several. Undefined
- * when there is none (e.g. its `tool_call` has not arrived yet): the files then go at the end.
+ * The tool call sent files go after (#187): a call of `tool` in the current turn (after the last prompt or turn end)
+ * that is still pending or in progress and has no files yet; the newest one if several. Undefined when there is
+ * none (e.g. its `tool_call` has not arrived yet): the files then go at the end.
  */
-function sendFileAnchor(node: SessionNode): string | undefined {
+function sendFileAnchor(node: SessionNode, tool: AnchorTool = SEND_FILE): string | undefined {
   const used = new Set<string>();
   for (let i = node.transcript.length - 1; i >= 0; i--) {
     const t = node.transcript[i];
@@ -118,7 +129,7 @@ function sendFileAnchor(node: SessionNode): string | undefined {
     if (!tc || (tc.status !== undefined && tc.status !== 'pending' && tc.status !== 'in_progress'))
       continue;
     const names = [tc.name, tc.title].map((n) => n?.trim() ?? '');
-    if (names.some((n) => SEND_FILE_NAME.test(n) || n === SEND_FILE_TITLE)) return tc.toolCallId;
+    if (names.some((n) => tool.name.test(n) || n === tool.title)) return tc.toolCallId;
   }
   return undefined;
 }
@@ -461,8 +472,9 @@ export class SessionStore {
     this.sentFilesStash.delete(id);
     if (completed) {
       s.history = 'replay';
-      // Files whose tool call the replay did not bring back go at the end.
-      for (const item of sent) this.pushTranscript(s, item);
+      // Files whose tool call the replay did not bring back go at the end; browser screenshots are dropped (their
+      // conversation is gone, e.g. after `/clear`, and the agent's history keeps its own copy; #265 review).
+      for (const item of sent) if (!item.screenshot) this.pushTranscript(s, item);
     } else {
       s.transcript = [];
       s.history = undefined;
@@ -510,18 +522,25 @@ export class SessionStore {
   }
 
   /**
-   * Files an agent sent with `send_file` (#187), shown after the `send_file` tool call in flight, else at the end.
-   * Returns false for an unknown node.
+   * Files an agent sent with `send_file` (#187), shown after the `send_file` tool call in flight, else at the end;
+   * with `screenshot`, a browser screenshot after its `screenshot_page` call. Returns false for an unknown node.
    */
-  addSentFiles(id: string, files: unknown[], caption?: string): boolean {
+  addSentFiles(
+    id: string,
+    files: unknown[],
+    caption?: string,
+    opts?: { screenshot?: boolean },
+  ): boolean {
     const node = this.nodes.get(id);
     if (!node) return false;
-    const afterToolCallId = sendFileAnchor(node);
+    const screenshot = opts?.screenshot === true;
+    const afterToolCallId = sendFileAnchor(node, screenshot ? SCREENSHOT_PAGE : SEND_FILE);
     const item: SentFilesItem = {
       kind: 'files',
       files,
       ...(caption ? { caption } : {}),
       ...(afterToolCallId ? { afterToolCallId } : {}),
+      ...(screenshot ? { screenshot: true as const } : {}),
     };
     const at = afterToolCallId
       ? node.transcript.findIndex((t) => t.kind === 'toolCall' && t.toolCallId === afterToolCallId)
@@ -987,16 +1006,24 @@ export class SessionStore {
         return;
       }
       case 'SessionMessage': {
-        const existing = e.chunk
-          ? node.transcript
-              .slice(-MERGE_WINDOW)
-              .find(
-                (t): t is Extract<TranscriptItem, { kind: 'sessionMessage' }> =>
-                  t.kind === 'sessionMessage' && t.messageId === e.messageId,
-              )
-          : undefined;
-        if (existing) existing.text += e.text;
-        else {
+        // Merged by message id (#278 review): ACP may send the sender and recipient after the text, as a chunk or a
+        // full message without content. A chunk adds its text; a full message with text replaces it; either fills in
+        // the sender and recipient. A full message without an id is always new.
+        const existing =
+          e.chunk || e.messageId
+            ? node.transcript
+                .slice(-MERGE_WINDOW)
+                .find(
+                  (t): t is Extract<TranscriptItem, { kind: 'sessionMessage' }> =>
+                    t.kind === 'sessionMessage' && t.messageId === e.messageId,
+                )
+            : undefined;
+        if (existing) {
+          if (e.chunk) existing.text += e.text;
+          else if (e.text) existing.text = e.text;
+          if (e.senderSessionId) existing.senderSessionId = e.senderSessionId;
+          if (e.recipientSessionId) existing.recipientSessionId = e.recipientSessionId;
+        } else {
           this.pushTranscript(node, {
             kind: 'sessionMessage',
             messageId: e.messageId,

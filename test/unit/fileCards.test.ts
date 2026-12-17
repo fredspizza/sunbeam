@@ -11,6 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   disposeEmbeddedFiles,
+  editorChoice,
   embeddedBytes,
   fileCard,
   type FileFacts,
@@ -24,7 +25,13 @@ import {
   htmlImageSources,
   PreviewBudget,
   previewKind,
+  opensInDefaultApp,
+  audioType,
   safeFileName,
+  sourceAudio,
+  sourceVideo,
+  videoType,
+  writeChatImage,
   writeEmbedded,
 } from '../../src/chat/fileCards';
 import { blockBoundary } from '../../src/chat/webview/textSplit';
@@ -173,6 +180,480 @@ suite('File cards (#187)', () => {
     assert.ok(cached?.kind === 'embedded');
     assert.equal(embeddedBytes(cached), undefined, 'image data is not kept after a reload');
     assert.equal(fileSource({ type: 'text', text: 'x' }), undefined);
+  });
+
+  test('video (#189): by MIME type or extension, GIF and WebP stay images, .mov and .m4v open in the default app', () => {
+    assert.equal(videoType('clip.mp4', undefined), 'video/mp4');
+    assert.equal(videoType('clip.WEBM', undefined), 'video/webm');
+    assert.equal(videoType('clip.mov', undefined), 'video/quicktime');
+    assert.equal(videoType('clip.m4v', undefined), 'video/x-m4v');
+    assert.equal(videoType('recording', 'Video/MP4'), 'video/mp4');
+    assert.equal(videoType('anim.gif', undefined), undefined);
+    assert.equal(videoType('anim.webp', 'image/webp'), undefined);
+    assert.equal(videoType('clip.mp4', 'image/gif'), undefined, 'an image type wins');
+    assert.equal(videoType('clip.avi', undefined), undefined);
+    assert.ok(opensInDefaultApp('/r/clip.MOV') && opensInDefaultApp('/r/clip.m4v'));
+    assert.ok(!opensInDefaultApp('/r/clip.mp4') && !opensInDefaultApp('/r/clip.mov.app'));
+
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: facts({}) };
+    const card = (block: Record<string, unknown>) => fileCard(ctx, fileSource(block)!, 0);
+    const mp4 = card({ type: 'resource_link', uri: 'file:///repo/out/run.mp4', name: 'run.mp4' });
+    assert.equal(mp4.icon, 'device-camera-video');
+    assert.equal(mp4.mimeType, 'video/mp4', 'the type shows also when only the extension tells it');
+    assert.equal(mp4.defaultApp, undefined, "VS Code's preview plays it");
+    assert.equal(mp4.image, undefined, 'no thumbnail');
+    const mov = card({ type: 'resource_link', uri: 'file:///repo/out/run.mov', name: 'run' });
+    assert.equal(mov.defaultApp, true, "by the file's path, not the link's name");
+    assert.equal(mov.mimeType, 'video/quicktime');
+    const named = card({
+      type: 'resource_link',
+      uri: 'file:///repo/out/run.mp4',
+      name: 'run.mov',
+      mimeType: 'video/quicktime',
+    });
+    assert.equal(named.defaultApp, undefined, 'a .mp4 file is never handed to the system as .mov');
+    const gif = card({ type: 'resource_link', uri: 'file:///repo/a.gif', name: 'a.gif' });
+    assert.equal(gif.icon, 'file-media');
+
+    // Embedded video gets the extension of its type, so its temporary copy plays (and Save As suggests it).
+    const blob = (uri: string | undefined, mimeType: string) =>
+      fileSource({
+        type: 'resource',
+        resource: { ...(uri ? { uri } : {}), mimeType, blob: 'AAAA' },
+      });
+    assert.equal(blob(undefined, 'video/webm')?.name, 'resource.webm');
+    assert.equal(blob('mem://rec/screen', 'video/quicktime')?.name, 'screen.mov');
+    assert.equal(blob('mem://rec/screen.mp4', 'video/mp4')?.name, 'screen.mp4');
+    assert.equal(blob('mem://rec/screen.bin', 'application/octet-stream')?.name, 'screen.bin');
+    assert.equal(blob(undefined, 'video/x-unknown')?.name, 'resource', 'no known extension');
+    const embedded = fileCard(ctx, blob(undefined, 'video/quicktime')!, 0);
+    assert.equal(embedded.icon, 'device-camera-video');
+    assert.equal(embedded.defaultApp, true);
+    assert.equal(embedded.image, undefined);
+    assert.equal(embedded.text, undefined);
+  });
+
+  test('video review fixes (#189 review): MIME parameters, image types, written names, remote windows', () => {
+    // MIME parameters (browser recorders) and the `video/m4v` alias.
+    assert.equal(videoType('rec', 'video/webm; codecs=vp9'), 'video/webm');
+    assert.equal(videoType('rec', ' Video/MP4 ;codecs="avc1.42E01E"'), 'video/mp4');
+    const blob = (uri: string | undefined, mimeType: string) =>
+      fileSource({
+        type: 'resource',
+        resource: { ...(uri ? { uri } : {}), mimeType, blob: 'AAAA' },
+      })!;
+    assert.equal(blob(undefined, 'video/webm; codecs=vp9').name, 'resource.webm');
+    assert.equal(blob(undefined, 'video/m4v').name, 'resource.m4v');
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: facts({}) };
+    assert.equal(fileCard(ctx, blob(undefined, 'video/quicktime; foo=bar'), 0).defaultApp, true);
+
+    // An image MIME type rules out video also when it is not shown inline, and also by the file's own path.
+    const avif = fileCard(
+      ctx,
+      fileSource({
+        type: 'resource_link',
+        uri: 'file:///repo/out/run.mov',
+        name: 'run',
+        mimeType: 'image/avif',
+      })!,
+      0,
+    );
+    assert.equal(avif.icon, 'file-media');
+    assert.equal(avif.defaultApp, undefined);
+
+    // Embedded: decided by the name the file is written under (`.mov` is written as `mov`).
+    const dotted = blob('mem://rec/.mov', 'video/quicktime');
+    assert.equal(fileCard(ctx, dotted, 0).defaultApp, undefined);
+
+    // Remote windows: the file is on the remote host, so the system's app cannot open it.
+    const mov = fileSource({
+      type: 'resource_link',
+      uri: 'file:///repo/run.mov',
+      name: 'run.mov',
+    })!;
+    assert.equal(fileCard(ctx, mov, 0).defaultApp, true);
+    assert.equal(fileCard({ ...ctx, remote: true }, mov, 0).defaultApp, undefined);
+  });
+
+  test('#278 review: editorChoice opens by name what VS Code plays, previews by type, else says it cannot play', () => {
+    // VS Code's previews take these by name, whatever the type says.
+    assert.equal(editorChoice('/r/a.mp3', undefined, 'audio/x-unknown'), 'open');
+    assert.equal(editorChoice('/r/a.mp4', 'video/quicktime', undefined), 'open');
+    assert.equal(editorChoice('/r/notes.txt', undefined, undefined), 'open', 'not media');
+    // A type the preview plays on a name it does not take: the preview by its editor id.
+    assert.equal(editorChoice('/r/recording', 'video/mp4', undefined), 'videoPreview');
+    assert.equal(editorChoice('/r/clip.mov', 'video/mp4', undefined), 'videoPreview');
+    assert.equal(editorChoice('/r/clip.m4a', undefined, 'audio/mpeg'), 'audioPreview');
+    assert.equal(editorChoice('/r/clip.opus', undefined, 'audio/ogg'), 'audioPreview');
+    assert.equal(editorChoice('/r/a.flac', undefined, 'audio/wav'), 'audioPreview');
+    // Media neither plays: a message, never the binary text editor.
+    assert.equal(editorChoice('/r/clip.mov', 'video/quicktime', undefined), 'cannotPlay');
+    assert.equal(editorChoice('/r/clip.m4v', 'video/x-m4v', undefined), 'cannotPlay');
+    assert.equal(editorChoice('/r/a.flac', undefined, 'audio/flac'), 'cannotPlay');
+  });
+
+  test('#278 review: text is never audio or video by its name', () => {
+    assert.equal(audioType('notes.m4a', 'text/plain'), undefined);
+    assert.equal(videoType('notes.mov', 'text/plain; charset=utf-8'), undefined);
+    const ctx = {
+      roots: ['/repo'],
+      limitBytes: 1000,
+      images: new ImageRegistry(),
+      facts: facts({}),
+    };
+    // Embedded text named like audio: its own name, a text card, no Open in Default App.
+    const text = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/notes.m4a', text: 'hi' },
+    })!;
+    assert.equal(text.name, 'notes.m4a');
+    assert.equal(sourceAudio(text), undefined);
+    assert.equal(sourceVideo(text), undefined);
+    const textCard = fileCard(ctx, text, 0);
+    assert.notEqual(textCard.icon, 'music');
+    assert.equal(textCard.defaultApp, undefined);
+    // A resource without a type holding text named like video, and a text-typed link named like audio.
+    const movText = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/a.mov', text: 'x' },
+    })!;
+    assert.equal(sourceVideo(movText), undefined);
+    assert.equal(fileCard(ctx, movText, 0).defaultApp, undefined);
+    const local = fileSource({
+      type: 'resource_link',
+      uri: pathToFileURL('/repo/notes.opus').href,
+      name: 'notes.opus',
+      mimeType: 'text/plain',
+    })!;
+    assert.equal(sourceAudio(local), undefined);
+    assert.equal(fileCard(ctx, local, 0).defaultApp, undefined);
+    // Embedded media data is still media.
+    const blob = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/a.m4a', blob: 'AAAA' },
+    })!;
+    assert.equal(sourceAudio(blob), 'audio/mp4');
+  });
+
+  test('audio (#188): ACP audio blocks, by MIME type or extension, default app for types VS Code cannot play', () => {
+    assert.equal(audioType('a.mp3', undefined), 'audio/mpeg');
+    assert.equal(audioType('a.OGA', undefined), 'audio/ogg');
+    assert.equal(audioType('a.flac', undefined), 'audio/flac');
+    assert.equal(audioType('voice', 'Audio/Opus; rate=48000'), 'audio/opus');
+    assert.equal(audioType('a.mp3', 'video/mp4'), undefined, 'a video type wins');
+    assert.equal(audioType('a.mp3', 'image/png'), undefined, 'an image type wins');
+    assert.equal(audioType('a.mid', undefined), undefined);
+    for (const ext of ['opus', 'm4a', 'aac', 'FLAC']) assert.ok(opensInDefaultApp(`/r/a.${ext}`));
+    for (const ext of ['mp3', 'wav', 'ogg', 'oga']) assert.ok(!opensInDefaultApp(`/r/a.${ext}`));
+
+    const images = new ImageRegistry();
+    const ctx = { roots: ['/repo'], limitBytes: 1000, images, facts: facts({}) };
+    // An ACP audio block: embedded, named by its type, played inline from its data by key.
+    const block = { type: 'audio', mimeType: 'audio/wav', data: 'UklGRg==' };
+    const source = fileSource(block)!;
+    assert.equal(source.kind, 'embedded');
+    assert.equal(source.name, 'audio.wav');
+    assert.equal(embeddedBytes(source)?.length, 4);
+    const card = fileCard(ctx, source, 0);
+    assert.equal(card.icon, 'music');
+    assert.equal(card.mimeType, 'audio/wav');
+    assert.equal(card.bytes, 4);
+    assert.equal(card.defaultApp, undefined);
+    assert.match(card.audio?.key ?? '', /^aud-wav-/);
+    assert.deepEqual(images.get(card.audio!.key!), { mimeType: 'audio/wav', data: 'UklGRg==' });
+    assert.deepEqual(chatImageKeysOfCard(card), [card.audio!.key]);
+    assert.equal(fileCard(ctx, fileSource(block)!, 0).audio?.key, card.audio?.key, 'stable key');
+
+    // Types the chat cannot play get a card without a player; unknown audio blocks keep a generic name.
+    const unknown = fileCard(
+      ctx,
+      fileSource({ type: 'audio', mimeType: 'audio/x-foo', data: 'AAAA' })!,
+      0,
+    );
+    assert.equal(unknown.icon, 'music');
+    assert.equal(unknown.audio, undefined);
+    assert.equal(fileSource({ type: 'audio', data: 'AAAA' })?.name, 'audio.bin');
+    // A type with parameters plays as its base type, from a block of that type (keyed once per source block).
+    const opus = { type: 'audio', mimeType: 'audio/opus; rate=48000', data: 'AAAA' };
+    const opusCard = fileCard(ctx, fileSource(opus)!, 0);
+    assert.equal(opusCard.defaultApp, true, 'written as audio.opus, which VS Code cannot play');
+    assert.equal(images.get(opusCard.audio!.key!)?.mimeType, 'audio/opus');
+    // An unplayable type on a file whose name the chat plays: played by the name.
+    const named = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/voice.mp3', mimeType: 'audio/x-unknown', blob: 'AAAA' },
+    })!;
+    assert.equal(fileCard(ctx, named, 0).audio?.mimeType, 'audio/mpeg');
+
+    // Blob resources get the extension of their type.
+    const blob = (mimeType: string) =>
+      fileSource({ type: 'resource', resource: { mimeType, blob: 'AAAA' } })!;
+    assert.equal(blob('audio/mpeg').name, 'resource.mp3');
+    assert.equal(blob('audio/x-m4a').name, 'resource.m4a');
+    assert.equal(fileCard(ctx, blob('audio/x-m4a'), 0).defaultApp, true);
+
+    // Remote links never play; local files by extension, with Open in Default App by the file's path.
+    const remote = fileCard(
+      ctx,
+      fileSource({ type: 'resource_link', uri: 'https://x/a.mp3', name: 'a.mp3' })!,
+      0,
+    );
+    assert.equal(remote.audio, undefined);
+    assert.equal(remote.icon, 'link-external');
+    const m4a = fileSource({ type: 'resource_link', uri: 'file:///repo/a.m4a', name: 'take' })!;
+    const m4aCard = fileCard(ctx, m4a, 0);
+    assert.equal(m4aCard.icon, 'music');
+    assert.equal(m4aCard.mimeType, 'audio/mp4');
+    assert.equal(m4aCard.defaultApp, true);
+    assert.equal(fileCard({ ...ctx, remote: true }, m4a, 0).defaultApp, undefined);
+  });
+
+  test('audio review fixes (#188 review): types, prototype names, text limits, blobs, names', () => {
+    const images = new ImageRegistry();
+    const ctx = { roots: ['/repo'], limitBytes: 1000, images, facts: facts({}) };
+    // Prototype member names never match a type table (they used to crash the chat).
+    for (const name of ['a.constructor', 'a.toString', 'a.__proto__', 'a.hasOwnProperty']) {
+      assert.equal(videoType(name, undefined), undefined, name);
+      assert.equal(audioType(name, undefined), undefined, name);
+      const src = fileSource({
+        type: 'resource',
+        resource: { uri: `mem://x/${name}`, text: 'x' },
+      })!;
+      assert.equal(fileCard(ctx, src, 0).icon, 'file', name);
+    }
+    assert.equal(
+      fileSource({ type: 'audio', mimeType: 'audio.bin', data: 'AAAA' })?.name,
+      'audio.bin',
+    );
+
+    // An audio type rules out video by extension.
+    assert.equal(videoType('recording.mp4', 'audio/mp4'), undefined);
+    const rec = fileCard(
+      ctx,
+      fileSource({
+        type: 'resource',
+        resource: { uri: 'mem://x/recording.mp4', mimeType: 'audio/mp4', blob: 'AAAA' },
+      })!,
+      0,
+    );
+    assert.equal(rec.icon, 'music');
+    assert.equal(rec.audio?.mimeType, 'audio/mp4');
+
+    // Text resources named like audio are limited as text.
+    const notes = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/notes.mp3', text: 'x'.repeat(5000) },
+    })!;
+    const notesCard = fileCard(ctx, notes, 0);
+    assert.equal(notesCard.tooLarge, true);
+    assert.equal(notesCard.text, undefined);
+
+    // A blob without a type keeps one block per resource: the same key, held as long as the resource.
+    const res = { uri: 'mem://x/clip.mp3', blob: 'AAAA' };
+    const first = fileCard(ctx, fileSource({ type: 'resource', resource: res })!, 0).audio?.key;
+    assert.ok(first);
+    const block = (fileSource({ type: 'resource', resource: res }) as { block?: unknown }).block;
+    assert.ok(block, 'a block held by the resource');
+    assert.equal(
+      block,
+      (fileSource({ type: 'resource', resource: res }) as { block?: unknown }).block,
+    );
+    assert.equal(
+      fileCard(ctx, fileSource({ type: 'resource', resource: res })!, 0).audio?.key,
+      first,
+    );
+    // Image blobs without a type still get a thumbnail.
+    const png = fileCard(
+      ctx,
+      fileSource({ type: 'resource', resource: { uri: 'mem://x/a.png', blob: PNG } })!,
+      0,
+    );
+    assert.ok(png.image?.key);
+
+    // Never a thumbnail and a player on one card: an explicit audio type wins over an image name, an image name over
+    // the path's audio extension.
+    const thumbs = facts(
+      { '/repo/clip.mp3': 10, '/repo/photo.png': 10 },
+      {
+        '/repo/clip.mp3': 'img-k',
+        '/repo/photo.png': 'img-k',
+      },
+    );
+    const both = (link: Record<string, unknown>) =>
+      fileCard({ ...ctx, facts: thumbs }, fileSource(link)!, 0);
+    const cover = both({ type: 'resource_link', uri: 'file:///repo/clip.mp3', name: 'cover.png' });
+    assert.ok(cover.image && !cover.audio);
+    const typed = both({
+      type: 'resource_link',
+      uri: 'file:///repo/photo.png',
+      name: 'photo.png',
+      mimeType: 'audio/mpeg',
+    });
+    assert.ok(typed.audio && !typed.image);
+
+    // Unknown audio types are named by their subtype, never `.audio`.
+    const name = (mimeType: string) => fileSource({ type: 'audio', mimeType, data: 'AAAA' })?.name;
+    assert.equal(name('audio/webm'), 'audio.webm');
+    assert.equal(name('audio/x-aiff'), 'audio.aiff');
+    assert.equal(name('audio/vnd.weird+stuff'), 'audio.bin');
+    assert.equal(
+      fileSource({ type: 'resource', resource: { mimeType: 'audio/x-aiff', blob: 'AAAA' } })?.name,
+      'resource.aiff',
+    );
+  });
+
+  test('audio is never read from files that usually hold secrets (#188 review)', async () => {
+    // The card does not ask for a secret file's data, whatever type the agent gives it.
+    const asked: string[] = [];
+    const f = {
+      ...facts({ '/repo/.env': 10, '/repo/id_rsa': 10 }),
+      thumbnail: (p: string) => {
+        asked.push(p);
+        return 'aud-x';
+      },
+    };
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: f };
+    for (const uri of ['file:///repo/.env', 'file:///repo/id_rsa']) {
+      const card = fileCard(
+        ctx,
+        fileSource({ type: 'resource_link', uri, name: 'clip.mp3', mimeType: 'audio/mpeg' })!,
+        0,
+      );
+      assert.equal(card.audio, undefined, uri);
+    }
+    assert.deepEqual(asked, []);
+    // #278 review: a large secret labelled as audio or an image is never flagged "Too large to show".
+    const large = {
+      ...ctx,
+      facts: {
+        ...f,
+        ...facts({ '/repo/.env': 5000, '/repo/id_rsa': 5000, '/repo/clip.mp3': 5000 }),
+      },
+    };
+    for (const [uri, mimeType] of [
+      ['file:///repo/.env', 'audio/mpeg'],
+      ['file:///repo/id_rsa', 'image/png'],
+    ] as const) {
+      const card = fileCard(
+        large,
+        fileSource({ type: 'resource_link', uri, name: 'x', mimeType })!,
+        0,
+      );
+      assert.equal(card.tooLarge, undefined, uri);
+    }
+    const big = fileCard(
+      large,
+      fileSource({ type: 'resource_link', uri: 'file:///repo/clip.mp3', name: 'clip.mp3' })!,
+      0,
+    );
+    assert.equal(big.tooLarge, true, 'an ordinary large audio file still is');
+
+    // The reader refuses a secret path and a symlink to one, and reads an ordinary file.
+    const dir = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-audio-secret-')),
+    );
+    try {
+      await fs.writeFile(path.join(dir, '.env'), 'TOKEN=1');
+      await fs.writeFile(path.join(dir, 'ok.mp3'), 'ID3');
+      await fs.symlink(path.join(dir, '.env'), path.join(dir, 'clip.mp3'));
+      let now = 0;
+      const cache = new FileFactsCache(
+        () => undefined,
+        new ImageRegistry(),
+        () => now,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      const read = async (file: string) => {
+        cache.stat(file);
+        await settle();
+        cache.thumbnail(file, [dir], 1000, 'audio/mpeg');
+        await settle();
+        return cache.thumbnail(file, [dir], 1000, 'audio/mpeg');
+      };
+      assert.equal(await read(path.join(dir, '.env')), undefined);
+      assert.equal(await read(path.join(dir, 'clip.mp3')), undefined, 'a symlink to a secret');
+      const ok = path.join(dir, 'ok.mp3');
+      const before = await read(ok);
+      assert.match(before ?? '', /^aud-mpeg-/);
+
+      // Replaced with its modification time kept: the new size reads it again, so the player plays the new audio.
+      const { mtime } = await fs.stat(ok);
+      await fs.writeFile(ok, 'ID3 new');
+      await fs.utimes(ok, mtime, mtime);
+      now += 60 * 60 * 1000;
+      const after = await read(ok);
+      assert.match(after ?? '', /^aud-mpeg-/);
+      assert.notEqual(after, before);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('audio plays inline only inside the folders within the limit (#188)', () => {
+    const asked: (string | undefined)[] = [];
+    const audioFacts = (sizes: Record<string, number | null>) => ({
+      ...facts(sizes),
+      thumbnail: (p: string, _roots: readonly string[], _limit: number, type?: string) => {
+        asked.push(type);
+        return `aud-${p}`;
+      },
+    });
+    const ctx = (f: FileFacts) => ({ roots: ['/repo'], limitBytes: 1000, facts: f });
+    const src = (uri: string) => fileSource({ type: 'resource_link', uri, name: 'clip.mp3' })!;
+    const inside = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': 100 })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.deepEqual(inside.audio, {
+      mimeType: 'audio/mpeg',
+      key: 'aud-/repo/clip.mp3',
+      bytes: 100,
+    });
+    assert.deepEqual(asked, ['audio/mpeg'], 'read as audio, not as an image');
+    const big = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': 5000 })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.equal(big.tooLarge, true);
+    assert.equal(big.audio, undefined);
+    const out = fileCard(ctx(audioFacts({ '/tmp/clip.mp3': 100 })), src('file:///tmp/clip.mp3'), 0);
+    assert.equal(out.outside, true);
+    assert.equal(out.audio, undefined);
+    assert.equal(out.tooLarge, undefined);
+    const gone = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': null })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.equal(gone.missing, true);
+    assert.equal(gone.audio, undefined);
+
+    // Embedded audio above the limit: flagged, no player, still saved and opened from its data.
+    const loud = fileSource({ type: 'audio', mimeType: 'audio/mpeg', data: 'A'.repeat(2000) })!;
+    const loudCard = fileCard({ ...ctx(facts({})), images: new ImageRegistry() }, loud, 0);
+    assert.equal(loudCard.tooLarge, true);
+    assert.equal(loudCard.audio, undefined);
+    assert.equal(loudCard.unavailable, undefined);
+    // Cached audio (data dropped): not kept, no player.
+    const cached = fileCard(
+      ctx(facts({})),
+      fileSource({ type: 'audio', mimeType: 'audio/wav', bytes: 9 })!,
+      0,
+    );
+    assert.equal(cached.unavailable, true);
+    assert.equal(cached.audio, undefined);
+    assert.equal(cached.bytes, 9);
+  });
+
+  test('audio in messages: a card at its place, `[audio]` for text consumers, data not cached (#188)', () => {
+    const audio = { type: 'audio', mimeType: 'audio/wav', data: 'UklGRg==' };
+    const { text, attachments } = blocksText([{ type: 'text', text: 'Hear: ' }, audio]);
+    assert.equal(text, 'Hear: ');
+    assert.equal(attachments?.length, 1);
+    assert.equal(blocksPlainText([{ type: 'text', text: 'Hear: ' }, audio]), 'Hear: [audio]');
+    assert.equal(textWithFileLinks('Hear: ', [{ ...audio, sunbeamOffset: 6 }]), 'Hear: [audio]');
   });
 
   test('cards: outside the folders, missing, too large, and thumbnails only inside within the limit', () => {
@@ -459,6 +940,41 @@ suite('File cards (#187)', () => {
     assert.equal(confirmed.has(back.confirmKey), true);
   });
 
+  test('browser screenshots: after their own call, never a send_file one; dropped when a replay lacks it (review)', () => {
+    const store = newStore();
+    const call = (id: string, title: string) => ({
+      type: 'ToolCallUpsert' as const,
+      toolCallId: id,
+      replace: true,
+      patch: { title, status: 'in_progress' as const, content: [], locations: [] },
+    });
+    const shot = { type: 'image', mimeType: 'image/png', data: 'YWJj' };
+    store.apply('s', [
+      call('send', 'mcp__sunbeam__send_file'),
+      call('shot', 'mcp__sunbeam__screenshot_page'),
+    ]);
+    store.addSentFiles('s', [shot], 'Browser screenshot', { screenshot: true });
+    store.addSentFiles('s', [LINK]);
+    const anchors = () =>
+      store
+        .get('s')!
+        .transcript.flatMap((t) =>
+          t.kind === 'files' ? [`${t.afterToolCallId}:${t.screenshot ?? false}`] : [],
+        );
+    assert.deepEqual(anchors(), ['send:false', 'shot:true']);
+    // The cache keeps no screenshot data.
+    const cached = cacheSnapshot(store.get('s')!, 10).items.find(
+      (t) => t.kind === 'files' && t.screenshot,
+    );
+    assert.ok(cached?.kind === 'files');
+    assert.deepEqual(cached.files, [{ type: 'image', mimeType: 'image/png', bytes: 3 }]);
+    // A replay after /clear brings neither call back: the send_file item stays (at the end), the screenshot goes.
+    store.beginReconnect('s', 'replay');
+    store.apply('s', [{ type: 'MessageChunk', role: 'user', messageId: 'u', text: 'new' }]);
+    store.endReplay('s', true);
+    assert.deepEqual(anchors(), ['send:false']);
+  });
+
   test('send_file items survive a history replay, back after their tool call', () => {
     const store = newStore();
     const tool = {
@@ -554,6 +1070,17 @@ suite('File cards (#187)', () => {
         ref: '/a',
         action: 'saveAs',
       },
+    );
+    assert.equal(
+      parseWebviewMessage({
+        type: 'fileAction',
+        itemId: 'i1',
+        index: 0,
+        ref: '/a',
+        action: 'openDefault',
+      })?.type,
+      'fileAction',
+      'Open in Default App (#189)',
     );
     for (const bad of [
       { type: 'fileAction', itemId: 'i1', index: 0, ref: '/a', action: 'delete' },
@@ -682,6 +1209,40 @@ suite('File cards (#187)', () => {
     }
   });
 
+  test('the same content written twice at once is never seen half-written (#145 review)', async () => {
+    const bytes = Buffer.alloc(4 * 1024 * 1024, 7);
+    try {
+      const files = await Promise.all([1, 2, 3].map(() => writeEmbedded(bytes, 'big.bin')));
+      assert.equal(new Set(files).size, 1, 'one file');
+      for (const f of files) assert.equal((await fs.stat(f)).size, bytes.length, 'complete');
+      const names = await fs.readdir(path.dirname(files[0]!));
+      assert.deepEqual(names, ['big.bin'], 'no temp files left');
+    } finally {
+      await disposeEmbeddedFiles();
+    }
+  });
+
+  test('opened chat images go to the private folder, not a shared temp path (#145)', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const shared = path.join(os.tmpdir(), 'sunbeam-images');
+    try {
+      const file = await writeChatImage('image/PNG', png);
+      assert.ok(file);
+      assert.equal(path.extname(file), '.png');
+      assert.ok(!file.startsWith(shared + path.sep), 'not the old shared folder');
+      const dir = path.dirname(path.dirname(file));
+      assert.match(path.basename(dir), /^sunbeam-files-.{6}$/, 'an mkdtemp folder');
+      assert.equal((await fs.stat(dir)).mode & 0o077, 0, 'owner only');
+      assert.deepEqual(await fs.readFile(file), Buffer.from(png, 'base64'));
+      assert.equal(await writeChatImage('image/png', png), file, 'same image: same file');
+      assert.equal(await writeChatImage('text/html', png), undefined, 'not an accepted image type');
+      assert.equal(await writeChatImage('image/png', '***'), undefined, 'not base64');
+    } finally {
+      await disposeEmbeddedFiles();
+    }
+  });
+
   test('thumbnail cache: no endless re-render above its size, keyed by folders (review)', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-thumbs-'));
     try {
@@ -722,6 +1283,50 @@ suite('File cards (#187)', () => {
       await settle();
       assert.equal(cache.thumbnail(files[0]!, ['/elsewhere'], 1e6), undefined, 'refused outside');
       assert.ok(cache.thumbnail(files[0]!, [dir], 1e6), 'still shown where it is inside');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+  test('a thumbnail that left the cache while its data is still registered is shown, not missed (review)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-thumbs-'));
+    try {
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      const files: string[] = [];
+      for (let i = 0; i < 70; i++) {
+        const f = path.join(dir, `shot${i}.png`);
+        await fs.writeFile(f, Buffer.concat([png, Buffer.from([i])]));
+        files.push(f);
+      }
+      let clock = 0;
+      const registry = new ImageRegistry();
+      const cache = new FileFactsCache(
+        () => undefined,
+        registry,
+        () => clock,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      for (const f of files) cache.stat(f);
+      await settle();
+      const first = cache.thumbnail(files[0]!, [dir], 1e6);
+      assert.equal(first, undefined, 'read first');
+      await settle();
+      const key = cache.thumbnail(files[0]!, [dir], 1e6);
+      assert.ok(key);
+      // Something else holds the same data (a chat item), so the registry keeps it after the cache lets go.
+      const holder = {
+        type: 'image',
+        mimeType: 'image/png',
+        data: Buffer.concat([png, Buffer.from([0])]).toString('base64'),
+      };
+      assert.equal(registry.key(holder), key);
+      // Time passes and the other 69 are read: the first leaves the cache.
+      clock = 10 * 60_000;
+      for (const f of files.slice(1)) cache.thumbnail(f, [dir], 1e6);
+      await settle();
+      assert.equal(cache.thumbnail(files[0]!, [dir], 1e6), key, 'shown at once');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

@@ -93,6 +93,135 @@ above are deliberate policy, not suppressions.
     uses a resolved positive `ViewColumn` and binds concurrent creations in order.
 - Tests: unit `serializedTabs.test.ts`; integration `chat.test.ts` and `promptEditor.test.ts` (#281).
 
+### 2026-12-17 — MCP server scopes, default set, Default/Custom selection (overview §5, §6.6, settings; #159)
+
+- Scope (user decisions on #159, 2026-12-16/17): three scopes (user, workspace, managed); managed servers in
+  `globalState`; any scope can be in or out of the default set (flag on the settings entry); presets and sessions use
+  Default or a Custom list of names; `.mcp.json` and per-harness servers stay outside the selection.
+- Overview: `startMcpServers` on `SessionRecord` (§5), the MCP servers section of the Manage Presets editor (§6.6),
+  the preset's `mcpServers` and the `default` field of `sunbeam.mcpServers` (settings), and a new "MCP server scopes
+  and selection" bullet.
+
+### 2026-12-17 — Unavailable quota pools hidden (overview §6.2a; #278)
+
+- §6.2a: a pool whose state is `unavailable` (or not in the schema) is no longer shown, in the view or the status
+  bar. A harness left with no pools by that stays listed with "No quota data."; exhausted pools still show.
+
+### 2026-12-16 — Audio file cards (chat spec §2; #188)
+
+- Scope (user decisions, on #188): an inline player (native `<audio controls>`, no autoplay, `preload="none"`) plus
+  Open and Save As; generic like #189 (ACP `audio` blocks, `resource_link`, embedded `resource` blobs, `send_file`),
+  recognized by `audio/*` MIME type or `.mp3`/`.wav`/`.ogg`/`.oga`/`.opus`/`.m4a`/`.aac`/`.flac`; the player only for
+  embedded audio and local files inside the session's folders within `sunbeam.chat.inlineContentLimit`.
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `vscode.audioPreview` opens
+  `*.{mp3,wav,ogg,oga}` only, so `.opus`/`.m4a`/`.aac`/`.flac` cards also offer Open in Default App (the #189 action
+  and host checks, extended to these extensions).
+- Implementation choices: audio data reaches the webview through the image registry (`aud-<type>-<hash>` keys next to
+  `img-…`, the same `images` message and drop/sync), and local audio is read by the thumbnail reader with the audio
+  type, so the limit, LRU cache and root checks are shared. Only an allow-list of audio types becomes a `data:` URI;
+  a type with parameters (`audio/opus; rate=48000`) plays as its base type, and an unknown type plays by a known
+  extension. The chat CSP gains `media-src data:`. `withoutImageData` also drops `audio` block data from the
+  transcript cache. Text-only consumers (`textWithFileLinks`) read `[audio]`, as audio did before it became a card.
+- Known limit: a player whose item re-renders (a streaming message, a tool call update) is rebuilt, so playback
+  stops then; audio usually arrives as a finished block, so this was left as is.
+- Review committee fixes (#188 review, PR #277; Claude, Antigravity and Codex reviewers):
+  - **Secrets:** audio is never read from files that usually hold secrets: `fileCard` checks the path and name, and
+    `readThumbnail` resolves symlinks and refuses a secret target, reading the resolved path inside the resolved
+    roots (as #241's text previews).
+  - **Type lookups:** extension and MIME lookups use own keys only (`ownValue`), so `x.constructor` no longer
+    crashes the chat.
+  - **Open in Default App:** the path is resolved once and checked against the resolved session folders unless the
+    user already confirmed, so a symlink re-pointed after `fileAction`'s check asks first. A `false` from
+    `openExternal` is reported.
+  - **Classification:** an `audio/*` type rules out video by extension (`recording.mp4` typed `audio/mp4`), and an
+    image never also gets a player (an explicit audio or video type wins over an image name; an image name wins over
+    the path's audio extension).
+  - **Limits and caching:** embedded text named like audio is limited as text. Blob resources always carry a block
+    held by the resource, so keys stay stable and live also without a MIME type. The thumbnail and audio cache key
+    includes the size. The transcript cache drops blobs of image, audio and video resources (by type or extension),
+    keeping `bytes`.
+  - **User messages and names:** a replayed user audio message shows an `[audio]` chip. Unknown audio types are named
+    by their subtype (`audio/x-aiff` → `audio.aiff`, else `.bin`). Open on audio VS Code cannot play (`.m4a`, …)
+    says so instead of opening a binary text editor.
+  - Dropped: "`.m4a`/`.aac` cannot play inline": VS Code 1.151's `libffmpeg.dylib` includes the AAC decoder.
+  - Not unit-tested: the symlink race itself (not deterministic); the integration suite still covers the #189
+    symlink cases.
+- Tests: unit `fileCards.test.ts` (types, names, keys, limits, outside/missing/cached, `[audio]`) and
+  `images.test.ts` (data URIs, registry keys, cache stripping); integration `chatFiles.test.ts` (an ACP `audio`
+  block in `files-v1` plays inline, Save As writes its bytes, Open uses `vscode.audioPreview`; `send_file` with
+  `.mp3` and `.m4a` inside the folder plays inline, `.m4a` offers Open in Default App; an outside `.mp3` has no
+  player). `RenderedFileCard.audio` reports a player with data.
+
+### 2026-12-16 — Video file cards (chat spec §2; #189)
+
+- Scope (user decisions, on #189): generic, wherever file cards already work (`resource_link`, embedded `resource`
+  blobs, `send_file`), recognized by `video/*` MIME type or `.mp4`/`.webm`/`.mov`/`.m4v`; animated GIF/WebP stay
+  images. Card only (video icon and type), no player in the chat webview; Preview/Open use VS Code's built-in video
+  preview; Save As for files and embedded video; embedded video is opened from the temporary copy (#187/#145 folder).
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `vscode.videoPreview` opens `*.mp4` and `*.webm`
+  only. So `.mov`/`.m4v` cards also offer **Open in Default App** (new `openDefault` file card action), which hands the
+  file to the system via `Prompter.openInDefaultApp` (`vscode.env.openExternal`). The host checks the resolved path's
+  extension itself (the webview is untrusted, and the system would run any other file it is handed).
+- Embedded video without a video extension gets the one of its MIME type (`resource` → `resource.webm`), so its
+  temporary copy plays; a local file named without one is recognized by its path.
+- Review committee fixes (#189 review, PR #275): Open in Default App resolves the path once, requires `.mov`/`.m4v`
+  on both the path and its target, and hands the system the resolved path (a symlink with a runnable name or one
+  re-pointed after the check is never opened); a refused click says why. It is not offered, and refused, in remote
+  windows (`vscode.env.remoteName`: the file is on the remote host). MIME parameters (`video/webm; codecs=vp9`) are
+  dropped before matching, and `video/m4v` is accepted. A local video only its MIME type tells (no extension) opens
+  with `vscode.openWith` in `vscode.videoPreview` (verified: it plays it). An `image/*` type rules out video also by
+  the file's path; embedded content is judged by the name it is written under (`safeFileName`).
+- Unverified: how Antigravity really sends recordings (#9 probe blocked by macOS app-data protection; the agent said
+  it would write an `.mp4` into `~/.gemini/antigravity-cli/brain/<sessionId>/`).
+- Tests: unit `fileCards.test.ts` (types, cards, embedded names, `openDefault` message); integration
+  `chatFiles.test.ts` (`send_file` with `.mp4`/`.mov`: actions, Open in `vscode.videoPreview`, Save As, Open in
+  Default App recorded by the test prompter; a MIME-only `recording` link in `files-v1`; forged `openDefault`
+  messages for symlinks via `testReceive`, using the card's item id, index and ref now in `RenderedFileCard`).
+
+### 2026-12-16 — Collapsible subagent messages (chat spec §2; #260)
+
+- Scope (user decision, on #260): only the existing session message cards between a session and **its own
+  subagents** become collapsible, collapsed by default, in both the parent's and the subagent's chat. Messages with
+  delegates or other sessions are unchanged. No new cards or content (a larger first attempt, PR #273, was closed).
+- The "↘ from / ↗ to \<title>" line (with its link) is the summary; open state is kept across re-renders like other
+  cards (`<itemId>/message`).
+- A message counts as a subagent's when the other session is a child the parent's own transcript announced (or a
+  walkthrough lists), not only a live subagent node: restored, archived and reconnected sessions have none (review).
+- Jumping to one from Search Sessions opens it, like a generated prompt (review).
+- Tests: unit `chat.test.ts` (the `subagent` flag); integration `chat.test.ts` (collapsed by default, toggle across
+  a re-render); mock `chat-v1` sends the parent's prompt to its subagent as a `session_message`.
+
+### 2026-12-16 — Browser tools: the VS Code settings that withhold them (overview §8; #268)
+
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `browserView.chatAgentTools` registers the
+  integrated browser's agent tools only when `BrowserViewWorkbenchService.isSharingAvailable` is true: chat enabled
+  (off when `chat.disableAIFeatures` is on), `chat.agent.enabled` on, `workbench.browser.enableChatTools` on (default;
+  `BrowserChatTools` policy), and not an agent-sessions window (unless an agent-host session). Otherwise at most a
+  reduced "open page" tool is registered, so Sunbeam's browser group stays off.
+- §8: `mcp.browser` names these settings. The "Browser tools off" log and the Share Browser Page hint name the ones
+  that are set so as to withhold the tools (read with `vscode.workspace.getConfiguration`; `browserToolBlockers`), and
+  otherwise list the version and all three settings. The agent-sessions window condition is not detected.
+- Tests: unit `browserMcp.test.ts` (`browserToolBlockers`).
+
+### 2026-12-16 — Browser prompt: allow all sites (overview §8; #269)
+
+- The navigation prompt adds **Allow All Sites for This Session** and **Always Allow All Sites** (user decision).
+  "Always" writes `*` to `sunbeam.browser.allowedHosts`; `*` there also matches every host in `hostInList`.
+- An all-sites grant covers everything the prompt gates: http/https, `file:` URLs (still only inside the session's
+  roots) and back/forward (user decision). `run_playwright_code` grants are unchanged.
+- Tests: unit `browserMcp.test.ts` (`*` matching, session and always grants across sessions, files and history).
+
+### 2026-12-16 — Browser tools via VS Code's integrated browser (overview §4, §8; chat spec §2; #71)
+
+- Verified 2026-12-16 on VS Code 1.151.0: VS Code's agent browser tools are listed in `vscode.lm.tools` and an
+  extension can call them with `vscode.lm.invokeTool` (no proposed API, no Copilot). The IDs are snake_case
+  (`open_browser_page`, `read_page`, `screenshot_page`, `navigate_page`, `click_element`, `type_in_page`,
+  `hover_element`, `drag_element`, `handle_dialog`, `run_playwright_code`, `list_browser_pages`); the camelCase names
+  in VS Code's docs are reference names. They are internal: no confirmation for extension calls, and they may change.
+- §8: new settings `sunbeam.mcp.browser` (default on), `sunbeam.browser.allowedHosts` and
+  `sunbeam.browser.allowJavaScript` (application scope; read from user settings only). Security rules for the browser
+  tools added. §4: the `mcp/` line lists the tool groups. Chat spec §2: `@browser` in the `@` QuickPick.
+
 ### 2026-12-15 — Speed in the header and row; prompt suggestions (overview §3.1, §3.3, §6.1, §6.3; chat spec §2; #88)
 
 - Verified 2026-12-15: `@agentclientprotocol/codex-acp` 2.16.0 exposes speed as `fast-mode` (select `off` / `fast` /
@@ -688,6 +817,245 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #159 — MCP servers: managed scope, default set, Default/Custom in presets and New Session (PR A) 🚧
+
+Branch: `feature/159-mcp-servers` off `main`. #159 is split into stacked PRs: **A** (this one) the server model and
+the Default/Custom selection in Manage Presets and New Session; **B** the Manage MCP Servers tab (Add Custom Server…,
+Edit, default-set toggle, Remove, Session Info list); **C** MCP marketplaces. Decisions are on #159 (2026-12-17).
+
+- **Managed servers** (`src/mcp/ManagedMcpServers.ts`): `globalState` key `sunbeam.managedMcpServers`, the
+  `sunbeam.mcpServers` entry shape plus `default`. `set` refuses invalid entries, the name `sunbeam` and secret-looking
+  literals (the #158 checks: `mapProblems`, `argsProblems`, `textProblems`); `setDefault`, `remove`, `onDidChange`.
+  Nothing adds them from the UI yet (PR B); tests use the store directly.
+- **Default set:** a `default` field on every entry (absent or `true` = in; anything else is warned about and counts
+  as in), so existing settings stay in. `parseMcpServers` carries it as `inDefault`; it is never sent to the agent.
+- **Precedence:** `layerManagedServers` puts managed over the user/workspace layering (`layerMcpServerSettings`), each
+  as a whole entry. `selectMcpServers` then keeps the default set or the Custom names; `null` entries are kept (they
+  still remove a `.mcp.json` server). Resolution order: `.mcp.json` < selection < harness entries, as before.
+- **Missing names:** a Custom name no server has is reported as skipped ("no MCP server of this name is configured")
+  through the existing once-per-harness-and-server warning, unless `.mcp.json` or the harness supplies it.
+- **Presets:** `mcpServers` on a preset: `"default"`/absent = Default, an array of names = Custom (trimmed, no
+  duplicates; anything else is warned about and means Default). Only presets have it, not `startOptions`.
+  `presetToRaw` writes it, so Manage Presets and Save as Start Option save it; `set_start_preset` keeps it (it keeps
+  every key it is not given).
+- **Sessions:** `startSession`/`createSession` take `mcpServers` (`McpSelection`: `'default'` or names); undefined
+  means the preset's list, else Default. A Custom list is stored as `startMcpServers`; Default stores nothing, and
+  every setup asks for the default set as it is then. Reconnect, fresh start (#152), reset (#178) and New Session from
+  This One pass the record's choice explicitly, so a Default session stays Default even if its preset is Custom now.
+- **UI:** one picker (`src/chat/webview/mcpServerPicker.ts`) for both webviews: Default / Custom radios, a checkbox
+  per server with its scope, transport and "not in the default set", names no server has at the end, and Reset.
+  Choosing Custom starts from the default set as it is now. Manage Presets: a new "MCP servers" section; Reset checks
+  the current default set. New Session: an "MCP servers" row after the preset's values; the model keeps an override
+  only when it differs from the preset's value (so Reset, which posts the preset's value, clears it). Both follow
+  `McpServerSettings.onDidChangeChoices` (settings or managed servers changed).
+- **#158 tools:** `list_mcp_servers` adds a read-only `managed` section and `inDefaultSet` per server;
+  `set_mcp_server` keeps `default: false` when it changes a server and notes a managed server of the same name in
+  the confirmation. Writing the managed scope from the tools is #279.
+- **Tests:** unit `mcpServers.test.ts` (default field, managed precedence, Default/Custom selection, resolution with
+  all layers, sessions storing and re-sending the selection over a reconnect with the mock agent),
+  `managedMcpServers.test.ts` (store, secret refusals, preset parsing, record parsing), `configMcp.test.ts` (managed
+  listing, default flag kept), `newSessionForm.test.ts` (preset value, override, Reset, preset change, Save as Start
+  Option, New Session from This One), `presetSettings.test.ts`; integration `presetManager.test.ts` (Custom list saved
+  as names, Reset to the current default set, managed server not in settings, New Session override stored on the
+  record while the preset stays).
+- **Not in PR A:** Manage MCP Servers tab and its entry points, scope choice on Add/Install (Managed by default),
+  Session Info's active server list, marketplaces, and the `AGENTS.md` / overview allowed-webview update (PR B).
+- **Review committee fixes (2026-12-17):** the managed store keeps only the parsed fields (no unchecked `env` on an
+  http entry), trims names, ignores `Object.prototype` keys and queues its writes; the picker choices are layered
+  exactly as session setup layers them; the picker updates checkboxes in place (focus stays) and Manage Presets
+  disables Reset while Default is chosen; the dirty check ignores list order; New Session compares its override with
+  the preset each time; start-option summaries name a Custom MCP list; `list_mcp_servers` gives harness servers no
+  default-set flag. The same diff base (stale local `main`) also covered merged browser and chat work, fixed here
+  too: screenshots anchor to their `screenshot_page` call, are dropped by a replay that lacks it and lose their data
+  in the transcript cache; failed opens close a stray tab only when it is certainly theirs (and only when the page
+  list was understood); more VS Code 1.151 failure texts are errors, and its remote-forwarding note (`Note: … was
+  rewritten to …`, found in the bundle after all) is not; an interrupted run keeps its deferred id, and Sunbeam's own
+  timeout (now 150 s, above the largest `timeoutMs`) no longer ends a run; uploads must be files; resolved-root
+  `file:` paths are accepted; pages closed with a dialog open are closed after dismissing it; plus the smaller
+  cleanups (thumbnail eviction, `mkdtemp` retry, closed
+  chat tabs, log URL shortening, token disposal, deferred-run ownership). The Markdown media tags, media preview
+  choice and media cache check were fixed on `main` by #278 meanwhile; its versions were kept.
+
+## #278 — Quota panel: hide unavailable pools ✅
+
+Branch: `feat/278-hide-unavailable-quota-pools`. Reported by the user ("unavailable · Disabled by your organization"
+in the Quota panel); decisions are recorded on #278.
+
+- `quotaPresentation.ts`: `shownPools` leaves out pools whose state is `unavailable` or unknown (the RFD maps unknown
+  states to unavailable; user decision: hide them too). `quotaPools` and the refresh after a reset
+  (`QuotaView.refreshAfterReset`) use only shown pools; the status bar tags (`meterTags`) only the meters shown, so
+  the first shown pool gets no prefix.
+- `quotaHarnessListed`: a harness is listed when it has a pool to show, or when every pool was left out and at least
+  one of them as unavailable (user decision); one whose pools were all left out for meters without a percent is still
+  skipped (#186). The panel
+  shows "No quota data." for a listed harness without pools (`RenderedQuota.harnesses[].empty`).
+- The mock `quota` scenario's "Extra usage" pool is now `available` (it was `_paused`, which is now hidden) and gains
+  an unavailable and an unknown-state pool that the integration test expects to be left out; a new
+  `quota-unavailable` scenario covers the "No quota data." harness.
+- `meterSeverity` still judges unavailable pools severe; it is no longer reached for them by the view.
+
+Review committee (Claude · Opus 5.5, Antigravity · Neon 4, Codex · Astra 6.3) over the branch since `a692dfad00ef`,
+which includes the merged #188, #189 and #260 work. Fixed:
+
+- `fileCards.ts` `editorChoice` (moved there from `fileActions.ts` so it is unit-tested): a file VS Code's media
+  previews take by name opens with `vscode.open`; other media opens in the audio or video preview by editor id when
+  its type plays there (`clip.m4a` typed `audio/mpeg`, `clip.mov` typed `video/mp4`); anything else, video included
+  (`.mov` typed `video/quicktime`), gets the "VS Code cannot play" message instead of a binary text editor.
+- `markdown.ts`: `audio`, `video`, `source` and `track` are forbidden in agent Markdown; `media-src data:` (#188) is
+  only for the file cards' players.
+- `audioType` / `videoType` return nothing for `text/*` types, and `sourceAudio` / `sourceVideo` for embedded text
+  without data; such text keeps its own name (no media extension added) and gets no Open in Default App.
+- `SessionStore`: session messages merge by message id, chunks and full messages alike. Sender and recipient that
+  arrive after the text fill in the existing entry, so #260 collapses one card instead of showing an expanded
+  "unknown session" card and an empty one. A full message with text replaces the entry's text.
+- `images.ts` `isMediaResource` matches the cards: the URI's last segment decoded (`visit%2Emp3`), the block's
+  `mimeType` when the resource has none, the type trimmed; such blobs leave the transcript cache too.
+- Quota status bar tags are built from the meters shown: a pool with only a balance, or without meters, placed first
+  no longer gives the first shown pool a prefix. `quotaHarnessListed`'s comment says what it does.
+- A secret file (`.env`, `id_rsa`) labelled as audio or an image is never flagged "Too large to show".
+- Not covered by a test: the Markdown media tags (no test hook reports rendered message HTML).
+
+## #265 — Browser tools: fixes from the #145 review committee ✅
+
+Branch: `fix/265-browser-review`. The #145 review committee's diff base was the stale local `main`, so it also
+reviewed the browser tools of #71 (PR #264); these are its findings, fixed here (user, 2026-12-16).
+
+- **Verified in VS Code 1.151's bundle (2026-12-16):** the Playwright tools (`click_element`, `drag_element`,
+  `hover_element`, `navigate_page`, `type_in_page`, `run_playwright_code`) answer `Result: <json>` (when there is
+  one), the error, the deferred note `[deferredResultId=<id>] The code has not finished executing yet. …` and the page
+  summary, each its own part, summary last. `open_browser_page` creates the tab, then waits for the page
+  (`waitForPageAndGetSummary`, 5 s) with no cleanup when that fails. `list_browser_pages` lines are
+  `- [id] Title (url) (resource-backed; navigation is limited to this resource) (active)`; a page the network filter
+  blocks shows no URL.
+- **Errors:** `errorOfParts` takes the tool; for the Playwright tools any part before the summary that is neither the
+  result nor the deferred note is the error, so failures that come with a summary are tool errors again.
+- **Deferred runs:** the id is read only from VS Code's exact note, in the part just before the summary (the result
+  and the summary come from the page); `addDeferred` refuses an id another session or page has.
+- **Logs:** `@browser` failures log the page URL's origin (`urlForLog`) and the error with URLs cut to their origin
+  and known secret shapes redacted (`errorForLog`, `redactSecrets`).
+- **Share Browser Page with Session:** offers only connected sessions with the Sunbeam MCP tools (`canUsePages`) and
+  checks the target again after the pick (also when the command gets a session id).
+- **`file:` URLs and uploads:** `realFileInRoots` resolves the path once, checks the resolved path against the
+  resolved roots and returns it; navigation opens that file URL (query and fragment kept) and uploads send those paths,
+  so a symlink changed after the check is not followed. Open and navigate check the target again after the user
+  answered and refuse it if it changed.
+- **Ownership:** `handle_dialog` checks the page owner again after its file checks, `run_playwright_code` after the
+  JavaScript prompt and its grants (also an Always Allow), right before invoking.
+- **Failed opens:** pages are listed before the open; when it fails, new pages at that URL that no session owns are
+  closed. A redirect that changed the URL is not caught (no way to tell the tab from another).
+- **Ports:** navigation hosts carry the effective port (`example.com:443`), so an allowed-hosts entry with the default
+  port matches and Always Allow no longer covers every port. Entries without a port still match any port; grants
+  saved before this change were saved without a port and keep that meaning.
+- **Page list:** the `(resource-backed; …)` note is parsed; pages are forgotten by the ids listed (`listedPageIds`),
+  so a line that does not parse no longer drops its page.
+- **Tests:** unit `browserMcp.test.ts` (multi-part errors, deferred notes the page made up, resource-backed lines,
+  ids of unparsed lines, ports, symlinks in and out of the roots, refused deferred takeover, log redaction, share
+  eligibility, a failed open closing only its tab, an owner change during the JavaScript prompt). The fake answers in
+  VS Code 1.151's formats.
+
+## #145 — Chat images: follow-ups from the #59 review ✅
+
+Branch: `fix/145-image-followups`. Decisions (user, 2026-12-16) recorded in #145.
+
+- **Opening an image (security):** inline images used to be written to a fixed `<tmpdir>/sunbeam-images/<hash>.<ext>`
+  with `writeFile`, which follows symlinks: on Linux another local user could pre-create the folder or plant
+  symlinks. `openImage` now goes through `writeChatImage` (`src/chat/fileCards.ts`), which uses `writeEmbedded` from
+  #187: an owner-only `mkdtemp` folder per window, removed on shutdown. Review: `writeEmbedded` now writes to an
+  exclusive (`wx`) temp name and renames it into place, so opening the same content twice at once never shows a
+  half-written file (before, the second `EEXIST` returned the path mid-write; this also covers #187 file actions).
+- **Paste with text and an image (decision: option b):** a clipboard with non-empty `text/plain` pastes the text
+  only (`clipboardHasText`). `text/html` alone does not count (review): the composer's textarea cannot insert it,
+  and a browser's Copy Image puts the image with HTML only, so that paste still attaches the image.
+  `Shift+Cmd+V` (macOS) / `Shift+Ctrl+V` attaches the clipboard's images instead (`isImagePasteKey`).
+- **The shortcut:** verified in VS Code 1.151's webview host (`pre/index.html`): on Electron it cancels every
+  Ctrl/Cmd(+Shift)+V keydown and dispatches a paste only for keys bound to Paste, so the shortcut fires no `paste`
+  event by itself. The composer sets a one-shot flag and runs `document.execCommand('paste')`, as the host does for
+  ordinary pastes; the `paste` handler then attaches `clipboardData.files` whatever text comes with them (a file
+  copied in Finder arrives as a file, which the async Clipboard API does not expose). With no image file there, or
+  when no `paste` event comes, it falls back to `navigator.clipboard.read()` for bitmaps (the webview iframe is
+  granted `clipboard-read`); with nothing found it shows "The clipboard holds no image." Review: a held key pastes
+  once (`e.repeat`), the keydown does not bubble on to VS Code's own shortcuts, and an agent without image support
+  shows "This agent does not accept images." without reading the clipboard. Test-mode `testKey` now sets only the
+  platform's modifier (Cmd on macOS, Ctrl elsewhere), like a real keyboard.
+- **Image-only prompt to an agent without image support:** `prompt` and `steer` send nothing when the text is empty
+  and every attachment was a skipped image (`nothingToSend`); the "not sent" notice says why, and `prompt` returns
+  stop reason `cancelled` without starting a turn. Decision (user, review): the prompt is not handed back to the
+  composer; its images could not be put back for this agent anyway, which only added a second notice.
+- **Tests:** unit `fileCards.test.ts` (private folder, owner-only, same image reused, invalid input refused,
+  concurrent writes complete with no temp files left), `images.test.ts` (text detection incl. HTML-only and blank
+  text, shortcut per platform), `sessionService.test.ts` (prompt and steer send nothing, one notice each, no draft);
+  integration `chatImages.test.ts` (text + image paste attaches nothing, HTML-only + image attaches; the shortcut on
+  an agent without image support shows the notice). `testPaste` takes clipboard data by MIME type.
+- **Not verified by eye:** `Shift+Cmd/Ctrl+V` with a real clipboard in a VS Code window (a screenshot, a file
+  copied in Finder): tests cannot put data on the system clipboard, so whether `execCommand('paste')` fires from the
+  composer and whether Electron grants `clipboard-read` without a prompt needs a manual check.
+
+## #71 — Browser access for agents through VS Code's integrated browser ✅
+
+Branch: `feat/71-browser`. Decision and requirements (user, 2026-12-16) recorded in #71: Option B, VS Code's own
+integrated browser through the built-in MCP server; the Playwright fallback is #261.
+
+- **Tools** (`src/mcp/browser/`): a `browser` group on the built-in `sunbeam` server with VS Code's tool names and
+  inputs but Sunbeam's own schemas (`browserTools.ts`), passed to VS Code through `VscodeBrowser` (`vscode.lm.invokeTool`;
+  text and image parts back as MCP text and image content). Attached only when `sunbeam.mcp.browser` is on, the
+  workspace is trusted and every VS Code tool is listed (checked at each setup and MCP request; a change is logged once).
+- **Pages** (`BrowserPages`, one registry for the window): a session acts only on pages it opened or the user shared
+  with it; another session's page id is a tool error. `open_browser_page` always passes `forceNew: true` and requires
+  a URL, so VS Code never reuses another session's page or asks the user to share one. `list_browser_pages` returns
+  only the session's pages and forgets the ones VS Code no longer lists (tab closed). When the session's agent process
+  ends, the pages it opened close (Playwright `page.close()` through `run_playwright_code`; VS Code then reports the
+  page as gone); shared pages stay open. Delegates whose process stops between turns (`delegation.lifetime: turn`) and
+  temporary sessions therefore lose their pages at the end of each turn; the next turn opens them again.
+- **Prompts** (`Prompter.choose`, modal): open and navigate (URL, back, forward) ask unless the host is allowed for
+  the session or in `sunbeam.browser.allowedHosts` (an entry without a port matches any port; Always Allow adds
+  `host:port`), or all sites are allowed (Allow All Sites for This Session, or `*` from Always Allow All Sites;
+  #269). Reload and navigation caused by clicks are not checked (user decision). `run_playwright_code` shows
+  all of the code with a warning that page code can reach beyond the page; longer code (over 3,000 characters) is a
+  tool error, and so is code naming `context`, `browser`, `goto`, `goBack`, `goForward`, `newPage`, `opener`,
+  `waitForEvent` or `expose*`, or using `eval`, `Function(` or string property names (a speed bump, not a sandbox:
+  Playwright's `page` reaches every page of the integrated browser). A `deferredResultId` continuation does not ask
+  again, but only ids the session's own run returned for that page are accepted. Cancel denies.
+- **Paths:** only http, https and `file:` URLs, files only inside the session's roots (symlinks resolved);
+  `handle_dialog` uploads only from the roots. In a remote window (`vscode.env.remoteName` set) `file:` URLs and
+  uploads are refused: Sunbeam checks the roots on the remote machine, the browser opens files on the local one.
+- **Session end:** the host marks the binding ended when the agent disconnects; a call still waiting then gets a
+  tool error, a page that finishes opening is closed, and a session or Always grant answered after the end is not
+  kept. Pages agents opened are also closed when the extension deactivates (window reload or close; best effort).
+- **VS Code's answers:** its browser tools report failures as ordinary results (the error flag does not reach
+  extensions), so a single text part starting with one of its known error texts (`Code execution failed:`, `No browser
+  page found`, …) becomes a tool error; a page is forgotten only when the error names the page the call was about.
+  Calls race their timeout: VS Code does not always end a cancelled call, so Sunbeam stops waiting, and a page that
+  opens after its call timed out is closed. `list_browser_pages` reads lines from the end (titles and URLs may hold
+  parentheses) and forgets pages only when the answer parsed or says there are none.
+- **Chat:** each screenshot is also shown in the transcript as an inline image card with a preview (`addSentFiles`
+  with an ACP `image` block, #187); no file is written. `@browser` screenshots go through the webview's image
+  preparation and the host's size and type checks, like dropped images. "Always Allow" host writes run one at a time.
+- **User side** (`browserCommands.ts`): `@browser` is the first entry of the composer's `@` QuickPick when the tools
+  work; it attaches the page's screenshot and a text block with title, URL and console errors (Playwright
+  `page.consoleMessages()`, newest 20 errors; VS Code's own "Recent events" are reported once and then dropped, so
+  they are not used). **Sunbeam: Share Browser Page with Session** gives one of the pages VS Code shares with agents
+  to a session (QuickPick of pages, then of connected sessions).
+- **Deviations found while building:**
+  - VS Code opens a second browser page as a **preview tab**, and the next opened editor replaces it, closing the
+    page under the session. Sunbeam pins every agent-opened page by opening `vscode-browser:/<pageId>` again with
+    `preview: false, preserveFocus: true`; the page becomes the visible tab of its group, the keyboard focus stays.
+  - `open_browser_page` without a URL (VS Code's share picker) works only from a Copilot chat request; from an
+    extension it answers at once that the user declined. So the share command lists the pages the user already
+    shared with VS Code's **Share with Agent** toolbar button (there is no command for it).
+  - `open_browser_page` sometimes never answered (2 of about 12 probe runs, both while the new window was in the
+    background); opens now give up after 60 s with an error asking to bring the window to the front. Other calls have a
+    120 s limit.
+- **Tests:** unit `browserMcp.test.ts` (parsing, host matching, URL checks, ownership, every prompt choice, deferred
+  code runs, uploads, host attachment rules, `@browser` text); integration `mcpBrowser.test.ts` against VS Code's real
+  integrated browser via the mock agent (`callSunbeamToolFromPrompt`; image results are echoed as `[image <mime>
+  <bytes>]`): open/read/screenshot/click/code with prompts, deny, cross-session refusal, Always Allow, `@browser`,
+  share, pages closing with the session, the setting off. The suite skips itself when VS Code has no browser tools.
+- **Not checked:** remote windows (SSH, WSL, containers; only the `file:`/upload refusal is unit-tested), VS Code's
+  agent network filter settings, and how real agents (Claude Agent, Codex, Antigravity) present the image results;
+  see #9 for the manual run.
+- **Review (2026-12-16):** a three-reviewer committee (Claude Agent, Antigravity, Codex) found 16 issues; all are
+  fixed as described above. #262 (screenshot file cleanup) is moot because screenshots are no longer files.
 
 ## #133 — Prompt Library: small follow-ups from the #131 review ✅
 
@@ -2501,7 +2869,7 @@ Branch: `feature/59-image-attachments`. Requirements and decisions: #59 and its 
   before the items that show it; the same message lists keys no item shows any more (`drop`), and a snapshot resets
   the webview's image data (`reset`), so the webview holds one copy per distinct image the chat shows. A block
   without data, or of a type that is not accepted, shows a placeholder. Opening writes the image to
-  `<tmpdir>/sunbeam-images/<sha256 prefix>.<ext>` and runs `vscode.open`.
+  `<tmpdir>/sunbeam-images/<sha256 prefix>.<ext>` and runs `vscode.open` (since #145: the private folder of #187).
 - **Re-sent images (review finding, 2026-12-10):** keys used to follow block object identity, so a `tool_call_update`
   or v2 message upsert re-sending the same image got a new key, changed the item and sent the data again, and the
   webview never dropped old copies. Keys now follow the content and the webview prunes unused data; the v1 mock
@@ -2511,7 +2879,7 @@ Branch: `feature/59-image-attachments`. Requirements and decisions: #59 and its 
   accepts images; the rest are dropped with a notice (`N images were not put back: …`). Capabilities survive a
   disconnect and drafts live only in memory, so the last known capability is always there.
 - **Small decisions (Claude):** paste keeps the clipboard's text when it has both text and an image (e.g. copied
-  from a browser) and attaches the image too.
+  from a browser) and attaches the image too. Replaced in #145: text only, `Shift+Cmd/Ctrl+V` for the images.
 - **Not verified by eye:** dropping from Finder or the Explorer in a real window (VS Code may need Shift held to drop
   into a webview instead of opening the file); thumbnails and inline images in Light+, Dark+ and high contrast.
 - **Tests:** unit `images.test.ts` (image blocks and capability fallback, base64 sizes, cache stripping, adapter

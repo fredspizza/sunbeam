@@ -21,6 +21,30 @@ export const MAX_IMAGE_FILE_BYTES = 40 * 1024 * 1024;
 export const NO_IMAGES_NOTICE = 'This agent does not accept images.';
 export const IMAGE_TYPES_NOTICE = 'Only PNG, JPEG, GIF and WebP images can be attached.';
 export const TOO_MANY_IMAGES_NOTICE = `A prompt can carry at most ${MAX_IMAGES} images.`;
+export const NO_CLIPBOARD_IMAGE_NOTICE = 'The clipboard holds no image.';
+
+/**
+ * Whether a paste carries text (#145): then it pastes the text only, even with images on the clipboard too (Office
+ * apps and Finder put both). `isImagePasteKey` attaches the images instead. Only non-empty `text/plain` counts:
+ * the composer's textarea inserts nothing else, and a browser's Copy Image puts the image with `text/html` alone
+ * (#145 review).
+ */
+export function clipboardHasText(data: Pick<DataTransfer, 'getData'>): boolean {
+  return data.getData('text/plain').trim() !== '';
+}
+
+/** Shift+Cmd+V (macOS) or Shift+Ctrl+V (elsewhere): paste the clipboard's images, not its text (#145). */
+export function isImagePasteKey(
+  e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>,
+  mac: boolean,
+): boolean {
+  return (
+    e.key.toLowerCase() === 'v' &&
+    e.shiftKey &&
+    !e.altKey &&
+    (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+  );
+}
 
 /** The base64 length of `bytes` bytes of data (with padding). */
 export function base64Length(bytes: number): number {
@@ -49,10 +73,18 @@ export function isImageMime(mimeType: string): boolean {
   return IMAGE_MIME_TYPES.includes(mimeType.toLowerCase());
 }
 
+/**
+ * A table's own value for a key (#188 review): file extensions and MIME types come from agents, and a plain lookup
+ * of `constructor` or `__proto__` would return `Object.prototype` members.
+ */
+export function ownValue(table: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** The image type of a file name or path by its extension, if it is an accepted image. */
 export function imageMimeForName(name: string): string | undefined {
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : EXTENSION_TYPES[name.slice(dot + 1).toLowerCase()];
+  return dot < 0 ? undefined : ownValue(EXTENSION_TYPES, name.slice(dot + 1).toLowerCase());
 }
 
 /** The file extension for an image type (`png` for unknown types). */
@@ -81,6 +113,40 @@ export function isBase64(data: string): boolean {
 /** A `data:` URI for an accepted image type with well-formed base64 data; undefined otherwise. */
 export function imageDataUri(mimeType: string, data: string): string | undefined {
   return isImageMime(mimeType) && data !== '' && isBase64(data)
+    ? `data:${mimeType.toLowerCase()};base64,${data}`
+    : undefined;
+}
+
+/**
+ * Audio types the chat plays inline (#188), with the extension a file of that type gets. Aliases agents send map to
+ * the same extension. Only these become `data:` URIs: the type is written into the URI.
+ */
+export const AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/x-aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+/** Whether the chat plays an audio type inline (#188); MIME parameters are not accepted here. */
+export function isAudioMime(mimeType: string): boolean {
+  return Object.hasOwn(AUDIO_EXTENSIONS, mimeType.toLowerCase());
+}
+
+/** A `data:` URI for an inline audio type (#188) with well-formed base64 data; undefined otherwise. */
+export function audioDataUri(mimeType: string, data: string): string | undefined {
+  return isAudioMime(mimeType) && data !== '' && isBase64(data)
     ? `data:${mimeType.toLowerCase()};base64,${data}`
     : undefined;
 }

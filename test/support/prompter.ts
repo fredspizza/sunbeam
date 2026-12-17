@@ -24,6 +24,8 @@ export class ScriptedPrompter implements Prompter {
   /** Save dialogs (#187): the path to answer, and what was asked. */
   saveFileValue: string | undefined;
   readonly saveDialogs: { title: string; defaultPath: string }[] = [];
+  /** Files handed to the system's default app (#189); never actually opened. */
+  readonly defaultAppFiles: string[] = [];
   /** Search QuickPicks (#77): the query to type, and which result to pick. */
   searchQuery = '';
   searchWith: (items: PickItem[]) => PickItem | undefined = () => undefined;
@@ -43,6 +45,7 @@ export class ScriptedPrompter implements Prompter {
     this.fileDialogs.length = 0;
     this.saveFileValue = undefined;
     this.saveDialogs.length = 0;
+    this.defaultAppFiles.length = 0;
     this.searchQuery = '';
     this.searchWith = () => undefined;
   }
@@ -76,6 +79,10 @@ export class ScriptedPrompter implements Prompter {
   saveFile(title: string, defaultPath: string): Promise<string | undefined> {
     this.saveDialogs.push({ title, defaultPath });
     return Promise.resolve(this.saveFileValue);
+  }
+  openInDefaultApp(file: string): Promise<void> {
+    this.defaultAppFiles.push(file);
+    return Promise.resolve();
   }
   search(options: { results: (query: string) => PickItem[] }): Promise<PickItem | undefined> {
     const items = options.results(this.searchQuery);

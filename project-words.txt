@@ -66,6 +66,7 @@ pgpass
 pipenv
 prec
 pypirc
+quicktime
 qwen
 reparent
 reparenting

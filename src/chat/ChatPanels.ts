@@ -1,6 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { promises as fs } from 'node:fs';
-import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LinkService } from '../links/LinkService';
@@ -42,7 +40,12 @@ import {
   requestedFindings,
 } from './reviewFindings';
 import { FileExistenceCache, isFileInRoots } from './fileExistence';
-import { DEFAULT_INLINE_LIMIT_MB, disposeEmbeddedFiles, FileFactsCache } from './fileCards';
+import {
+  DEFAULT_INLINE_LIMIT_MB,
+  disposeEmbeddedFiles,
+  FileFactsCache,
+  writeChatImage,
+} from './fileCards';
 import { runFileAction } from './fileActions';
 import { type Prompter } from '../views/Prompter';
 import { type PromptTarget } from './promptEditor';
@@ -50,7 +53,6 @@ import { VscodeSerializedTabs } from './vscodeSerializedTabs';
 import { isString, parseWebviewMessage } from './webviewMessages';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from './imageAttachments';
 import {
-  extensionForMime,
   imageDataUri,
   imageMimeForName,
   MAX_IMAGE_FILE_BYTES,
@@ -188,6 +190,12 @@ export interface ChatPanelDeps {
   editPrompt?(sessionId: string, text: string): Promise<void>;
   /** The composer's mic button (#89, #128): starts the OS dictation; the webview has focused the input. */
   dictate?(): Promise<void>;
+  /**
+   * `@browser` (#71): whether the `@` picker offers a browser page, and the page's attachments (screenshot, title,
+   * URL, console errors); undefined when cancelled.
+   */
+  browserUsable?(): boolean;
+  browserAttachments?(sessionId: string): Promise<PromptAttachment[] | undefined>;
   /** The composer's Review button (#82): Review branch on this session (#248). */
   review?(sessionId: string): Promise<void>;
   /** The composer's Review Branch Committee button (#248). */
@@ -322,6 +330,8 @@ export function chatHtml(webview: vscode.Webview, dist: vscode.Uri, nonce: strin
     `style-src ${webview.cspSource} 'nonce-${nonce}'`,
     `font-src ${webview.cspSource}`,
     `img-src ${webview.cspSource} data:`,
+    // Inline audio players on file cards (#188): `data:` URIs of accepted audio types only.
+    'media-src data:',
   ].join('; ');
   return `<!DOCTYPE html>
 <html lang="en">
@@ -408,6 +418,8 @@ class ChatPanel implements vscode.Disposable {
   }
 
   post(message: HostMessage): void {
+    // A closed tab gets nothing (a file picker can answer after it closed; #188 review).
+    if (this.disposed) return;
     // Until the (re)loaded webview says `ready`, messages are dropped: its snapshot covers them.
     if (!this.ready && message.type !== 'snapshot') return;
     void this.panel.webview.postMessage(message);
@@ -433,7 +445,7 @@ class ChatPanel implements vscode.Disposable {
         }
       | { type: 'testHover'; selector: string }
       | { type: 'testWidth'; width?: number | undefined }
-      | { type: 'testPaste'; files: TestFile[] }
+      | { type: 'testPaste'; files: TestFile[]; data?: Record<string, string> | undefined }
       | { type: 'testDrop'; files?: TestFile[] | undefined; uris?: string[] | undefined },
   ): void {
     const seq = ++this.testSeq;
@@ -1179,22 +1191,52 @@ class ChatPanel implements vscode.Disposable {
   private async pickFile(): Promise<void> {
     const files = await vscode.workspace.findFiles('**/*', undefined, 5000);
     const cwd = this.deps.store.effectiveRoots(this.sessionId)?.cwd;
-    const items = files
+    type Item = vscode.QuickPickItem & { uri?: vscode.Uri; rel?: string };
+    const items: Item[] = files
       .map((uri) => {
         const label = this.relativeLabel(uri, cwd);
         return { label: path.basename(uri.fsPath), description: label, uri, rel: label };
       })
       .sort((a, b) => a.rel.localeCompare(b.rel));
-    const picked = await vscode.window.showQuickPick(items, {
+    // `@browser` (#71): a browser page first, when the browser tools work.
+    const browser: Item | undefined = this.deps.browserUsable?.()
+      ? {
+          label: '$(globe) Browser page…',
+          description: 'screenshot, URL and console errors of a page in the integrated browser',
+          alwaysShow: true,
+        }
+      : undefined;
+    const picked = await vscode.window.showQuickPick(browser ? [browser, ...items] : items, {
       title: 'Attach a file to the prompt',
       matchOnDescription: true,
       canPickMany: true,
     });
-    for (const p of picked ?? []) this.addAttachment({ uri: p.uri.toString(), name: p.rel });
+    for (const p of picked ?? [])
+      if (p.uri && p.rel !== undefined) this.addAttachment({ uri: p.uri.toString(), name: p.rel });
+    if (browser && picked?.includes(browser)) {
+      const attachments = await this.deps.browserAttachments?.(this.sessionId);
+      for (const a of attachments ?? []) {
+        if (!a.image) {
+          this.addAttachment(a);
+          continue;
+        }
+        // The screenshot goes the way of a dropped image (#59): the webview scales it down, then the size and type
+        // checks run on what comes back. Without the webview, the checks run on it as it is.
+        if (!this.acceptsImages() || this.imageCount() >= MAX_IMAGES) {
+          this.notice(this.acceptsImages() ? TOO_MANY_IMAGES_NOTICE : NO_IMAGES_NOTICE);
+          continue;
+        }
+        if (this.ready) {
+          const { mimeType, data } = a.image;
+          this.post({ type: 'prepareImage', name: a.name, mimeType, data, uri: a.uri });
+        } else this.attachImage(a.name, a.image.mimeType, a.image.data, a.uri || undefined);
+      }
+    }
   }
 
   dispose(): void {
     this.disposed = true;
+    this.ready = false;
     if (this.timer) clearTimeout(this.timer);
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
@@ -1202,22 +1244,11 @@ class ChatPanel implements vscode.Disposable {
   }
 }
 
-/** Folder for images opened from the chat (#59), under the OS temp folder. */
-const IMAGE_DIR = path.join(os.tmpdir(), 'sunbeam-images');
-
-/**
- * Opens an inline chat image (#59) in VS Code's image preview: written to a temp file named by its content hash,
- * so opening the same image again reuses the file. Only accepted image types with valid base64 are written.
- */
+/** Opens an inline chat image (#59) in VS Code's image preview, written by `writeChatImage`. */
 async function openImage(mimeType: string, data: string, logger: Logger): Promise<void> {
-  if (!imageDataUri(mimeType, data)) return;
-  const bytes = Buffer.from(data, 'base64');
-  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-  const file = path.join(IMAGE_DIR, `${hash}.${extensionForMime(mimeType.toLowerCase())}`);
   try {
-    await fs.mkdir(IMAGE_DIR, { recursive: true });
-    await fs.writeFile(file, bytes);
-    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+    const file = await writeChatImage(mimeType, data);
+    if (file) await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
   } catch (err) {
     logger.warn(`Could not open the image: ${errorMessage(err)}`);
     void vscode.window.showWarningMessage(`Could not open the image: ${errorMessage(err)}`);
@@ -1278,6 +1309,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       store: deps.store,
       harnessDisplayName: (id) => deps.harnessDisplayName(id),
       locale: vscode.env.language,
+      remote: vscode.env.remoteName !== undefined,
       fileExists: (absPath, roots) => files.get(absPath, roots),
       prompts: (sessionId) => deps.prompts?.(sessionId) ?? [],
       committee: (sessionId) =>
@@ -1694,9 +1726,12 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     this.panels.get(sessionId)?.sendTest({ type: 'testWidth', width });
   }
 
-  /** Test mode (#59): paste image files into the composer, or drop files or VS Code URIs onto it. */
-  testPaste(sessionId: string, files: TestFile[]): void {
-    this.panels.get(sessionId)?.sendTest({ type: 'testPaste', files });
+  /**
+   * Test mode (#59): paste image files (and clipboard data by MIME type, #145) into the composer, or drop files or
+   * VS Code URIs onto it.
+   */
+  testPaste(sessionId: string, files: TestFile[], data?: Record<string, string>): void {
+    this.panels.get(sessionId)?.sendTest({ type: 'testPaste', files, data });
   }
 
   testDrop(sessionId: string, drop: { files?: TestFile[]; uris?: string[] }): void {
