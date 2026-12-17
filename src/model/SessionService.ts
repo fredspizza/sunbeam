@@ -50,6 +50,7 @@ import {
   delegateOf,
   type TemporaryInfo,
   temporaryOf,
+  type McpSetupState,
   type TurnScope,
 } from './types';
 
@@ -521,7 +522,11 @@ export class SessionService {
     const mcpSelection: McpSelection = start.mcpServers ?? opts.mcpServers ?? 'default';
     // The built-in MCP server learns the session's id once `session/new` answers.
     const created: { id?: string } = {};
-    const { servers: mcpServers, builtin: sunbeamMcp } = await this.mcpServersFor(
+    const {
+      servers: mcpServers,
+      builtin: sunbeamMcp,
+      setup: mcpSetup,
+    } = await this.mcpServersFor(
       harnessId,
       { cwd, additionalDirectories },
       connection,
@@ -591,6 +596,7 @@ export class SessionService {
         sunbeamMcp,
       },
       agentInstructions: instructions.state,
+      mcpSetup,
       connected: true,
     });
     buffering.dispose();
@@ -614,7 +620,7 @@ export class SessionService {
     sessionId?: string,
     caller: () => string | undefined = () => sessionId,
     delegate = false,
-  ): Promise<{ servers: McpServerSpec[]; builtin: boolean }> {
+  ): Promise<{ servers: McpServerSpec[]; builtin: boolean; setup: McpSetupState }> {
     const subject = sessionId ? `Session ${sessionId}` : `New ${harnessId} session`;
     let resolved: ResolvedMcpServers = { servers: [], skipped: [] };
     try {
@@ -647,7 +653,15 @@ export class SessionService {
         `${subject}: MCP servers: ${sent.map((s) => `${s.name} (${s.transport})`).join(', ')}`,
       );
     if (all.length) this.options.onMcpServersSkipped?.(harnessId, all);
-    return { servers: sent, builtin: builtin !== undefined };
+    const setup: McpSetupState = {
+      sent: sent.map((s) => ({
+        name: s.name,
+        transport: s.transport,
+        source: builtin && s === builtin ? 'builtin' : (resolved.sources?.[s.name] ?? 'settings'),
+      })),
+      skipped: all.map((s) => ({ name: s.name, reason: s.reason })),
+    };
+    return { servers: sent, builtin: builtin !== undefined, setup };
   }
 
   /**
@@ -1039,7 +1053,11 @@ export class SessionService {
     // ACP: send the same system prompt again on load/resume (Claude Agent keeps the one recorded with the
     // conversation until the next compaction).
     const instructions = this.agentInstructionsFor(harnessId, connection, id);
-    const { servers: mcpServers, builtin: sunbeamMcp } = await this.mcpServersFor(
+    const {
+      servers: mcpServers,
+      builtin: sunbeamMcp,
+      setup: mcpSetup,
+    } = await this.mcpServersFor(
       harnessId,
       roots,
       connection,
@@ -1088,6 +1106,7 @@ export class SessionService {
           sunbeamMcp,
         },
         agentInstructions: instructions.state,
+        mcpSetup,
         connected: true,
       });
       store.setConnected(id, true);

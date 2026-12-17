@@ -19,6 +19,7 @@ import {
   toSpec,
   type McpServerEntry,
   type McpServerMap,
+  type McpServerSource,
   type SkippedMcpServer,
 } from './mcpServers';
 
@@ -94,6 +95,8 @@ export function mcpJsonHash(servers: unknown): string {
 export interface ResolvedMcpServers {
   servers: McpServerSpec[];
   skipped: SkippedMcpServer[];
+  /** #159: where each sent server came from, by name (Session Info). */
+  sources?: Record<string, McpServerSource> | undefined;
 }
 
 async function readMcpJsonServers(
@@ -213,5 +216,5 @@ export async function resolveMcpServers(
       servers.push(toSpec(entry));
     }
   }
-  return { servers, skipped };
+  return { servers, skipped, sources: Object.fromEntries(merged.map((e) => [e.name, e.source])) };
 }

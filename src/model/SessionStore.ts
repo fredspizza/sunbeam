@@ -287,7 +287,10 @@ export class SessionStore {
   addSession(
     record: SessionRecord,
     info: Partial<
-      Pick<SessionLive, 'protocolVersion' | 'agentInfo' | 'capabilities' | 'agentInstructions'>
+      Pick<
+        SessionLive,
+        'protocolVersion' | 'agentInfo' | 'capabilities' | 'agentInstructions' | 'mcpSetup'
+      >
     > & {
       connected: boolean;
     },
@@ -307,6 +310,7 @@ export class SessionStore {
     node.agentInfo = info.agentInfo ?? node.agentInfo;
     node.capabilities = info.capabilities ?? node.capabilities;
     node.agentInstructions = info.agentInstructions ?? node.agentInstructions;
+    node.mcpSetup = info.mcpSetup ?? node.mcpSetup;
     node.connected = info.connected;
     this.nodes.set(record.id, node);
     this.recompute(record.id);
