@@ -67,6 +67,15 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-17 — MCP server scopes, default set, Default/Custom selection (overview §5, §6.6, settings; #159)
+
+- Scope (user decisions on #159, 2026-12-16/17): three scopes (user, workspace, managed); managed servers in
+  `globalState`; any scope can be in or out of the default set (flag on the settings entry); presets and sessions use
+  Default or a Custom list of names; `.mcp.json` and per-harness servers stay outside the selection.
+- Overview: `startMcpServers` on `SessionRecord` (§5), the MCP servers section of the Manage Presets editor (§6.6),
+  the preset's `mcpServers` and the `default` field of `sunbeam.mcpServers` (settings), and a new "MCP server scopes
+  and selection" bullet.
+
 ### 2026-12-17 — Unavailable quota pools hidden (overview §6.2a; #278)
 
 - §6.2a: a pool whose state is `unavailable` (or not in the schema) is no longer shown, in the view or the status
@@ -782,6 +791,50 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #159 — MCP servers: managed scope, default set, Default/Custom in presets and New Session (PR A) 🚧
+
+Branch: `feature/159-mcp-servers` off `main`. #159 is split into stacked PRs: **A** (this one) the server model and
+the Default/Custom selection in Manage Presets and New Session; **B** the Manage MCP Servers tab (Add Custom Server…,
+Edit, default-set toggle, Remove, Session Info list); **C** MCP marketplaces. Decisions are on #159 (2026-12-17).
+
+- **Managed servers** (`src/mcp/ManagedMcpServers.ts`): `globalState` key `sunbeam.managedMcpServers`, the
+  `sunbeam.mcpServers` entry shape plus `default`. `set` refuses invalid entries, the name `sunbeam` and secret-looking
+  literals (the #158 checks: `mapProblems`, `argsProblems`, `textProblems`); `setDefault`, `remove`, `onDidChange`.
+  Nothing adds them from the UI yet (PR B); tests use the store directly.
+- **Default set:** a `default` field on every entry (absent or `true` = in; anything else is warned about and counts
+  as in), so existing settings stay in. `parseMcpServers` carries it as `inDefault`; it is never sent to the agent.
+- **Precedence:** `layerManagedServers` puts managed over the user/workspace layering (`layerMcpServerSettings`), each
+  as a whole entry. `selectMcpServers` then keeps the default set or the Custom names; `null` entries are kept (they
+  still remove a `.mcp.json` server). Resolution order: `.mcp.json` < selection < harness entries, as before.
+- **Missing names:** a Custom name no server has is reported as skipped ("no MCP server of this name is configured")
+  through the existing once-per-harness-and-server warning, unless `.mcp.json` or the harness supplies it.
+- **Presets:** `mcpServers` on a preset: `"default"`/absent = Default, an array of names = Custom (trimmed, no
+  duplicates; anything else is warned about and means Default). Only presets have it, not `startOptions`.
+  `presetToRaw` writes it, so Manage Presets and Save as Start Option save it; `set_start_preset` keeps it (it keeps
+  every key it is not given).
+- **Sessions:** `startSession`/`createSession` take `mcpServers` (`McpSelection`: `'default'` or names); undefined
+  means the preset's list, else Default. A Custom list is stored as `startMcpServers`; Default stores nothing, and
+  every setup asks for the default set as it is then. Reconnect, fresh start (#152), reset (#178) and New Session from
+  This One pass the record's choice explicitly, so a Default session stays Default even if its preset is Custom now.
+- **UI:** one picker (`src/chat/webview/mcpServerPicker.ts`) for both webviews: Default / Custom radios, a checkbox
+  per server with its scope, transport and "not in the default set", names no server has at the end, and Reset.
+  Choosing Custom starts from the default set as it is now. Manage Presets: a new "MCP servers" section; Reset checks
+  the current default set. New Session: an "MCP servers" row after the preset's values; the model keeps an override
+  only when it differs from the preset's value (so Reset, which posts the preset's value, clears it). Both follow
+  `McpServerSettings.onDidChangeChoices` (settings or managed servers changed).
+- **#158 tools:** `list_mcp_servers` adds a read-only `managed` section and `inDefaultSet` per server;
+  `set_mcp_server` keeps `default: false` when it changes a server and notes a managed server of the same name in
+  the confirmation. Writing the managed scope from the tools is #279.
+- **Tests:** unit `mcpServers.test.ts` (default field, managed precedence, Default/Custom selection, resolution with
+  all layers, sessions storing and re-sending the selection over a reconnect with the mock agent),
+  `managedMcpServers.test.ts` (store, secret refusals, preset parsing, record parsing), `configMcp.test.ts` (managed
+  listing, default flag kept), `newSessionForm.test.ts` (preset value, override, Reset, preset change, Save as Start
+  Option, New Session from This One), `presetSettings.test.ts`; integration `presetManager.test.ts` (Custom list saved
+  as names, Reset to the current default set, managed server not in settings, New Session override stored on the
+  record while the preset stays).
+- **Not in PR A:** Manage MCP Servers tab and its entry points, scope choice on Add/Install (Managed by default),
+  Session Info's active server list, marketplaces, and the `AGENTS.md` / overview allowed-webview update (PR B).
 
 ## #278 — Quota panel: hide unavailable pools ✅
 
