@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
+import { OPEN_PROMPT_TABS_KEY, PROMPT_EDITOR_VIEW_TYPE } from '../../src/chat/promptEditor';
+import { matchesWebviewType } from '../../src/chat/serializedTabs';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
 import { mockLaunch } from '../support/mockAgent';
@@ -215,6 +217,66 @@ suite('Prompt editor panel (integration, #97)', function () {
     editorPanel()!.dispose();
     await closed();
     await waitFor(() => chat()?.input === 'kept in composer', 10_000, 'composer has the original');
+  });
+
+  test('openEditor() replaces an un-deserialized tab in its editor group, and duplicate restore() reveals the live tab (#281)', async () => {
+    const promptTabsIn = (column: vscode.ViewColumn) =>
+      vscode.window.tabGroups.all
+        .filter((g) => g.viewColumn === column)
+        .flatMap((g) => g.tabs)
+        .filter(
+          (t) =>
+            t.input instanceof vscode.TabInputWebview &&
+            matchesWebviewType(t.input.viewType, PROMPT_EDITOR_VIEW_TYPE),
+        );
+
+    const stale = vscode.window.createWebviewPanel(
+      PROMPT_EDITOR_VIEW_TYPE,
+      'un-deserialized prompt',
+      { viewColumn: vscode.ViewColumn.Two, preserveFocus: true },
+      {},
+    );
+    let staleDisposed = false;
+    stale.onDidDispose(() => {
+      staleDisposed = true;
+    });
+    await waitFor(
+      () => promptTabsIn(vscode.ViewColumn.Two).length === 1,
+      5000,
+      'un-deserialized prompt tab in column two',
+    );
+    await api.workspaceState.update(OPEN_PROMPT_TABS_KEY, {
+      groups: [{ viewColumn: vscode.ViewColumn.Two, sessionIds: [sessionId] }],
+    });
+    api.promptEditors.rehydrateTabs();
+
+    await api.promptEditors.openEditor(sessionId, 'fresh text');
+    await waitFor(() => staleDisposed, 5000, 'un-deserialized prompt tab closed');
+    await waitFor(
+      () => editorPanel()?.viewColumn === vscode.ViewColumn.Two,
+      5000,
+      'live prompt editor opened in column two',
+    );
+    assert.equal(promptTabsIn(vscode.ViewColumn.Two).length, 1, 'no duplicate prompt editor tab');
+
+    // Fallback: duplicate restore() disposes the duplicate and reveals the live prompt editor.
+    api.chat.open(sessionId);
+    await waitFor(() => api.chat.activeChat() === sessionId, 5000, 'chat active');
+    const duplicate = vscode.window.createWebviewPanel(
+      PROMPT_EDITOR_VIEW_TYPE,
+      'duplicate prompt',
+      vscode.ViewColumn.One,
+      {},
+    );
+    let dupDisposed = false;
+    duplicate.onDidDispose(() => {
+      dupDisposed = true;
+    });
+    assert.equal(api.promptEditors.restore(duplicate, { sessionId }), false);
+    assert.equal(dupDisposed, true, 'duplicate prompt panel disposed');
+    await waitFor(() => editorPanel()?.active === true, 5000, 'live prompt editor revealed');
+    editorPanel()!.dispose();
+    await closed();
   });
 
   test('Send is disabled with the reason while disconnected; Edit is disabled', async () => {
