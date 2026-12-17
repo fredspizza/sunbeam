@@ -126,6 +126,39 @@ export function selectMcpServers(
   return { selected, missing };
 }
 
+/** #159: a user, workspace or managed server as Manage Presets and New Session offer it. */
+export interface McpServerChoice {
+  name: string;
+  scope: 'user' | 'workspace' | 'managed';
+  /** In the default set. */
+  inDefault: boolean;
+  transport: McpTransport;
+}
+
+/**
+ * #159: the servers a Default/Custom list chooses from, by name: managed replaces workspace, which replaces user (a
+ * `null` entry in workspace settings removes the user entry). Invalid entries are left out (the session setup reports
+ * them). Sorted by name.
+ */
+export function mcpServerChoices(
+  user: unknown,
+  workspace: unknown,
+  managed: unknown,
+): McpServerChoice[] {
+  const quiet = () => undefined;
+  const byName = new Map<string, McpServerChoice | null>();
+  const add = (raw: unknown, scope: McpServerChoice['scope']) => {
+    for (const [name, e] of parseMcpServers(raw, scope, 'settings', quiet))
+      byName.set(name, e && { name, scope, inDefault: e.inDefault, transport: e.transport });
+  };
+  add(user, 'user');
+  add(workspace, 'workspace');
+  add(managed, 'managed');
+  return [...byName.values()]
+    .filter((c): c is McpServerChoice => c !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The `default` field of an entry: a boolean, else (with a warning) in the default set. */
 function inDefault(value: Record<string, unknown>, at: string, warn: (m: string) => void): boolean {
   const raw = value['default'];

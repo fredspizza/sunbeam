@@ -8,6 +8,7 @@ import './chat.css';
 import './presetManager.css';
 import { type SettingField } from '../../views/newSession/webview/protocol';
 import { h, icon, untitledButtons } from './dom';
+import { defaultNames, mcpPicker, type McpPicker } from './mcpServerPicker';
 import {
   type PresetChoice,
   type PresetDraft,
@@ -203,6 +204,8 @@ interface OpenForm {
   orphanOf?: string | undefined;
   /** Settings the user picked (config id → value). */
   edited: Record<string, string>;
+  /** #159: the MCP Servers section. */
+  mcp: McpPicker;
   /** The fields shown, by config id → value; null while the harness has no probe result. */
   fields: Record<string, string> | null;
   /** Config ids the preset sets itself. */
@@ -398,6 +401,18 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
   });
   remote.checked = preset?.remoteControl ?? false;
   remote.disabled = readOnly;
+  // #159: Reset goes back to the default set as it is now.
+  const mcp = mcpPicker({
+    name: 'preset',
+    choices: state?.mcpServers ?? [],
+    value: preset?.mcpServers ?? null,
+    resetTo: () => defaultNames(state?.mcpServers ?? []),
+    resetTitle: 'Check the servers of the default set as it is now',
+    onChange: () => {
+      changed();
+    },
+    disabled: readOnly,
+  });
   const errorLine = h('div', { class: 'error-line', role: 'alert' });
   errorLine.hidden = true;
   const read = (): PresetForm => ({
@@ -410,6 +425,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
       rerunOnReconnect: r.querySelector<HTMLInputElement>('input[name="rerun"]')?.checked === true,
     })),
     remoteControl: remote.checked,
+    mcpServers: mcp.read(),
   });
   const save = button(
     'Save',
@@ -455,6 +471,15 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
       : null,
     section('General', field('Name', label), field('Description', description)),
     section('Settings', probe, settings),
+    section(
+      'MCP servers',
+      h(
+        'div',
+        { class: 'hint' },
+        'Default follows the default set as it is when each session starts; Custom keeps this list.',
+      ),
+      mcp.root,
+    ),
     section(
       'When a session starts',
       harness.remoteControl
@@ -515,6 +540,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     notice,
     lastHarness: harness,
     edited: {},
+    mcp,
     fields: null,
     setByPreset: new Set(),
     request: 0,
@@ -525,6 +551,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
       label.value = values.label;
       description.value = values.description;
       remote.checked = values.remoteControl;
+      mcp.set(values.mcpServers);
       commands.replaceChildren();
       for (const c of values.commands)
         commandRow(c.text, c.rerunOnReconnect, commands, remoteTexts.has(c.text), readOnly);
@@ -1306,6 +1333,8 @@ function applyState(next: PresetsState): void {
       return;
     }
   }
+  // #159: servers added or removed elsewhere: the open form's list follows (its choice stays).
+  form?.mcp.set(form.mcp.read(), next.mcpServers);
   render();
   // A probe finished meanwhile: the open form can now offer the settings.
   if (form?.fields === null && harnessOf(form.harness)?.probed) requestFields(form);
@@ -1392,6 +1421,12 @@ function handleTest(msg: Extract<PresetsHostMessage, { seq: number }>): void {
     case 'testDrag':
       testDrag(msg.from, msg.to, msg.after);
       break;
+    case 'testMcp':
+      form?.mcp.choose(msg.value);
+      break;
+    case 'testMcpReset':
+      form?.mcp.reset();
+      break;
   }
   post({ type: 'testAck', seq: msg.seq });
   scheduleReport();
@@ -1463,6 +1498,8 @@ window.addEventListener('message', (e: MessageEvent<PresetsHostMessage>) => {
     case 'testClick':
     case 'testInput':
     case 'testDrag':
+    case 'testMcp':
+    case 'testMcpReset':
       handleTest(msg);
       return;
   }

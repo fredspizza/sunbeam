@@ -84,3 +84,19 @@ suite('start presets in user settings (#222)', () => {
     );
   });
 });
+
+suite('presetToRaw: MCP servers (#159)', () => {
+  test('a Custom list is written; Default writes nothing', () => {
+    const spec = { configOptions: [], startupCommands: [] };
+    assert.deepEqual(presetToRaw('p', 'P', undefined, { ...spec, mcpServers: ['a', 'b'] }), {
+      id: 'p',
+      label: 'P',
+      mcpServers: ['a', 'b'],
+    });
+    assert.deepEqual(
+      presetToRaw('p', 'P', undefined, { ...spec, mcpServers: [] })['mcpServers'],
+      [],
+    );
+    assert.equal('mcpServers' in presetToRaw('p', 'P', undefined, spec), false);
+  });
+});

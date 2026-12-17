@@ -119,6 +119,8 @@ export interface SunbeamApi {
   ideActions: IdeActions;
   /** #212: harness probes (tests run them; automatic probing is off in test mode). */
   harnessProbes: HarnessProbes;
+  /** #159: managed MCP servers (kept in `globalState`). */
+  managedMcpServers: ManagedMcpServers;
   /** #71: `@browser` attachments and Share Browser Page with Session. */
   browserCommands: BrowserCommands;
   /** #71: which browser pages belong to which session. */
@@ -712,6 +714,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const presetManager = new PresetManager({
     registry,
     probes: harnessProbes,
+    mcpServers: mcpSettings,
     prompter: () => prompter,
     // Created below; only called from the panel, after activation.
     startSession: (harness, preset) => sessionsPanel.newSessionWithPreset(harness, preset),
@@ -765,6 +768,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     workspaceState: context.workspaceState,
     globalState,
     harnessProbes,
+    mcpServers: mcpSettings,
     extensionUri: context.extensionUri,
     testMode,
     temporary: { cancel: (id) => temps.cancel(id), delete: (id) => temps.delete(id) },
@@ -914,6 +918,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     worktrees,
     attention,
     harnessProbes,
+    managedMcpServers,
     workspaceState: context.workspaceState,
     log,
     errors,

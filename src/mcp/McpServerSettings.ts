@@ -10,7 +10,13 @@ import { isExecutableFile } from '../harness/localCli';
 import { type Logger } from '../util/logger';
 import { type ManagedMcpServers } from './ManagedMcpServers';
 import { describeApproval, McpJsonApprovals, type ApprovalStore } from './mcpJsonApprovals';
-import { layerMcpServerSettings, type McpSelection, type SkippedMcpServer } from './mcpServers';
+import {
+  layerMcpServerSettings,
+  mcpServerChoices,
+  type McpSelection,
+  type McpServerChoice,
+  type SkippedMcpServer,
+} from './mcpServers';
 import { resolveMcpServers, type ResolvedMcpServers } from './resolveMcpServers';
 
 const ALLOW = 'Allow';
@@ -86,6 +92,24 @@ export class McpServerSettings {
         approveMcpJson: (request) => this.approvals.approve(request),
       },
     );
+  }
+
+  /** #159: the user, workspace and managed servers a Default/Custom list chooses from. */
+  choices(): McpServerChoice[] {
+    const i = vscode.workspace.getConfiguration('sunbeam').inspect<unknown>('mcpServers');
+    return mcpServerChoices(i?.globalValue, i?.workspaceValue, this.managed.all());
+  }
+
+  /** #159: fires when the choices may have changed (settings or managed servers). */
+  onDidChangeChoices(listener: () => void): vscode.Disposable {
+    const settings = vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('sunbeam.mcpServers')) listener();
+    });
+    const managed = this.managed.onDidChange(listener);
+    return new vscode.Disposable(() => {
+      settings.dispose();
+      managed.dispose();
+    });
   }
 
   /** One warning per harness and server per window; the log has every occurrence. */

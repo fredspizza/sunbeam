@@ -12,6 +12,7 @@ import { searchEmptyItem, searchPickItems } from './sessionSearch';
 import { type WorktreeService } from '../git/WorktreeService';
 import { type HarnessRegistry, showLaunchError } from '../harness/HarnessRegistry';
 import { recordRemoteControl, storedRemoteControl } from '../harness/startOptions';
+import { type McpSelection } from '../mcp/mcpServers';
 import { type HarnessProbes } from '../model/harnessProbe';
 import { type KeyValueStore } from '../model/persistence';
 import {
@@ -34,7 +35,7 @@ import {
   type NewSessionPlan,
   RECENT_HARNESSES_KEY,
 } from './newSession/formModel';
-import { NewSessionForms } from './newSession/NewSessionForms';
+import { NewSessionForms, type NewSessionFormsDeps } from './newSession/NewSessionForms';
 import { pushRecent } from './newSessionPresentation';
 import {
   customGroups,
@@ -92,6 +93,8 @@ export interface SessionsPanelDeps {
   globalState: KeyValueStore;
   /** #212: what each harness offers (the New Session form's settings). */
   harnessProbes: HarnessProbes;
+  /** #159: the MCP servers New Session's MCP section chooses from. */
+  mcpServers?: NewSessionFormsDeps['mcpServers'];
   /** For the New Session form's webview (#32). */
   extensionUri: vscode.Uri;
   /** Integration tests: the New Session form reports what it renders. */
@@ -106,6 +109,11 @@ export interface SessionsPanelDeps {
  * #212: a session's settings as config id → value: what it was started with (persisted, so a session restored
  * disconnected after a reload still has them), overlaid with the live select and boolean values and legacy mode.
  */
+/** #159: a session's MCP selection as New Session shows it (null: Default). */
+function mcpPrefill(selection: McpSelection): string[] | null {
+  return selection === 'default' ? null : [...selection];
+}
+
 function currentSettings(session: SessionLive): { configId: string; value: string | boolean }[] {
   const values = new Map<string, string | boolean>();
   for (const o of recordStartConfig(session.record) ?? []) values.set(o.configId, o.value);
@@ -147,6 +155,7 @@ export class SessionsPanel implements vscode.Disposable {
       prompter: deps.prompter,
       log: deps.log,
       testMode: deps.testMode,
+      mcpServers: deps.mcpServers,
     });
     this.disposables.push(this.newSessionForms);
     this.provider = new SessionsTreeProvider(
@@ -765,6 +774,8 @@ export class SessionsPanel implements vscode.Disposable {
       folder: session.record.cwd,
       // #212: the form starts with the settings the session had.
       settings: currentSettings(session),
+      // #159: and its MCP servers (null: Default).
+      mcpServers: mcpPrefill(recordStartMcpServers(session.record)),
       replaces: { sessionId: session.id, title: sessionTitle(session) },
     });
   }
@@ -828,6 +839,7 @@ export class SessionsPanel implements vscode.Disposable {
             remoteControl: plan.remoteControl,
             title: plan.title,
             configOptions: plan.configOptions,
+            mcpServers: plan.mcpServers,
           }),
       );
       sessionId = session.id;

@@ -14,6 +14,7 @@ interface RawPreset {
   label?: string;
   description?: string;
   configOptions?: Record<string, unknown>;
+  mcpServers?: unknown;
 }
 
 /**
@@ -719,5 +720,80 @@ suite('Manage Presets (integration, #237)', function () {
     await until((x) => x.editing === 'mock-presets/+new' && x.dirty, 'kept again');
     click('button[data-action="discard"]');
     await until((x) => x.editing === '' && !x.dirty, 'discarded');
+  });
+  test('#159: MCP servers: a Custom list in the preset, Reset to the default set, New Session overrides it once', async () => {
+    const json = (v: unknown) => JSON.stringify(v);
+    await config().update(
+      'mcpServers',
+      {
+        github: { url: 'https://gh.test/mcp' },
+        docs: { url: 'https://docs.test/mcp', default: false },
+      },
+      vscode.ConfigurationTarget.Global,
+    );
+    await api.managedMcpServers.set('figma', { url: 'https://figma.test/mcp' });
+    let sessionId: string | undefined;
+    try {
+      await vscode.commands.executeCommand('sunbeam.managePresets');
+      await until((x) => x.rows.some((r) => r.key === 'mock-presets/rc'), 'panel open');
+      const r0 = await open('mock-presets/rc', false);
+      assert.equal(r0.values?.mcpServers, null, 'Default until chosen');
+      manager().test({ type: 'testMcp', value: ['docs', 'figma'] });
+      await until(
+        (x) => x.dirty && json(x.values?.mcpServers) === json(['docs', 'figma']),
+        'Custom',
+      );
+      manager().test({ type: 'testMcpReset' });
+      await until(
+        (x) => json(x.values?.mcpServers) === json(['figma', 'github']),
+        'Reset: the default set as it is now (user and managed; docs is opt-in)',
+      );
+      manager().test({ type: 'testMcp', value: ['docs'] });
+      await until((x) => json(x.values?.mcpServers) === json(['docs']), 'docs only');
+      click(`${E('mock-presets/rc')} button[data-action="save"]`);
+      await waitFor(
+        () =>
+          json(userPresets('mock-presets').find((p) => p.id === 'rc')?.mcpServers) ===
+          json(['docs']),
+        10_000,
+        'the Custom list written as names',
+      );
+      assert.equal(
+        json(
+          Object.keys(config().inspect<Record<string, unknown>>('mcpServers')?.globalValue ?? {}),
+        ),
+        json(['github', 'docs']),
+        'the managed server is never written to settings',
+      );
+
+      await until((x) => !x.dirty, 'saved');
+      click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+      const form = new FormDriver(api);
+      await form.until(
+        (x) => x.fields.preset.value === 'rc' && json(x.mcp) === json(['docs']) && !x.mcpOverridden,
+        "New Session starts with the preset's list",
+      );
+      const forms = api.sessionsPanel.newSessionForms;
+      forms.testMcp(null);
+      await form.until((x) => x.mcp === null && x.mcpOverridden, 'Default for this session');
+      forms.testMcpReset();
+      await form.until(
+        (x) => json(x.mcp) === json(['docs']) && !x.mcpOverridden,
+        "Reset: the preset's list again",
+      );
+      forms.testMcp(['github']);
+      await form.until((x) => json(x.mcp) === json(['github']) && x.mcpOverridden, 'override');
+      sessionId = await form.create();
+      assert.deepEqual(api.store.getSession(sessionId)?.record.startMcpServers, ['github']);
+      assert.equal(
+        json(userPresets('mock-presets').find((p) => p.id === 'rc')?.mcpServers),
+        json(['docs']),
+        'the preset is not changed',
+      );
+    } finally {
+      if (sessionId) await api.sessions.close(sessionId).catch(() => undefined);
+      await api.managedMcpServers.remove('figma');
+      await config().update('mcpServers', undefined, vscode.ConfigurationTarget.Global);
+    }
   });
 });

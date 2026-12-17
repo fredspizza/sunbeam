@@ -579,3 +579,38 @@ body.narrow .field,
 body.narrow .setting {
   grid-template-columns: 1fr;
 }
+
+/* #159: the MCP Servers section (shared picker). */
+.mcp-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-picker .option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.mcp-picker .option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-picker .option input {
+  margin: 2px 0 0;
+}
+
+.mcp-list {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 4px 24px;
+}
+
+.mcp-actions {
+  margin: 4px 0;
+}

@@ -19,6 +19,7 @@ import {
   type StartPreset,
   withRemoteControl,
 } from '../../harness/startOptions';
+import { type McpSelection } from '../../mcp/mcpServers';
 import { type HarnessProbeState } from '../../model/harnessProbe';
 import {
   DEFAULTS_PRESET,
@@ -36,6 +37,8 @@ import {
   type FieldName,
   type FieldView,
   type FormView,
+  type McpChoiceView,
+  type McpValue,
   type SettingsNote,
 } from './webview/protocol';
 
@@ -59,6 +62,8 @@ export interface NewSessionPlan {
   configOptions?: InitialConfigOption[] | undefined;
   /** #222: the Remote Control checkbox; undefined when the harness has no Remote Control command. */
   remoteControl?: boolean | undefined;
+  /** #159: the MCP servers: `'default'` or a Custom list of names (always explicit: the form shows the preset's). */
+  mcpServers: McpSelection;
   /** "New session from this one" (#33): the session the new one replaces. */
   replaces?: string | undefined;
 }
@@ -96,6 +101,8 @@ export interface FormContext {
   recentFolders: readonly string[];
   /** #237: the default preset and each harness's default preset (Manage Presets). */
   designations?: PresetDesignations | undefined;
+  /** #159: the user, workspace and managed MCP servers a Custom list chooses from. */
+  mcpServers?: readonly McpChoiceView[] | undefined;
 }
 
 /** Starting values: "New session from this one" (#33). */
@@ -110,6 +117,8 @@ export interface FormPrefill {
   settings?: readonly InitialConfigOption[] | undefined;
   /** #222: the replaced session's Remote Control checkbox; undefined: as the preset has it. */
   remoteControl?: boolean | undefined;
+  /** #159: the replaced session's MCP servers (null: Default); undefined: as the preset has it. */
+  mcpServers?: McpValue | undefined;
   /** #158: a title and first prompt proposed by an agent through the Sunbeam MCP server. */
   title?: string | undefined;
   prompt?: string | undefined;
@@ -162,6 +171,8 @@ export class NewSessionFormModel {
   private settings = new Map<string, string>();
   /** #222: the Remote Control checkbox as the user set it; undefined: as the defaults and preset have it. */
   private remoteControl: boolean | undefined;
+  /** #159: the MCP servers as the user set them (null: Default); undefined: as the preset has them. */
+  private mcp: McpValue | undefined;
   private repo: RepoInfo | undefined;
   /** Which folder `repo` belongs to (a lookup for an older folder is dropped). */
   private repoFolder: string | undefined;
@@ -209,6 +220,7 @@ export class NewSessionFormModel {
     if (fromPrefill) {
       for (const o of this.prefill?.settings ?? []) this.settings.set(o.configId, String(o.value));
       this.remoteControl = this.prefill?.remoteControl;
+      if (this.prefill?.mcpServers !== undefined) this.setMcp(this.prefill.mcpServers);
     }
     await this.folderChanged();
     this.deriveTitle();
@@ -301,6 +313,7 @@ export class NewSessionFormModel {
         this.preset = this.harnessDefault();
         this.settings.clear();
         this.remoteControl = undefined;
+        this.mcp = undefined;
         if (!this.branchEdited) {
           this.branch = this.defaultBranch();
           this.deriveLocation();
@@ -310,9 +323,10 @@ export class NewSessionFormModel {
         return;
       case 'preset':
         this.preset = value;
-        // The preset fills the settings (#212) and the Remote Control checkbox (#222) in again.
+        // The preset fills the settings (#212), the Remote Control checkbox (#222) and the MCP servers (#159) in again.
         this.settings.clear();
         this.remoteControl = undefined;
+        this.mcp = undefined;
         return;
       case 'remoteControl':
         this.remoteControl = value === 'true';
@@ -418,6 +432,7 @@ export class NewSessionFormModel {
         configOptions: pinnedOptions(input),
         ...(base?.meta ? { meta: base.meta } : {}),
         startupCommands,
+        ...(this.mcpValue() ? { mcpServers: this.mcpValue() ?? [] } : {}),
       },
     };
   }
@@ -431,8 +446,30 @@ export class NewSessionFormModel {
     this.preset = id;
     this.settings.clear();
     this.remoteControl = undefined;
+    this.mcp = undefined;
     if (this.harnessDef()?.remoteControlCommand && this.remoteControlOn() !== chosen)
       this.remoteControl = chosen;
+  }
+
+  /** #159: the MCP servers were added, removed or moved in or out of the default set. */
+  setMcpChoices(choices: readonly McpChoiceView[]): void {
+    this.context = { ...this.context, mcpServers: choices };
+  }
+
+  /** #159: the MCP section changed; the preset's own value again is no override. */
+  setMcp(value: McpValue): void {
+    this.mcp = sameMcp(value, this.presetMcp()) ? undefined : value === null ? null : [...value];
+  }
+
+  /** #159: the chosen preset's MCP servers (null: Default). */
+  private presetMcp(): McpValue {
+    const preset = this.harnessDef()?.startPresets?.find((p) => p.id === this.presetId());
+    return preset?.mcpServers ? [...preset.mcpServers] : null;
+  }
+
+  /** #159: the MCP servers the session starts with. */
+  private mcpValue(): McpValue {
+    return this.mcp !== undefined ? this.mcp : this.presetMcp();
   }
 
   /** #212: the settings input for the chosen harness, when its probe has data. */
@@ -596,6 +633,7 @@ export class NewSessionFormModel {
       presetId: this.presetId(),
       ...(input ? { configOptions: chosenOptions(input) } : {}),
       ...(harness?.remoteControlCommand ? { remoteControl: this.remoteControlOn() } : {}),
+      mcpServers: this.mcpValue() ?? 'default',
       replaces: this.prefill?.replaces?.sessionId,
     };
   }
@@ -625,6 +663,12 @@ export class NewSessionFormModel {
       ...(note ? { settingsNote: note } : {}),
       saveStartOption:
         'unavailable' in draft ? { enabled: false, reason: draft.unavailable } : { enabled: true },
+      mcp: {
+        choices: [...(this.context.mcpServers ?? [])],
+        value: this.mcpValue(),
+        presetValue: this.presetMcp(),
+        overridden: this.mcp !== undefined,
+      },
       fields: {
         harness: field('harness', {
           visible: true,
@@ -699,4 +743,10 @@ function remoteControlHint(command: string, harness: FormHarness): string {
   return harness.startDefaults && hasRemoteControl(harness.startDefaults, command)
     ? `${hint} The harness defaults run it; a saved start option cannot turn it off.`
     : hint;
+}
+
+/** #159: two MCP values are the same choice (a Custom list in any order). */
+function sameMcp(a: McpValue, b: McpValue): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
