@@ -583,6 +583,10 @@ export interface RenderedComposerButton {
 export interface RenderedFileCard {
   name: string;
   source: string;
+  /** What a `fileAction` message for the card carries (#189 review: tests send forged ones). */
+  itemId: string;
+  index: number;
+  ref: string;
   /** The flags shown (Missing, Outside session folders, …). */
   flags: string[];
   /** The `data-action` of each action button, e.g. `file-preview`. */

@@ -229,6 +229,48 @@ suite('File cards (#187)', () => {
     assert.equal(embedded.text, undefined);
   });
 
+  test('video review fixes (#189 review): MIME parameters, image types, written names, remote windows', () => {
+    // MIME parameters (browser recorders) and the `video/m4v` alias.
+    assert.equal(videoType('rec', 'video/webm; codecs=vp9'), 'video/webm');
+    assert.equal(videoType('rec', ' Video/MP4 ;codecs="avc1.42E01E"'), 'video/mp4');
+    const blob = (uri: string | undefined, mimeType: string) =>
+      fileSource({
+        type: 'resource',
+        resource: { ...(uri ? { uri } : {}), mimeType, blob: 'AAAA' },
+      })!;
+    assert.equal(blob(undefined, 'video/webm; codecs=vp9').name, 'resource.webm');
+    assert.equal(blob(undefined, 'video/m4v').name, 'resource.m4v');
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: facts({}) };
+    assert.equal(fileCard(ctx, blob(undefined, 'video/quicktime; foo=bar'), 0).defaultApp, true);
+
+    // An image MIME type rules out video also when it is not shown inline, and also by the file's own path.
+    const avif = fileCard(
+      ctx,
+      fileSource({
+        type: 'resource_link',
+        uri: 'file:///repo/out/run.mov',
+        name: 'run',
+        mimeType: 'image/avif',
+      })!,
+      0,
+    );
+    assert.equal(avif.icon, 'file-media');
+    assert.equal(avif.defaultApp, undefined);
+
+    // Embedded: decided by the name the file is written under (`.mov` is written as `mov`).
+    const dotted = blob('mem://rec/.mov', 'video/quicktime');
+    assert.equal(fileCard(ctx, dotted, 0).defaultApp, undefined);
+
+    // Remote windows: the file is on the remote host, so the system's app cannot open it.
+    const mov = fileSource({
+      type: 'resource_link',
+      uri: 'file:///repo/run.mov',
+      name: 'run.mov',
+    })!;
+    assert.equal(fileCard(ctx, mov, 0).defaultApp, true);
+    assert.equal(fileCard({ ...ctx, remote: true }, mov, 0).defaultApp, undefined);
+  });
+
   test('cards: outside the folders, missing, too large, and thumbnails only inside within the limit', () => {
     const ctx = (f: FileFacts) => ({ roots: ['/repo'], limitBytes: 1000, facts: f });
     const inside = fileSource({

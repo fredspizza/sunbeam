@@ -113,6 +113,8 @@ export interface ChatContext {
   fileFacts?: FileFacts | undefined;
   /** `sunbeam.chat.inlineContentLimit` in MB (#187). */
   inlineLimitMb?: number | undefined;
+  /** A remote window (`vscode.env.remoteName`, #189 review): no Open in Default App. */
+  remote?: boolean | undefined;
 }
 
 /** See `ChatContext.fileExists`; `roots` are the session's absolute roots (for the symlink check). */
@@ -219,6 +221,7 @@ function cardOf(
       images: ctx.images,
       facts: ctx.fileFacts,
       ...(budget ? { preview: true, budget } : {}),
+      ...(ctx.remote ? { remote: true } : {}),
     },
     source,
     index,

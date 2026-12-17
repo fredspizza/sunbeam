@@ -187,6 +187,9 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       class: `file-card${card.missing || card.unavailable ? ' file-card-gone' : ''}`,
       'data-file-source': card.source,
       'data-file-name': card.name,
+      'data-item-id': itemId,
+      'data-file-index': String(card.index),
+      'data-file-ref': card.ref,
     },
     h(
       'div',

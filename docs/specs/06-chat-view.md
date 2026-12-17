@@ -209,7 +209,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     local file or embedded: a card only (video icon, its type also when only the extension tells it), no player in
     the chat. Preview and Open play it in VS Code's built-in video preview (embedded video through the temporary copy,
     named with its type's extension when it has none). `.mov` and `.m4v`, which that preview does not play, also offer
-    Open in Default App (the system's player), only for a file whose resolved path has one of those extensions.
+    Open in Default App (the system's player): only when both the path and its resolved target have one of those
+    extensions, handing the system the resolved path, and never in remote windows. A local video only its MIME type
+    tells opens in the video preview by its editor id (`vscode.openWith`).
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI. So are network locations (#209): a `file:` URI naming a host other than `localhost`, and UNC or
     `//`-prefixed paths (also once converted); they are never stat-ed or read.

@@ -2095,6 +2095,9 @@ function reportRendered(): void {
     fileCards: [...list.querySelectorAll<HTMLElement>('.file-card')].map((card) => ({
       name: card.querySelector('.file-card-name')?.textContent ?? '',
       source: card.dataset['fileSource'] ?? '',
+      itemId: card.dataset['itemId'] ?? '',
+      index: Number(card.dataset['fileIndex']),
+      ref: card.dataset['fileRef'] ?? '',
       flags: [...card.querySelectorAll('.file-card-flag')].map((f) => f.textContent.trim()),
       actions: [...card.querySelectorAll<HTMLElement>('.file-card-actions button')].map(
         (b) => b.dataset['action'] ?? '',
