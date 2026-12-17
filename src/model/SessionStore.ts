@@ -987,16 +987,24 @@ export class SessionStore {
         return;
       }
       case 'SessionMessage': {
-        const existing = e.chunk
-          ? node.transcript
-              .slice(-MERGE_WINDOW)
-              .find(
-                (t): t is Extract<TranscriptItem, { kind: 'sessionMessage' }> =>
-                  t.kind === 'sessionMessage' && t.messageId === e.messageId,
-              )
-          : undefined;
-        if (existing) existing.text += e.text;
-        else {
+        // Merged by message id (#278 review): ACP may send the sender and recipient after the text, as a chunk or a
+        // full message without content. A chunk adds its text; a full message with text replaces it; either fills in
+        // the sender and recipient. A full message without an id is always new.
+        const existing =
+          e.chunk || e.messageId
+            ? node.transcript
+                .slice(-MERGE_WINDOW)
+                .find(
+                  (t): t is Extract<TranscriptItem, { kind: 'sessionMessage' }> =>
+                    t.kind === 'sessionMessage' && t.messageId === e.messageId,
+                )
+            : undefined;
+        if (existing) {
+          if (e.chunk) existing.text += e.text;
+          else if (e.text) existing.text = e.text;
+          if (e.senderSessionId) existing.senderSessionId = e.senderSessionId;
+          if (e.recipientSessionId) existing.recipientSessionId = e.recipientSessionId;
+        } else {
           this.pushTranscript(node, {
             kind: 'sessionMessage',
             messageId: e.messageId,
