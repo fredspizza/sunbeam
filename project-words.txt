@@ -49,6 +49,7 @@ longhands
 lowsrc
 markdownlint
 mathml
+mcpb
 mfrac
 modelcontextprotocol
 netrc
@@ -65,6 +66,8 @@ pbtxt
 pgpass
 pipenv
 prec
+PYPI
+pypi
 pypirc
 quicktime
 qwen
@@ -75,6 +78,7 @@ scriptable
 sess
 Seti
 soliscode
+streamable
 sunbeam
 svgfont
 svgicons
