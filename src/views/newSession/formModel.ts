@@ -667,7 +667,8 @@ export class NewSessionFormModel {
         choices: [...(this.context.mcpServers ?? [])],
         value: this.mcpValue(),
         presetValue: this.presetMcp(),
-        overridden: this.mcp !== undefined,
+        // Compared again each time: the preset may have been edited to match (#159 review).
+        overridden: !sameMcp(this.mcpValue(), this.presetMcp()),
       },
       fields: {
         harness: field('harness', {

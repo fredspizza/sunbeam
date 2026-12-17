@@ -35,6 +35,11 @@ export interface McpPickerOptions {
   resetTitle: string;
   onChange(value: McpValue): void;
   disabled?: boolean | undefined;
+  /**
+   * Reset only while Custom is chosen (Manage Presets: Reset restores the default set as a Custom list, so pressing
+   * it on a Default preset would turn it into Custom; review finding on #159).
+   */
+  resetOnlyCustom?: boolean | undefined;
 }
 
 export function defaultNames(choices: readonly McpChoiceView[]): string[] {
@@ -112,6 +117,7 @@ export function mcpPicker(o: McpPickerOptions): McpPicker {
     const box = h('input', { type: 'checkbox', 'data-mcp-server': name, 'aria-label': name });
     box.checked = checked;
     box.disabled = disabled;
+    boxes.set(name, box);
     box.addEventListener('change', () => {
       const names = new Set(value ?? []);
       if (box.checked) names.add(name);
@@ -149,6 +155,10 @@ export function mcpPicker(o: McpPickerOptions): McpPicker {
     );
   }
 
+  /** The rows shown and what they were built from; rebuilt only when that changes, so focus stays (#159 review). */
+  let rowsKey: string | undefined;
+  let boxes = new Map<string, HTMLInputElement>();
+
   function render(): void {
     const names = defaultNames(choices);
     defaultHint.textContent = names.length
@@ -156,20 +166,34 @@ export function mcpPicker(o: McpPickerOptions): McpPicker {
       : 'The default set when the session starts (now empty).';
     def.input.checked = value === null;
     custom.input.checked = value !== null;
-    def.input.disabled = custom.input.disabled = reset.disabled = disabled;
+    def.input.disabled = custom.input.disabled = disabled;
+    reset.disabled = disabled || (value === null && !!o.resetOnlyCustom);
     list.hidden = value === null;
     if (value === null) {
       list.replaceChildren();
+      rowsKey = undefined;
+      boxes = new Map();
       return;
     }
     const chosen = new Set(value);
     const missing = value.filter((n) => !choices.some((c) => c.name === n));
-    list.replaceChildren(
+    const key = JSON.stringify([choices, missing]);
+    if (key === rowsKey) {
+      for (const [name, box] of boxes) {
+        box.checked = chosen.has(name);
+        box.disabled = disabled;
+      }
+      return;
+    }
+    rowsKey = key;
+    boxes = new Map();
+    const rows = [
       ...choices.map((c) => row(c.name, c, chosen.has(c.name))),
       ...missing.map((n) => row(n, undefined, true)),
-      ...(choices.length || missing.length
-        ? []
-        : [h('div', { class: 'hint' }, 'No MCP servers are configured.')]),
+    ];
+    list.replaceChildren(
+      ...rows,
+      ...(rows.length ? [] : [h('div', { class: 'hint' }, 'No MCP servers are configured.')]),
     );
   }
 

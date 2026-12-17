@@ -62,6 +62,35 @@ suite('Managed MCP servers (#159)', () => {
     assert.deepEqual(Object.keys(managed.all()), ['ok']);
   });
 
+  test('only parsed fields are stored, so no unchecked field holds a secret (review finding)', async () => {
+    const managed = new ManagedMcpServers(memento().store);
+    await managed.set(' h ', {
+      url: 'https://h',
+      env: { API_KEY: 'plain' },
+      extra: 'x',
+      default: false,
+    });
+    await managed.set('s', { command: 'srv', headers: { Authorization: 'Bearer abc' } });
+    assert.deepEqual(managed.all(), {
+      h: { type: 'http', url: 'https://h', headers: {}, default: false },
+      s: { type: 'stdio', command: 'srv', args: [], env: {} },
+    });
+  });
+
+  test('names are trimmed; built-in object keys are not servers; changes are serialized', async () => {
+    const managed = new ManagedMcpServers(memento().store);
+    await managed.set('a', { command: 'a' });
+    assert.equal(await managed.setDefault('__proto__', false), false);
+    assert.equal(await managed.remove('toString'), false);
+    assert.equal(await managed.setDefault(' a ', false), true);
+    await Promise.all([
+      managed.set('b', { command: 'b' }),
+      managed.set('c', { command: 'c' }),
+      managed.remove(' a '),
+    ]);
+    assert.deepEqual(Object.keys(managed.all()).sort(), ['b', 'c']);
+  });
+
   test('invalid entries and the reserved name are refused', () => {
     assert.match(managedServerProblems('x', { args: [] }).join(), /needs a "command"/);
     assert.match(managedServerProblems('sunbeam', { command: 'x' }).join(), /reserved/);

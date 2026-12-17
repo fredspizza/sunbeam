@@ -222,8 +222,9 @@ let form: OpenForm | undefined;
 let requests = 0;
 
 function snapshot(f: OpenForm): string {
-  const { settings: _settings, ...rest } = f.read();
-  return JSON.stringify(rest);
+  const { settings: _settings, mcpServers, ...rest } = f.read();
+  // The picker reports names in its own order: the same servers in another order are no change (#159 review).
+  return JSON.stringify({ ...rest, mcpServers: mcpServers && [...mcpServers].sort() });
 }
 
 function isDirty(f: OpenForm | undefined = form): boolean {
@@ -408,6 +409,7 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     value: preset?.mcpServers ?? null,
     resetTo: () => defaultNames(state?.mcpServers ?? []),
     resetTitle: 'Check the servers of the default set as it is now',
+    resetOnlyCustom: true,
     onChange: () => {
       changed();
     },

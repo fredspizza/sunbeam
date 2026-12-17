@@ -4,6 +4,7 @@ import { type SessionRecord } from '../../src/model/types';
 import { LEGACY_MODE_OPTION_ID } from '../../src/model/config';
 import { type HarnessProbeResult, type HarnessProbeState } from '../../src/model/harnessProbe';
 import { type RepoInfo } from '../../src/git/WorktreeService';
+import { describeStartOptions } from '../../src/views/newSessionPresentation';
 import {
   type FormContext,
   type FormLookups,
@@ -709,6 +710,33 @@ suite('New Session: MCP servers (#159)', () => {
     assert.equal(m.view().mcp.overridden, true);
     m.setMcp(['figma']);
     assert.equal(m.view().mcp.overridden, false);
+  });
+
+  test('no override once the preset is edited to match the chosen list (review finding)', async () => {
+    const m = await mcpModel();
+    await m.change('preset', 'front');
+    m.setMcp(['github']);
+    assert.equal(m.view().mcp.overridden, true);
+    await m.setHarnesses(
+      mcpContext.harnesses.map((h) =>
+        h.id === 'claude'
+          ? {
+              ...h,
+              startPresets: h.startPresets?.map((p) =>
+                p.id === 'front' ? { ...p, mcpServers: ['github'] } : p,
+              ),
+            }
+          : h,
+      ),
+    );
+    assert.equal(m.view().mcp.overridden, false);
+  });
+
+  test('the start option summary names a Custom MCP list (review finding)', () => {
+    const base = { configOptions: [], startupCommands: [] };
+    assert.equal(describeStartOptions({ ...base, mcpServers: ['a', 'b'] }), 'MCP servers: a, b');
+    assert.equal(describeStartOptions({ ...base, mcpServers: [] }), 'MCP servers: none');
+    assert.equal(describeStartOptions(base), '');
   });
 
   test('Save as Start Option keeps the Custom list; "new session from this one" starts with the old one', async () => {

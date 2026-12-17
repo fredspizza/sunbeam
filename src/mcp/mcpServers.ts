@@ -70,11 +70,6 @@ function stringMap(
 }
 
 /**
- * Parses one `mcpServers` object (`{name: {type?, command, args, env} | {type, url, headers} | null}`), the shape
- * of `.mcp.json`, `sunbeam.mcpServers` and `sunbeam.harnesses[].mcpServers`. `type` defaults to `stdio` with a
- * `command`, `http` with a `url`. Invalid entries are warned about and left out.
- */
-/**
  * `sunbeam.mcpServers` from the user and workspace scopes, by name: a workspace entry replaces the user entry of the
  * same name as a whole. VS Code's own merge (`getConfiguration().get`) is deep, so a workspace entry would inherit the
  * user entry's `args`, `env` or `headers` it does not set, and launch with values nobody saw together (review
@@ -136,9 +131,11 @@ export interface McpServerChoice {
 }
 
 /**
- * #159: the servers a Default/Custom list chooses from, by name: managed replaces workspace, which replaces user (a
- * `null` entry in workspace settings removes the user entry). Invalid entries are left out (the session setup reports
- * them). Sorted by name.
+ * #159: the servers a Default/Custom list chooses from, by name, layered exactly as session setup layers them
+ * (`layerMcpServerSettings`, then `layerManagedServers`): managed replaces workspace, which replaces user. So a `null`
+ * or invalid workspace entry hides the user entry of that name, and a workspace value that is not an object hides all
+ * user entries, as it does when a session starts. Invalid entries are left out (session setup reports them). Sorted by
+ * name.
  */
 export function mcpServerChoices(
   user: unknown,
@@ -146,17 +143,27 @@ export function mcpServerChoices(
   managed: unknown,
 ): McpServerChoice[] {
   const quiet = () => undefined;
-  const byName = new Map<string, McpServerChoice | null>();
-  const add = (raw: unknown, scope: McpServerChoice['scope']) => {
-    for (const [name, e] of parseMcpServers(raw, scope, 'settings', quiet))
-      byName.set(name, e && { name, scope, inDefault: e.inDefault, transport: e.transport });
-  };
-  add(user, 'user');
-  add(workspace, 'workspace');
-  add(managed, 'managed');
-  return [...byName.values()]
-    .filter((c): c is McpServerChoice => c !== null)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const fromWorkspace = new Set(
+    isRecord(workspace) ? Object.keys(workspace).map((k) => k.trim()) : [],
+  );
+  const settings = parseMcpServers(
+    layerMcpServerSettings(user, workspace),
+    'settings',
+    'settings',
+    quiet,
+  );
+  const servers = layerManagedServers(
+    settings,
+    parseMcpServers(managed, 'managed', 'managed', quiet),
+  );
+  const choices: McpServerChoice[] = [];
+  for (const [name, e] of servers) {
+    if (!e) continue;
+    const scope =
+      e.source === 'managed' ? 'managed' : fromWorkspace.has(name) ? 'workspace' : 'user';
+    choices.push({ name, scope, inDefault: e.inDefault, transport: e.transport });
+  }
+  return choices.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The `default` field of an entry: a boolean, else (with a warning) in the default set. */
@@ -167,6 +174,11 @@ function inDefault(value: Record<string, unknown>, at: string, warn: (m: string)
   return true;
 }
 
+/**
+ * Parses one `mcpServers` object (`{name: {type?, command, args, env} | {type, url, headers} | null}`), the shape
+ * of `.mcp.json`, `sunbeam.mcpServers` and `sunbeam.harnesses[].mcpServers`. `type` defaults to `stdio` with a
+ * `command`, `http` with a `url`. Invalid entries are warned about and left out.
+ */
 export function parseMcpServers(
   raw: unknown,
   at: string,

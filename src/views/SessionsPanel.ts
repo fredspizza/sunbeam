@@ -105,15 +105,15 @@ export interface SessionsPanelDeps {
   delegates?: { cancel(id: string): Promise<void> } | undefined;
 }
 
-/**
- * #212: a session's settings as config id → value: what it was started with (persisted, so a session restored
- * disconnected after a reload still has them), overlaid with the live select and boolean values and legacy mode.
- */
 /** #159: a session's MCP selection as New Session shows it (null: Default). */
 function mcpPrefill(selection: McpSelection): string[] | null {
   return selection === 'default' ? null : [...selection];
 }
 
+/**
+ * #212: a session's settings as config id → value: what it was started with (persisted, so a session restored
+ * disconnected after a reload still has them), overlaid with the live select and boolean values and legacy mode.
+ */
 function currentSettings(session: SessionLive): { configId: string; value: string | boolean }[] {
   const values = new Map<string, string | boolean>();
   for (const o of recordStartConfig(session.record) ?? []) values.set(o.configId, o.value);

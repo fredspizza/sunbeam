@@ -14,6 +14,7 @@ import {
   filterBySupport,
   layerManagedServers,
   layerMcpServerSettings,
+  mcpServerChoices,
   mergeMcpServers,
   parseMcpServers,
   passesMcpJson,
@@ -786,6 +787,23 @@ suite('MCP servers (#159): scopes, default set and Custom lists', () => {
       layerMcpServerSettings({ a: { command: 'user' } }, { a: { command: 'ws' } }),
     ).get('a');
     assert.equal(b?.transport === 'stdio' && b.command, 'ws');
+  });
+
+  test('choices are layered as session setup layers them (review finding)', () => {
+    const names = (u: unknown, w: unknown, m: unknown = {}) =>
+      mcpServerChoices(u, w, m).map((c) => `${c.name}:${c.scope}`);
+    // An invalid workspace entry hides the user entry of that name, as on session start.
+    assert.deepEqual(names({ a: { command: 'a' }, b: { command: 'b' } }, { a: { args: [] } }), [
+      'b:user',
+    ]);
+    // A workspace value that is not an object hides every user entry.
+    assert.deepEqual(names({ a: { command: 'a' } }, 'oops'), []);
+    assert.deepEqual(
+      names({ a: { command: 'a' } }, { w: { url: 'https://w' } }, { a: { url: 'https://m' } }),
+      ['a:managed', 'w:workspace'],
+    );
+    // An invalid managed entry leaves the settings entry in place.
+    assert.deepEqual(names({ a: { command: 'a' } }, undefined, { a: { args: [] } }), ['a:user']);
   });
 
   test('Default: servers in the default set (any scope); null entries kept', () => {

@@ -86,11 +86,13 @@ function describeServer(e: McpServerEntry): string[] {
 }
 
 /** What `list_mcp_servers` shows for an entry: names only for env and headers, secret text redacted. */
+/** `inDefaultSet` is left out for harness servers: they apply to every session of their harness. */
 function serverSummary(e: McpServerEntry) {
+  const inDefaultSet = e.source === 'harness' ? {} : { inDefaultSet: e.inDefault };
   return e.transport === 'stdio'
     ? {
         name: e.name,
-        inDefaultSet: e.inDefault,
+        ...inDefaultSet,
         type: e.transport,
         command: shownArgs([e.command])[0],
         args: shownArgs([e.command, ...e.args]).slice(1),
@@ -98,7 +100,7 @@ function serverSummary(e: McpServerEntry) {
       }
     : {
         name: e.name,
-        inDefaultSet: e.inDefault,
+        ...inDefaultSet,
         type: e.transport,
         url: shownValue('url', e.url),
         headerNames: Object.keys(e.headers),
@@ -229,7 +231,10 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
    */
   const otherScopeNote = (name: string, scope: SettingsScope, removing: boolean): string[] => [
     ...settingsScopeNote(name, scope, removing),
-    ...(isRecord(port.managedServers()) && name in (port.managedServers() as Raw)
+    // The parsed map: only a valid managed entry of that name replaces this one (never `Object.prototype` keys).
+    ...(parseMcpServers(port.managedServers(), 'managed', 'managed', () => undefined).get(
+      name.trim(),
+    )
       ? [
           '',
           `Note: the managed server "${name}" replaces this entry as a whole wherever it is used.`,
