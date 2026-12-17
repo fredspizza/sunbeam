@@ -69,7 +69,9 @@ suite('Manage MCP Servers (integration, #159)', function () {
   });
 
   suiteTeardown(async () => {
-    manager().dispose();
+    // Close the panel only: dispose() would also drop the shared manager's listeners for later suites.
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await waitFor(() => !manager().isOpen(), 5_000, 'panel closed');
     await reset();
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });

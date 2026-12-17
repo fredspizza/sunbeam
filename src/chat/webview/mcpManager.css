@@ -22,3 +22,79 @@
 .banner[hidden] {
   display: none;
 }
+
+/* Discover and Marketplaces (#159 PR C). */
+
+details.section > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+details.section > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.section > summary::before {
+  content: '▸';
+  width: 1em;
+}
+
+details.section[open] > summary::before {
+  content: '▾';
+}
+
+details.section > :not(summary) {
+  margin-top: 6px;
+}
+
+.search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.search-row .field-input {
+  flex: 1;
+}
+
+.result-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.registry-server .mono,
+.registry-detail .mono {
+  overflow-wrap: anywhere;
+}
+
+.registry-detail h3 {
+  margin: 8px 0 4px;
+  font-size: 1em;
+}
+
+.install-option {
+  padding: 4px 0;
+  border-top: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.registry-detail .readme {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  background: var(--vscode-textCodeBlock-background);
+}
+
+.install-notes {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-left: 3px solid var(--vscode-textLink-foreground);
+}
+
+.install-notes ul {
+  margin: 4px 0;
+  padding-left: 20px;
+}

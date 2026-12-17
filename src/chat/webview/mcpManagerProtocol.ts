@@ -67,8 +67,73 @@ interface McpHarnessView {
   servers: McpReadOnlyRow[];
 }
 
+/** An MCP marketplace (an MCP Registry API; #159 PR C). */
+export interface McpMarketplaceView {
+  /** The registry URL (no trailing slash); also its id. */
+  id: string;
+  label: string;
+  /** `github` / `official` for the built-in ones (they can be turned off, never removed). */
+  builtin?: 'github' | 'official' | undefined;
+  enabled: boolean;
+  /** Set in the workspace settings ("from this workspace"). */
+  fromWorkspace: boolean;
+  /** Can be changed here (a workspace entry needs a trusted workspace). */
+  canChange: boolean;
+}
+
+/** A registry server in the search results. */
+interface McpRegistrySummary {
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  publisher: string;
+  status: string;
+}
+
+/** A variable an install option needs. */
+export interface McpRegistryVariableView {
+  name: string;
+  description: string;
+  secret: boolean;
+  required: boolean;
+  /** What the install writes (a default or `${env:NAME}`); undefined: left out. */
+  written?: string | undefined;
+}
+
+interface McpInstallOptionView {
+  kind: string;
+  label: string;
+  installable: boolean;
+  unsupported?: string | undefined;
+  variables: McpRegistryVariableView[];
+}
+
+/** A registry server's details. */
+export interface McpRegistryDetail extends McpRegistrySummary {
+  /** Identifies this detail: Install names it, so it installs what was shown. */
+  snapshot: number;
+  marketplace: string;
+  marketplaceLabel: string;
+  websiteUrl?: string | undefined;
+  repositoryUrl?: string | undefined;
+  license?: string | undefined;
+  readme?: string | undefined;
+  options: McpInstallOptionView[];
+}
+
+/** One marketplace's answer to a search. */
+export interface McpResultGroup {
+  id: string;
+  label: string;
+  servers: McpRegistrySummary[];
+  nextCursor?: string | undefined;
+  error?: string | undefined;
+}
+
 export interface McpManagerState {
   servers: McpServerRow[];
+  marketplaces: McpMarketplaceView[];
   mcpJson: McpJsonView[];
   harnesses: McpHarnessView[];
   /** Workspace servers can be added (a trusted workspace with a folder open). */
@@ -83,6 +148,18 @@ export type McpManagerHostMessage =
   | { type: 'error'; message: string; key?: string | undefined }
   /** The form `key` was saved: close it. */
   | { type: 'saved'; key: string }
+  /** Search results for `seq` (`append`: a Load More page of one marketplace). */
+  | { type: 'results'; seq: number; groups: McpResultGroup[]; append?: boolean | undefined }
+  | { type: 'detail'; detail: McpRegistryDetail }
+  /** Install: the Add form, prefilled from a registry entry; `notes` lists the variables to set. */
+  | {
+      type: 'prefill';
+      form: McpFormView;
+      source: string;
+      notes: McpRegistryVariableView[];
+    }
+  /** Open and show a section (`Sunbeam: Manage MCP Marketplaces`). */
+  | { type: 'focus'; section: 'marketplaces' | 'discover' }
   /** Test mode only. */
   | { type: 'testClick'; seq: number; selector: string }
   | { type: 'testInput'; seq: number; selector: string; value: string };
@@ -106,6 +183,17 @@ export type McpManagerWebviewMessage =
   | { type: 'setDefault'; scope: McpScopeView; name: string; inDefault: boolean }
   | { type: 'remove'; scope: McpScopeView; name: string }
   | { type: 'openSettingsJson'; scope: 'user' | 'workspace' }
+  /** Search the enabled marketplaces (`force`: not from the cache). */
+  | { type: 'search'; seq: number; query: string; force?: boolean | undefined }
+  | { type: 'loadMore'; seq: number; id: string; query: string; cursor: string }
+  | { type: 'detail'; id: string; name: string }
+  /** `option`: the index of the install option in the detail `snapshot` (stale snapshots are ignored). */
+  | { type: 'install'; snapshot: number; option: number }
+  | { type: 'setMarketplace'; id: string; enabled: boolean }
+  | { type: 'addMarketplace'; url: string }
+  | { type: 'removeMarketplace'; id: string }
+  /** A link of the detail shown (website, repository). */
+  | { type: 'openLink'; url: string }
   | { type: 'testAck'; seq: number }
   | ({ type: 'rendered' } & RenderedMcpManager);
 
@@ -125,6 +213,13 @@ export interface RenderedMcpManager {
   editing: string;
   /** Scopes the new-server form offers. */
   scopes: string[];
+  marketplaces: { id: string; enabled: boolean; fromWorkspace: boolean }[];
+  /** The search results shown, per marketplace. */
+  discover: { id: string; names: string[]; error: string; more: boolean }[];
+  /** The registry server whose details are shown; else empty. */
+  detail: string;
+  /** The variables listed in a prefilled Add form. */
+  installNotes: string[];
   error: string;
   /** Buttons without a hover tooltip; should be empty. */
   untitledButtons: string[];

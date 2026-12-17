@@ -874,6 +874,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     vscode.commands.registerCommand('sunbeam.manageMcpServers', () => {
       mcpManager.open();
     }),
+    vscode.commands.registerCommand('sunbeam.manageMcpMarketplaces', () => {
+      mcpManager.open('marketplaces');
+    }),
     vscode.commands.registerCommand('sunbeam.showProtocolLog', (sessionId?: unknown) =>
       manager?.showProtocolLog(typeof sessionId === 'string' ? sessionId : undefined),
     ),

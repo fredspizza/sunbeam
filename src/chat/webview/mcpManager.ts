@@ -13,7 +13,11 @@ import {
   type McpManagerHostMessage,
   type McpManagerState,
   type McpManagerWebviewMessage,
+  type McpMarketplaceView,
   type McpReadOnlyRow,
+  type McpRegistryDetail,
+  type McpRegistryVariableView,
+  type McpResultGroup,
   type McpScopeView,
   type McpServerRow,
   type RenderedMcpManager,
@@ -245,13 +249,63 @@ interface OpenForm {
   root: HTMLElement;
   errorLine: HTMLElement;
   scopes: McpScopeView[];
+  /** Install (#159 PR C): the variables the registry entry needs. */
+  notes: McpRegistryVariableView[];
 }
 let openForm: OpenForm | undefined;
 
-function buildForm(server: McpServerRow | undefined): OpenForm {
+/** A registry entry the Add form starts from (Install). */
+interface Prefill {
+  form: McpFormView;
+  source: string;
+  notes: McpRegistryVariableView[];
+}
+
+/** What an install needs from the user: the variables to set in the environment, and the ones left out. */
+function installNotes(prefill: Prefill): HTMLElement {
+  const toSet = prefill.notes.filter((v) => v.written?.includes('${env:'));
+  const required = prefill.notes.filter((v) => v.written === undefined && v.required);
+  const left = prefill.notes.filter((v) => v.written === undefined && !v.required);
+  const item = (v: McpRegistryVariableView) =>
+    h(
+      'li',
+      { 'data-variable': v.name },
+      h('code', {}, v.name),
+      [v.secret ? 'secret' : '', v.required ? 'required' : ''].filter(Boolean).length
+        ? ` (${[v.secret ? 'secret' : '', v.required ? 'required' : ''].filter(Boolean).join(', ')})`
+        : '',
+      v.description ? ` — ${v.description}` : '',
+    );
+  return h(
+    'div',
+    { class: 'install-notes' },
+    h('div', {}, `From ${prefill.source}. Check the fields, choose the scope and Save.`),
+    toSet.length
+      ? h(
+          'div',
+          {},
+          'Set these environment variables before a session starts (Sunbeam reads them as ${env:NAME}):',
+          h('ul', {}, ...toSet.map(item)),
+        )
+      : null,
+    required.length
+      ? h(
+          'div',
+          { 'data-required': '' },
+          'Required, add these to the arguments or fields yourself:',
+          h('ul', {}, ...required.map(item)),
+        )
+      : null,
+    left.length
+      ? h('div', { class: 'muted' }, 'Optional, not set:', h('ul', {}, ...left.map(item)))
+      : null,
+  );
+}
+
+function buildForm(server: McpServerRow | undefined, prefill?: Prefill): OpenForm {
   const creating = server === undefined;
   const key = creating ? CREATING : keyOf(server.scope, server.key);
-  const form = server?.form ?? EMPTY_FORM;
+  const form = server?.form ?? prefill?.form ?? EMPTY_FORM;
   const scopes: McpScopeView[] = creating
     ? ['managed', 'user', ...(state?.canWriteWorkspace ? (['workspace'] as const) : [])]
     : [server.scope];
@@ -334,6 +388,7 @@ function buildForm(server: McpServerRow | undefined): OpenForm {
   const root = h(
     'div',
     { class: 'edit-form', 'data-form': key },
+    prefill ? installNotes(prefill) : null,
     row(
       'Scope',
       scope,
@@ -384,13 +439,14 @@ function buildForm(server: McpServerRow | undefined): OpenForm {
       ),
     ),
   );
-  return { key, server, root, errorLine, scopes };
+  return { key, server, root, errorLine, scopes, notes: prefill?.notes ?? [] };
 }
 
-function openEditor(server: McpServerRow | undefined): void {
+function openEditor(server: McpServerRow | undefined, prefill?: Prefill): void {
   closeForm();
-  openForm = buildForm(server);
+  openForm = buildForm(server, prefill);
   render();
+  if (prefill) openForm.root.scrollIntoView({ block: 'nearest' });
   openForm.root
     .querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')
     ?.focus();
@@ -416,6 +472,275 @@ const problemsBanner = h('div', { class: 'banner' });
 const serverList = h('div', { class: 'harness-list' });
 const mcpJsonList = h('div', { class: 'harness-list' });
 const harnessList = h('div', { class: 'harness-list' });
+
+// ---------------- Discover and Marketplaces (#159 PR C) ----------------
+
+let searchSeq = 0;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let groups: McpResultGroup[] = [];
+/** The query of the results shown: Load More asks for more of it, not of what is typed since. */
+let searchQuery = '';
+/** Marketplaces with a Load More in flight: their button is disabled until it answers. */
+const loadingMore = new Set<string>();
+let shownDetail: McpRegistryDetail | undefined;
+const searchInput = h('input', {
+  class: 'field-input',
+  type: 'search',
+  name: 'mcp-search',
+  placeholder: 'Search the marketplaces',
+  'aria-label': 'Search the marketplaces',
+});
+const resultList = h('div', { class: 'harness-list', 'data-results': '' });
+const detailPane = h('div', { class: 'registry-detail' });
+const marketplaceList = h('div', { class: 'harness-list' });
+const marketplaceUrl = h('input', {
+  class: 'field-input',
+  type: 'text',
+  name: 'marketplace-url',
+  placeholder: 'https://mcp.example.com',
+  'aria-label': 'Marketplace URL',
+});
+const marketplaceError = h('div', { class: 'error-line', role: 'alert' });
+marketplaceError.hidden = true;
+
+function search(force = false): void {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = undefined;
+  searchQuery = searchInput.value;
+  loadingMore.clear();
+  post({ type: 'search', seq: ++searchSeq, query: searchQuery, ...(force ? { force } : {}) });
+  resultList.replaceChildren(h('div', { class: 'muted' }, 'Searching…'));
+}
+searchInput.addEventListener('input', () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    search();
+  }, 300);
+});
+
+const discover = h(
+  'details',
+  { class: 'section', 'data-section': 'discover' },
+  h('summary', { class: 'section-head' }, h('h2', {}, 'Discover')),
+  h(
+    'div',
+    { class: 'muted' },
+    'Servers from the enabled marketplaces. Install opens the Add form filled in; nothing is saved until you Save.',
+  ),
+  h(
+    'div',
+    { class: 'search-row' },
+    searchInput,
+    iconButton('refresh', 'Search again, not from the cache', 'search-refresh', () => {
+      search(true);
+    }),
+  ),
+  resultList,
+  detailPane,
+);
+let discovered = false;
+discover.addEventListener('toggle', () => {
+  // The first search runs when the section is opened: just opening the tab never calls a marketplace.
+  if (discover.open && !discovered) {
+    discovered = true;
+    search();
+  }
+});
+
+const marketplacesSection = h(
+  'details',
+  { class: 'section', 'data-section': 'marketplaces' },
+  h('summary', { class: 'section-head' }, h('h2', {}, 'Marketplaces')),
+  h(
+    'div',
+    { class: 'muted' },
+    'MCP registries Discover searches (the sunbeam.mcp.marketplaces.* and sunbeam.mcp.customMarketplaces settings). ' +
+      'Registries that need a token are not supported yet.',
+  ),
+  marketplaceList,
+  h(
+    'div',
+    { class: 'search-row' },
+    marketplaceUrl,
+    button(
+      'Add Marketplace',
+      'Add an MCP Registry URL to your user settings',
+      'add-marketplace',
+      () => {
+        post({ type: 'addMarketplace', url: marketplaceUrl.value });
+      },
+    ),
+  ),
+  marketplaceError,
+);
+
+function marketplaceRow(m: McpMarketplaceView): HTMLElement {
+  const box = h('input', {
+    type: 'checkbox',
+    name: 'marketplace-enabled',
+    'aria-label': `Search ${m.label}`,
+  });
+  box.checked = m.enabled;
+  box.disabled = !m.canChange;
+  box.addEventListener('change', () => {
+    post({ type: 'setMarketplace', id: m.id, enabled: box.checked });
+  });
+  return h(
+    'div',
+    { class: 'harness', 'data-marketplace': m.id },
+    h(
+      'div',
+      { class: 'harness-head' },
+      h('label', { class: 'check' }, box, h('span', { class: 'harness-name' }, m.label)),
+      m.builtin ? h('span', { class: 'badge' }, 'Built-in') : null,
+      m.fromWorkspace ? h('span', { class: 'badge warn' }, 'From this workspace') : null,
+      h('span', { class: 'muted mono' }, m.id),
+      h('span', { class: 'spacer' }),
+      m.builtin
+        ? null
+        : ((b) => {
+            b.disabled = !m.canChange;
+            return b;
+          })(
+            iconButton('trash', `Remove ${m.label}`, 'remove-marketplace', () => {
+              post({ type: 'removeMarketplace', id: m.id });
+            }),
+          ),
+    ),
+  );
+}
+
+function renderResults(): void {
+  if (!groups.length) {
+    resultList.replaceChildren(
+      h('div', { class: 'muted' }, 'No marketplace is enabled. Turn one on under Marketplaces.'),
+    );
+    return;
+  }
+  resultList.replaceChildren(
+    ...groups.map((g) =>
+      h(
+        'div',
+        { class: 'result-group', 'data-group': g.id },
+        h('div', { class: 'harness-head' }, h('span', { class: 'harness-name' }, g.label)),
+        g.error ? h('div', { class: 'error-text' }, g.error) : null,
+        !g.error && !g.servers.length ? h('div', { class: 'muted' }, 'Nothing found.') : null,
+        ...g.servers.map((sv) =>
+          h(
+            'div',
+            { class: 'harness registry-server', 'data-registry': sv.name },
+            h(
+              'div',
+              { class: 'harness-head' },
+              h('span', { class: 'harness-name' }, sv.title),
+              sv.status !== 'active' ? h('span', { class: 'badge warn' }, sv.status) : null,
+              h('span', { class: 'spacer' }),
+              button('Details', `Show ${sv.title}`, 'registry-detail', () => {
+                post({ type: 'detail', id: g.id, name: sv.name });
+              }),
+            ),
+            h(
+              'div',
+              { class: 'mono muted' },
+              [sv.name, sv.version, sv.publisher].filter(Boolean).join(' · '),
+            ),
+            sv.description ? h('div', {}, sv.description) : null,
+          ),
+        ),
+        g.nextCursor ? loadMoreButton(g) : null,
+      ),
+    ),
+  );
+}
+
+function loadMoreButton(g: McpResultGroup): HTMLButtonElement {
+  const b = button('Load More', `Show more servers from ${g.label}`, 'load-more', () => {
+    if (loadingMore.has(g.id) || !g.nextCursor) return;
+    loadingMore.add(g.id);
+    b.disabled = true;
+    post({ type: 'loadMore', seq: searchSeq, id: g.id, query: searchQuery, cursor: g.nextCursor });
+  });
+  b.disabled = loadingMore.has(g.id);
+  return b;
+}
+
+function renderDetail(): void {
+  const d = shownDetail;
+  if (!d) {
+    detailPane.replaceChildren();
+    return;
+  }
+  const link = (label: string, url: string | undefined, action: string) =>
+    url
+      ? button(label, url, action, () => {
+          post({ type: 'openLink', url });
+        })
+      : null;
+  detailPane.replaceChildren(
+    h(
+      'div',
+      { class: 'harness', 'data-detail': d.name },
+      h(
+        'div',
+        { class: 'harness-head' },
+        h('span', { class: 'harness-name' }, d.title),
+        h('span', { class: 'badge' }, d.marketplaceLabel),
+        d.status !== 'active' ? h('span', { class: 'badge warn' }, d.status) : null,
+        h('span', { class: 'spacer' }),
+        link('Website', d.websiteUrl, 'open-website'),
+        link('Repository', d.repositoryUrl, 'open-repository'),
+        iconButton('close', 'Close the details', 'close-detail', () => {
+          shownDetail = undefined;
+          renderDetail();
+          scheduleReport();
+        }),
+      ),
+      h(
+        'div',
+        { class: 'mono muted' },
+        [d.name, d.version, d.publisher, d.license].filter(Boolean).join(' · '),
+      ),
+      d.description ? h('div', {}, d.description) : null,
+      h('h3', {}, 'Install options'),
+      ...d.options.map((o, i) =>
+        h(
+          'div',
+          { class: 'install-option', 'data-option': String(i) },
+          h(
+            'div',
+            { class: 'harness-head' },
+            h('span', { class: 'mono' }, o.label),
+            h('span', { class: 'spacer' }),
+            o.installable
+              ? button(
+                  'Install…',
+                  'Open the Add form filled in from this option',
+                  'install',
+                  () => {
+                    post({ type: 'install', snapshot: d.snapshot, option: i });
+                  },
+                  i === d.options.findIndex((x) => x.installable) ? 'primary' : 'secondary',
+                )
+              : null,
+          ),
+          o.unsupported ? h('div', { class: 'muted' }, o.unsupported) : null,
+          o.variables.length
+            ? h(
+                'div',
+                { class: 'muted' },
+                'Needs: ',
+                o.variables.map((v) => `${v.name}${v.secret ? ' (secret)' : ''}`).join(', '),
+              )
+            : null,
+        ),
+      ),
+      d.options.length ? null : h('div', { class: 'muted' }, 'The entry gives no way to run it.'),
+      d.readme ? h('h3', {}, 'README') : null,
+      d.readme ? h('pre', { class: 'readme' }, d.readme) : null,
+    ),
+  );
+  detailPane.scrollIntoView({ block: 'nearest' });
+}
 
 document.body.append(
   h(
@@ -450,6 +775,8 @@ document.body.append(
     problemsBanner,
     errorBanner,
     serverList,
+    discover,
+    marketplacesSection,
     h('div', { class: 'section-head' }, h('h2', {}, '.mcp.json')),
     h(
       'div',
@@ -577,6 +904,7 @@ function render(): void {
   errorBanner.hidden = !error;
   problemsBanner.textContent = state.settingProblems.join(' ');
   problemsBanner.hidden = !state.settingProblems.length;
+  marketplaceList.replaceChildren(...state.marketplaces.map(marketplaceRow));
   const rows = state.servers.map(serverRow);
   serverList.replaceChildren(
     ...(rows.length
@@ -672,13 +1000,33 @@ function report(): void {
     })),
     editing: openForm?.key ?? '',
     scopes: openForm?.scopes ?? [],
-    error: openForm && !openForm.errorLine.hidden ? openForm.errorLine.textContent : error,
+    marketplaces: (state?.marketplaces ?? []).map((m) => ({
+      id: m.id,
+      enabled: m.enabled,
+      fromWorkspace: m.fromWorkspace,
+    })),
+    discover: groups.map((g) => ({
+      id: g.id,
+      names: g.servers.map((x) => x.name),
+      error: g.error ?? '',
+      more: !!g.nextCursor,
+    })),
+    detail: shownDetail?.name ?? '',
+    installNotes: (openForm?.notes ?? []).map((v) => v.name),
+    error:
+      openForm && !openForm.errorLine.hidden
+        ? openForm.errorLine.textContent
+        : !marketplaceError.hidden
+          ? marketplaceError.textContent
+          : error,
     untitledButtons: untitledButtons(document.body),
   };
   post({ type: 'rendered', ...rendered });
 }
 
-function handleTest(msg: Extract<McpManagerHostMessage, { seq: number }>): void {
+function handleTest(
+  msg: Extract<McpManagerHostMessage, { type: 'testClick' | 'testInput' }>,
+): void {
   switch (msg.type) {
     case 'testClick':
       document.querySelector<HTMLElement>(msg.selector)?.click();
@@ -704,19 +1052,73 @@ window.addEventListener('message', (e: MessageEvent<McpManagerHostMessage>) => {
   switch (msg.type) {
     case 'state':
       testMode = msg.testMode;
-      state = msg.state;
-      render();
+      {
+        const enabled = (x: McpManagerState | undefined) =>
+          (x?.marketplaces ?? [])
+            .filter((m) => m.enabled)
+            .map((m) => m.id)
+            .join('\n');
+        const changed = enabled(state) !== enabled(msg.state);
+        state = msg.state;
+        render();
+        // Turning a marketplace on or off searches again with the same words.
+        if (changed && discovered) search();
+      }
       return;
     case 'error':
-      if (msg.key !== undefined && openForm?.key === msg.key) showFormError(msg.message);
+      if (msg.key === 'marketplace') {
+        marketplaceError.textContent = msg.message;
+        marketplaceError.hidden = false;
+        scheduleReport();
+      } else if (msg.key !== undefined && openForm?.key === msg.key) showFormError(msg.message);
       else {
         error = msg.message;
         render();
       }
       return;
     case 'saved':
-      if (openForm?.key === msg.key) closeForm();
+      if (msg.key === 'marketplace') {
+        marketplaceUrl.value = '';
+        marketplaceError.hidden = true;
+        scheduleReport();
+      } else if (openForm?.key === msg.key) closeForm();
       return;
+    case 'results':
+      if (msg.seq !== searchSeq) return;
+      if (msg.append) {
+        const more = msg.groups[0];
+        if (more) loadingMore.delete(more.id);
+        groups = groups.map((g) => {
+          if (g.id !== more?.id) return g;
+          // A failed page keeps the cursor, so Load More can try again.
+          if (more.error) return { ...g, error: more.error };
+          const seen = new Set(g.servers.map((sv) => sv.name));
+          return {
+            ...g,
+            servers: [...g.servers, ...more.servers.filter((sv) => !seen.has(sv.name))],
+            nextCursor: more.nextCursor,
+            error: undefined,
+          };
+        });
+      } else groups = msg.groups;
+      renderResults();
+      scheduleReport();
+      return;
+    case 'detail':
+      shownDetail = msg.detail;
+      renderDetail();
+      scheduleReport();
+      return;
+    case 'prefill':
+      openEditor(undefined, { form: msg.form, source: msg.source, notes: msg.notes });
+      return;
+    case 'focus': {
+      const section = msg.section === 'marketplaces' ? marketplacesSection : discover;
+      section.open = true;
+      section.scrollIntoView({ block: 'start' });
+      scheduleReport();
+      return;
+    }
     case 'testClick':
     case 'testInput':
       handleTest(msg);
