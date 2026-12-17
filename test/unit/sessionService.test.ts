@@ -605,7 +605,9 @@ suite('SessionService against the mock agent', function () {
         first?.pools.map((p) => [p.poolId, p.state, p.meters.map((m) => m.meterId)]),
         [
           ['plan', 'available', ['5h', 'weekly']],
-          ['extra', '_paused', ['spend']],
+          ['extra', 'available', ['spend']],
+          ['org', 'unavailable', ['org-5h']],
+          ['paused', '_paused', []],
         ],
         'unknown state kept as sent',
       );
