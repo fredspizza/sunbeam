@@ -734,9 +734,21 @@ suite('Manage Presets (integration, #237)', function () {
     await api.managedMcpServers.set('figma', { url: 'https://figma.test/mcp' });
     let sessionId: string | undefined;
     try {
+      // Its own preset: earlier tests rename and delete the others.
+      const list =
+        config().inspect<{ id: string; presets?: RawPreset[] }[]>('harnesses')!.globalValue!;
+      await config().update(
+        'harnesses',
+        list.map((h) =>
+          h.id === 'mock-presets'
+            ? { ...h, presets: [...(h.presets ?? []), { id: 'mcp', label: 'MCP' }] }
+            : h,
+        ),
+        vscode.ConfigurationTarget.Global,
+      );
       await vscode.commands.executeCommand('sunbeam.managePresets');
-      await until((x) => x.rows.some((r) => r.key === 'mock-presets/rc'), 'panel open');
-      const r0 = await open('mock-presets/rc', false);
+      await until((x) => x.rows.some((r) => r.key === 'mock-presets/mcp'), 'panel open');
+      const r0 = await open('mock-presets/mcp', false);
       assert.equal(r0.values?.mcpServers, null, 'Default until chosen');
       manager().test({ type: 'testMcp', value: ['docs', 'figma'] });
       await until(
@@ -750,10 +762,10 @@ suite('Manage Presets (integration, #237)', function () {
       );
       manager().test({ type: 'testMcp', value: ['docs'] });
       await until((x) => json(x.values?.mcpServers) === json(['docs']), 'docs only');
-      click(`${E('mock-presets/rc')} button[data-action="save"]`);
+      click(`${E('mock-presets/mcp')} button[data-action="save"]`);
       await waitFor(
         () =>
-          json(userPresets('mock-presets').find((p) => p.id === 'rc')?.mcpServers) ===
+          json(userPresets('mock-presets').find((p) => p.id === 'mcp')?.mcpServers) ===
           json(['docs']),
         10_000,
         'the Custom list written as names',
@@ -767,10 +779,11 @@ suite('Manage Presets (integration, #237)', function () {
       );
 
       await until((x) => !x.dirty, 'saved');
-      click(`${E('mock-presets/rc')} button[data-action="start-session"]`);
+      click(`${E('mock-presets/mcp')} button[data-action="start-session"]`);
       const form = new FormDriver(api);
       await form.until(
-        (x) => x.fields.preset.value === 'rc' && json(x.mcp) === json(['docs']) && !x.mcpOverridden,
+        (x) =>
+          x.fields.preset.value === 'mcp' && json(x.mcp) === json(['docs']) && !x.mcpOverridden,
         "New Session starts with the preset's list",
       );
       const forms = api.sessionsPanel.newSessionForms;
@@ -786,7 +799,7 @@ suite('Manage Presets (integration, #237)', function () {
       sessionId = await form.create();
       assert.deepEqual(api.store.getSession(sessionId)?.record.startMcpServers, ['github']);
       assert.equal(
-        json(userPresets('mock-presets').find((p) => p.id === 'rc')?.mcpServers),
+        json(userPresets('mock-presets').find((p) => p.id === 'mcp')?.mcpServers),
         json(['docs']),
         'the preset is not changed',
       );
