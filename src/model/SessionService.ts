@@ -28,9 +28,9 @@ import {
   withChosenOptions,
 } from '../harness/startOptions';
 import { type McpServerSpec, type SessionRoots } from '../acp/types';
-import { filterBySupport, type SkippedMcpServer } from '../mcp/mcpServers';
+import { filterBySupport, type McpSelection, type SkippedMcpServer } from '../mcp/mcpServers';
 import { type ResolvedMcpServers } from '../mcp/resolveMcpServers';
-import { LEGACY_MODE_OPTION_ID, recordStartConfig } from './config';
+import { LEGACY_MODE_OPTION_ID, recordStartConfig, recordStartMcpServers } from './config';
 import {
   cacheSnapshot,
   DEFAULT_TRANSCRIPT_CACHE_ITEMS,
@@ -231,7 +231,9 @@ export interface SessionServiceOptions {
    * MCP servers of a harness for a session in `cwd` (#66). Read at every setup (new, load, resume), so a
    * reconnect sends the current configuration.
    */
-  mcpServers?: ((harnessId: string, cwd: string) => Promise<ResolvedMcpServers>) | undefined;
+  mcpServers?:
+    | ((harnessId: string, cwd: string, selection: McpSelection) => Promise<ResolvedMcpServers>)
+    | undefined;
   /** Configured MCP servers that were not sent (unsupported transport, command not found), per setup. */
   onMcpServersSkipped?: ((harnessId: string, skipped: SkippedMcpServer[]) => void) | undefined;
   /**
@@ -474,6 +476,8 @@ export class SessionService {
       delegate?: DelegateInfo | undefined;
       /** #212: settings chosen in New Session; they win over the preset's per option. */
       configOptions?: InitialConfigOption[] | undefined;
+      /** #159: the MCP servers chosen in New Session (Default or a Custom list); undefined: as the preset has it. */
+      mcpServers?: McpSelection | undefined;
     } = {},
   ): Promise<SessionLive> {
     const blocked = this.options.startBlocked?.(harnessId);
@@ -497,6 +501,7 @@ export class SessionService {
       temporary?: TemporaryInfo | undefined;
       delegate?: DelegateInfo | undefined;
       configOptions?: InitialConfigOption[] | undefined;
+      mcpServers?: McpSelection | undefined;
     },
   ): Promise<SessionLive> {
     const opts = withChosenOptions(
@@ -512,12 +517,15 @@ export class SessionService {
         o.configId !== LEGACY_MODE_OPTION_ID && !(legacyMode.length > 0 && o.configId === 'mode'),
     );
     const instructions = this.agentInstructionsFor(harnessId, connection);
+    // #159: the session's choice, else the preset's Custom list, else Default.
+    const mcpSelection: McpSelection = start.mcpServers ?? opts.mcpServers ?? 'default';
     // The built-in MCP server learns the session's id once `session/new` answers.
     const created: { id?: string } = {};
     const { servers: mcpServers, builtin: sunbeamMcp } = await this.mcpServersFor(
       harnessId,
       { cwd, additionalDirectories },
       connection,
+      mcpSelection,
       undefined,
       () => created.id,
       start.delegate !== undefined,
@@ -557,6 +565,7 @@ export class SessionService {
       ...(start.presetId ? { startPresetId: start.presetId } : {}),
       ...(start.remoteControl !== undefined ? { startRemoteControl: start.remoteControl } : {}),
       ...(start.configOptions?.length ? { startConfigOptions: start.configOptions } : {}),
+      ...(mcpSelection !== 'default' ? { startMcpServers: [...mcpSelection] } : {}),
       // #34: new sessions keep the title they were created with; the agent's title is not used.
       ...(start.title?.trim() ? { titleOverride: start.title.trim() } : {}),
       ...(start.temporary ? { temporary: start.temporary } : {}),
@@ -601,6 +610,7 @@ export class SessionService {
     harnessId: string,
     roots: SessionRoots,
     connection: AcpConnection,
+    selection: McpSelection,
     sessionId?: string,
     caller: () => string | undefined = () => sessionId,
     delegate = false,
@@ -608,7 +618,8 @@ export class SessionService {
     const subject = sessionId ? `Session ${sessionId}` : `New ${harnessId} session`;
     let resolved: ResolvedMcpServers = { servers: [], skipped: [] };
     try {
-      if (this.options.mcpServers) resolved = await this.options.mcpServers(harnessId, roots.cwd);
+      if (this.options.mcpServers)
+        resolved = await this.options.mcpServers(harnessId, roots.cwd, selection);
     } catch (err) {
       this.options.logger.warn(`${subject}: MCP servers not sent: ${errorMessage(err)}`);
     }
@@ -1032,6 +1043,7 @@ export class SessionService {
       harnessId,
       roots,
       connection,
+      recordStartMcpServers(node.record),
       id,
       () => id,
       delegateOf(node.record) !== undefined,
@@ -1158,6 +1170,8 @@ export class SessionService {
           title: old.titleOverride,
           delegate: delegateOf(old),
           configOptions: recordStartConfig(old),
+          // #159: the session's own choice; Default stays Default even when the preset is Custom now.
+          mcpServers: recordStartMcpServers(old),
         },
       );
     } catch (err) {

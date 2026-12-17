@@ -8,8 +8,9 @@ import * as vscode from 'vscode';
 import { type HarnessRegistry } from '../harness/HarnessRegistry';
 import { isExecutableFile } from '../harness/localCli';
 import { type Logger } from '../util/logger';
+import { type ManagedMcpServers } from './ManagedMcpServers';
 import { describeApproval, McpJsonApprovals, type ApprovalStore } from './mcpJsonApprovals';
-import { layerMcpServerSettings, type SkippedMcpServer } from './mcpServers';
+import { layerMcpServerSettings, type McpSelection, type SkippedMcpServer } from './mcpServers';
 import { resolveMcpServers, type ResolvedMcpServers } from './resolveMcpServers';
 
 const ALLOW = 'Allow';
@@ -34,6 +35,8 @@ export class McpServerSettings {
     private readonly registry: HarnessRegistry,
     private readonly logger: Logger,
     store: ApprovalStore,
+    /** #159: the managed servers (`globalState`). */
+    private readonly managed: ManagedMcpServers,
   ) {
     this.approvals = new McpJsonApprovals(store, async (request) => {
       const choice = await vscode.window.showWarningMessage(
@@ -50,7 +53,8 @@ export class McpServerSettings {
     });
   }
 
-  resolve(harnessId: string, cwd: string): Promise<ResolvedMcpServers> {
+  /** The servers for a session of `harnessId` in `cwd`; `selection`: its Default/Custom choice (#159). */
+  resolve(harnessId: string, cwd: string, selection?: McpSelection): Promise<ResolvedMcpServers> {
     const def = this.registry.get(harnessId);
     return resolveMcpServers(
       {
@@ -58,6 +62,8 @@ export class McpServerSettings {
         harnessServers: def?.mcpServers,
         readMcpJson: def?.readMcpJson,
         globalServers: settingsServers(),
+        managedServers: this.managed.all(),
+        selection,
         cwd,
         vars: {
           userHome: os.homedir(),

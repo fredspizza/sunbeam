@@ -90,6 +90,7 @@ function serverSummary(e: McpServerEntry) {
   return e.transport === 'stdio'
     ? {
         name: e.name,
+        inDefaultSet: e.inDefault,
         type: e.transport,
         command: shownArgs([e.command])[0],
         args: shownArgs([e.command, ...e.args]).slice(1),
@@ -97,6 +98,7 @@ function serverSummary(e: McpServerEntry) {
       }
     : {
         name: e.name,
+        inDefaultSet: e.inDefault,
         type: e.transport,
         url: shownValue('url', e.url),
         headerNames: Object.keys(e.headers),
@@ -225,7 +227,16 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
    * Dialog lines about the same name in the other scope. Sunbeam layers the scopes by whole entry
    * (`layerMcpServerSettings`), so nothing carries over between them; the user is told which entry applies here.
    */
-  const otherScopeNote = (name: string, scope: SettingsScope, removing: boolean): string[] => {
+  const otherScopeNote = (name: string, scope: SettingsScope, removing: boolean): string[] => [
+    ...settingsScopeNote(name, scope, removing),
+    ...(isRecord(port.managedServers()) && name in (port.managedServers() as Raw)
+      ? [
+          '',
+          `Note: the managed server "${name}" replaces this entry as a whole wherever it is used.`,
+        ]
+      : []),
+  ];
+  const settingsScopeNote = (name: string, scope: SettingsScope, removing: boolean): string[] => {
     const other: SettingsScope = scope === 'user' ? 'workspace' : 'user';
     const servers = serversIn(other);
     if (typeof servers === 'string' || !(name in servers)) return [];
@@ -319,8 +330,11 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
     {
       title: 'List MCP servers',
       description:
-        'The MCP servers Sunbeam passes to sessions: `sunbeam.mcpServers` in user and workspace settings, and ' +
-        "each harness's own `mcpServers`. Env and header values are not shown, only their names. Servers in a " +
+        'The MCP servers Sunbeam passes to sessions: `sunbeam.mcpServers` in user and workspace settings, managed ' +
+        'servers (kept by Sunbeam, not in settings; read only here: change them in Manage MCP Servers), and each ' +
+        "harness's own `mcpServers`. On a name clash managed replaces workspace, which replaces user. " +
+        '`inDefaultSet` tells whether sessions using the default set get a server; others get it only when their ' +
+        'preset or New Session lists it. Env and header values are not shown, only their names. Servers in a ' +
         "session folder's `.mcp.json` are not listed (edit that file instead).",
       inputSchema: z.object({}),
       annotations: READ_ONLY,
@@ -356,7 +370,19 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
           ];
         });
       });
-      return json({ settings: scoped, harnesses: harnessServers });
+      const managedProblems: string[] = [];
+      const managed = parseMcpServers(port.managedServers(), 'managed', 'managed', (m) =>
+        managedProblems.push(m),
+      );
+      return json({
+        settings: scoped,
+        managed: {
+          readOnly: true,
+          servers: [...managed.values()].flatMap((e) => (e ? [serverSummary(e)] : [])),
+          ...(managedProblems.length ? { invalid: managedProblems } : {}),
+        },
+        harnesses: harnessServers,
+      });
     },
   );
 
@@ -442,6 +468,8 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
           ...(Object.keys(h).length ? { headers: h } : {}),
         };
       }
+      // #159: a server taken out of the default set stays out when an agent changes it.
+      if (before?.['default'] === false) raw = { ...raw, default: false };
       const { entry, problems } = parseServer(name, raw);
       if (!entry) return refuse(problems);
       // Values kept from the settings are the user's own; only what this call brings in is checked.

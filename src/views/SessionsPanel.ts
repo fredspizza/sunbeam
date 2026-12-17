@@ -19,6 +19,7 @@ import {
   getOtherConfig,
   LEGACY_MODE_OPTION_ID,
   recordStartConfig,
+  recordStartMcpServers,
   type ConfigView,
 } from '../model/config';
 import { type SessionService } from '../model/SessionService';
@@ -937,6 +938,8 @@ export class SessionsPanel implements vscode.Disposable {
               presetId: record.startPresetId,
               remoteControl: storedRemoteControl(record),
               title: sessionTitle(old),
+              // #159: the same MCP servers (a Custom list, or the default set as it is now).
+              mcpServers: recordStartMcpServers(record),
             },
           ),
       );

@@ -39,6 +39,11 @@ export interface SessionRecord {
   startRemoteControl?: boolean | undefined;
   /** #212: settings chosen in New Session (model, effort, mode, …), sent again when a never-prompted session starts fresh. */
   startConfigOptions?: { configId: string; value: string | boolean }[] | undefined;
+  /**
+   * #159: the session's Custom list of MCP server names (user, workspace and managed servers), sent again on every
+   * reconnect, reset and "New session from this one". Undefined: Default, the default set as it is at each setup.
+   */
+  startMcpServers?: string[] | undefined;
   archived: boolean;
   group?: string | undefined;
   createdAt: string;
