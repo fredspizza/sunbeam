@@ -76,6 +76,29 @@ export class ManagedMcpServers {
     return this.change((servers) => ({ ...servers, [key]: stored }));
   }
 
+  /**
+   * Replaces server `from` with `entry` under `to` in one change (an edit that renames it; #159 PR B). False, and
+   * nothing changes, when `from` is gone or `to` is another server's name. Throws like `set` for an invalid entry.
+   */
+  async replace(from: string, to: string, entry: Record<string, unknown>): Promise<boolean> {
+    const oldKey = from.trim();
+    const key = to.trim();
+    const problems = managedServerProblems(to, entry);
+    if (problems.length) throw new Error(problems.join('\n'));
+    const stored = storedEntry(key, entry);
+    let done = false;
+    await this.change((servers) => {
+      if (!Object.hasOwn(servers, oldKey)) return undefined;
+      if (key !== oldKey && Object.hasOwn(servers, key)) return undefined;
+      done = true;
+      // The same place in the list: a rename does not move the server.
+      return Object.fromEntries(
+        Object.entries(servers).map(([n, v]) => (n === oldKey ? [key, stored] : [n, v])),
+      );
+    });
+    return done;
+  }
+
   /** Puts a server in the default set or takes it out; false when there is no server of that name. */
   async setDefault(name: string, inDefault: boolean): Promise<boolean> {
     const key = name.trim();

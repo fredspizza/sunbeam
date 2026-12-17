@@ -58,6 +58,16 @@ export class McpJsonApprovals {
     return answer;
   }
 
+  /**
+   * #159 PR B: the stored decision for exactly this content of `file`, for Manage MCP Servers (never asks):
+   * `approved`, `declined`, or `undecided` (never asked, or the content changed since).
+   */
+  decision(file: string, hash: string): 'approved' | 'declined' | 'undecided' {
+    const known = this.decisions()[file];
+    if (known?.hash !== hash) return 'undecided';
+    return known.approved ? 'approved' : 'declined';
+  }
+
   /** Forgets every approval and decline (command `Sunbeam: Reset MCP Server Approvals`). */
   async reset(): Promise<void> {
     await this.store.update(MCP_JSON_APPROVALS_KEY, undefined);
