@@ -68,6 +68,7 @@ const FILE_ACTIONS: Record<FileCardAction, { icon: string; label: string }> = {
   preview: { icon: 'open-preview', label: 'Preview' },
   open: { icon: 'go-to-file', label: 'Open in Editor' },
   openSide: { icon: 'split-horizontal', label: 'Open to the Side' },
+  openDefault: { icon: 'play', label: 'Open in Default App' },
   saveAs: { icon: 'save-as', label: 'Save As…' },
   revealExplorer: { icon: 'list-tree', label: 'Reveal in Explorer' },
   revealOs: { icon: 'folder-opened', label: 'Reveal in File Manager' },
@@ -79,14 +80,25 @@ function fileActions(
   card: FileCardView,
 ): { action: FileCardAction; label: string; icon: string }[] {
   const pick = (...actions: FileCardAction[]) =>
-    actions.map((a) => ({ action: a, ...FILE_ACTIONS[a] }));
+    actions
+      .filter((a) => a !== 'openDefault' || card.defaultApp)
+      .map((a) => ({ action: a, ...FILE_ACTIONS[a] }));
   switch (card.source) {
     case 'file':
       return card.missing
         ? pick('copyPath')
-        : pick('preview', 'open', 'openSide', 'saveAs', 'revealExplorer', 'revealOs', 'copyPath');
+        : pick(
+            'preview',
+            'open',
+            'openSide',
+            'openDefault',
+            'saveAs',
+            'revealExplorer',
+            'revealOs',
+            'copyPath',
+          );
     case 'embedded':
-      return card.unavailable ? [] : pick('preview', 'open', 'openSide', 'saveAs');
+      return card.unavailable ? [] : pick('preview', 'open', 'openSide', 'openDefault', 'saveAs');
     case 'remote':
       return [
         { action: 'open', icon: 'link-external', label: 'Open in Browser' },
@@ -175,6 +187,9 @@ function fileCardElement(ctx: RenderContext, itemId: string, card: FileCardView)
       class: `file-card${card.missing || card.unavailable ? ' file-card-gone' : ''}`,
       'data-file-source': card.source,
       'data-file-name': card.name,
+      'data-item-id': itemId,
+      'data-file-index': String(card.index),
+      'data-file-ref': card.ref,
     },
     h(
       'div',

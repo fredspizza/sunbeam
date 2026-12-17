@@ -189,7 +189,7 @@ export function fileSource(block: unknown): FileSource | undefined {
       const resMime = str(res['mimeType']) ?? mimeType;
       return {
         kind: 'embedded',
-        name: (uri && baseName(uri)) || 'resource',
+        name: videoName((uri && baseName(uri)) || 'resource', resMime),
         mimeType: resMime,
         text,
         data: blob,
@@ -387,11 +387,83 @@ function imageType(name: string, mimeType: string | undefined): string | undefin
   return imageMimeForName(name);
 }
 
+/** Video files (#189) by extension; animated GIF and WebP stay images. */
+const VIDEO_TYPES: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+};
+/** The extension for a video type (#189), also for the aliases agents send. */
+const VIDEO_EXTENSIONS: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-m4v': 'm4v',
+  'video/m4v': 'm4v',
+};
+/**
+ * Videos VS Code's built-in preview cannot play (it plays `.mp4` and `.webm`, checked in VS Code 1.151): their cards
+ * also offer Open in Default App (#189). By extension only, as the system opens a file by its extension.
+ */
+const DEFAULT_APP_VIDEO = /\.(mov|m4v)$/i;
+
+/**
+ * The video type of a source by MIME type (`video/*`, without parameters such as `; codecs=vp9`, #189 review) or
+ * extension; undefined for images and other files.
+ */
+export function videoType(name: string, mimeType: string | undefined): string | undefined {
+  const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (imageType(name, type) || type?.startsWith('image/')) return undefined;
+  if (type?.startsWith('video/')) return type;
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? undefined : VIDEO_TYPES[name.slice(dot + 1).toLowerCase()];
+}
+
+/** Whether a local video file opens in the system's default app (#189): `.mov` and `.m4v`, by its path. */
+export function opensInDefaultApp(file: string): boolean {
+  return DEFAULT_APP_VIDEO.test(file);
+}
+
+/**
+ * A local or embedded source's video type (#189): by its name or type, then a local file's own path (with the type
+ * still ruling out images, also ones not shown inline such as `image/avif`, #189 review).
+ */
+export function sourceVideo(source: FileSource): string | undefined {
+  if (source.kind === 'remote' || source.kind === 'link') return undefined;
+  const type = videoType(source.name, source.mimeType);
+  if (source.kind === 'file' && !type && !imageType(source.name, source.mimeType))
+    return videoType(source.path, source.mimeType);
+  return type;
+}
+
+/**
+ * The path of the file Open in Default App would hand to the system (#189 review): a local file's own path, or
+ * embedded content's name as `writeEmbedded` writes it.
+ */
+function defaultAppPath(source: FileSource): string | undefined {
+  if (source.kind === 'file') return source.path;
+  if (source.kind === 'embedded') return safeFileName(source.name);
+  return undefined;
+}
+
+/**
+ * The name for embedded video (#189) with the extension of its MIME type when it has none of its own, so the file
+ * written to open it plays in VS Code's preview or the system's player. Other names are kept.
+ */
+function videoName(name: string, mimeType: string | undefined): string {
+  const type = videoType(name, mimeType);
+  if (!type || videoType(name, undefined)) return name;
+  const ext = VIDEO_EXTENSIONS[type];
+  return ext ? `${name}.${ext}` : name;
+}
+
 /** A codicon for a source's type. */
 function iconFor(source: FileSource): string {
   if (source.kind === 'remote' || source.kind === 'link') return 'link-external';
   const { name, mimeType } = source;
   if (imageType(name, mimeType) || mimeType?.startsWith('image/')) return 'file-media';
+  if (sourceVideo(source)) return 'device-camera-video';
   if (isMarkdown(name, mimeType)) return 'markdown';
   if (mimeType === 'application/pdf' || /\.pdf$/i.test(name)) return 'file-pdf';
   if (CODE.test(name)) return 'file-code';
@@ -436,6 +508,11 @@ export interface FileCardContext {
   preview?: boolean | undefined;
   /** The budget preview texts are taken from (#241 review); without it, texts are not limited. */
   budget?: PreviewBudget | undefined;
+  /**
+   * A remote window (SSH, WSL, container, #189 review): files live on the remote host, where the system's default
+   * app cannot open them, so no card offers Open in Default App.
+   */
+  remote?: boolean | undefined;
 }
 
 /** The detail line of a local path: relative to the first root it is in, else absolute. */
@@ -488,13 +565,21 @@ export function fileSourceRef(source: FileSource): string {
 
 /** The card for a file block (#187); `index` is its position among its item's cards. */
 export function fileCard(ctx: FileCardContext, source: FileSource, index: number): FileCardView {
+  // Video (#189): its type shows on the card also when only the extension tells it; `.mov`/`.m4v` also open in
+  // the system's player (Open in Default App), as VS Code's preview does not play them.
+  const video = sourceVideo(source);
+  const mimeType = source.mimeType ?? video;
+  const appPath = defaultAppPath(source);
+  const defaultApp =
+    video !== undefined && !ctx.remote && appPath !== undefined && opensInDefaultApp(appPath);
   const base = {
     index,
     ref: fileSourceRef(source),
     name: source.name,
     source: source.kind,
     icon: iconFor(source),
-    ...(source.mimeType ? { mimeType: source.mimeType } : {}),
+    ...(mimeType ? { mimeType } : {}),
+    ...(defaultApp ? { defaultApp: true } : {}),
   };
   const markdown =
     source.kind !== 'remote' && source.kind !== 'link' && isMarkdown(source.name, source.mimeType);

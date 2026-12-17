@@ -67,6 +67,32 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Video file cards (chat spec §2; #189)
+
+- Scope (user decisions, on #189): generic, wherever file cards already work (`resource_link`, embedded `resource`
+  blobs, `send_file`), recognized by `video/*` MIME type or `.mp4`/`.webm`/`.mov`/`.m4v`; animated GIF/WebP stay
+  images. Card only (video icon and type), no player in the chat webview; Preview/Open use VS Code's built-in video
+  preview; Save As for files and embedded video; embedded video is opened from the temporary copy (#187/#145 folder).
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `vscode.videoPreview` opens `*.mp4` and `*.webm`
+  only. So `.mov`/`.m4v` cards also offer **Open in Default App** (new `openDefault` file card action), which hands the
+  file to the system via `Prompter.openInDefaultApp` (`vscode.env.openExternal`). The host checks the resolved path's
+  extension itself (the webview is untrusted, and the system would run any other file it is handed).
+- Embedded video without a video extension gets the one of its MIME type (`resource` → `resource.webm`), so its
+  temporary copy plays; a local file named without one is recognized by its path.
+- Review committee fixes (#189 review, PR #275): Open in Default App resolves the path once, requires `.mov`/`.m4v`
+  on both the path and its target, and hands the system the resolved path (a symlink with a runnable name or one
+  re-pointed after the check is never opened); a refused click says why. It is not offered, and refused, in remote
+  windows (`vscode.env.remoteName`: the file is on the remote host). MIME parameters (`video/webm; codecs=vp9`) are
+  dropped before matching, and `video/m4v` is accepted. A local video only its MIME type tells (no extension) opens
+  with `vscode.openWith` in `vscode.videoPreview` (verified: it plays it). An `image/*` type rules out video also by
+  the file's path; embedded content is judged by the name it is written under (`safeFileName`).
+- Unverified: how Antigravity really sends recordings (#9 probe blocked by macOS app-data protection; the agent said
+  it would write an `.mp4` into `~/.gemini/antigravity-cli/brain/<sessionId>/`).
+- Tests: unit `fileCards.test.ts` (types, cards, embedded names, `openDefault` message); integration
+  `chatFiles.test.ts` (`send_file` with `.mp4`/`.mov`: actions, Open in `vscode.videoPreview`, Save As, Open in
+  Default App recorded by the test prompter; a MIME-only `recording` link in `files-v1`; forged `openDefault`
+  messages for symlinks via `testReceive`, using the card's item id, index and ref now in `RenderedFileCard`).
+
 ### 2026-12-16 — Collapsible subagent messages (chat spec §2; #260)
 
 - Scope (user decision, on #260): only the existing session message cards between a session and **its own

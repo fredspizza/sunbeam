@@ -11,7 +11,15 @@ import * as vscode from 'vscode';
 import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
-import { embeddedBytes, safeFileName, writeEmbedded, type FileSource } from './fileCards';
+import {
+  embeddedBytes,
+  opensInDefaultApp,
+  safeFileName,
+  sourceVideo,
+  videoType,
+  writeEmbedded,
+  type FileSource,
+} from './fileCards';
 import { type FileCardAction } from './webview/protocol';
 
 /** Actions that open or show a local file, so a file outside the session's folders asks first. */
@@ -19,6 +27,7 @@ const OPENING: ReadonlySet<FileCardAction> = new Set([
   'preview',
   'open',
   'openSide',
+  'openDefault',
   'revealExplorer',
   'revealOs',
 ]);
@@ -89,6 +98,7 @@ function actionVerb(action: FileCardAction): string {
       return 'preview';
     case 'open':
     case 'openSide':
+    case 'openDefault':
       return 'open';
     case 'saveAs':
       return 'save';
@@ -144,7 +154,7 @@ async function fileAction(
     if (target) await vscode.workspace.fs.copy(uri, target, { overwrite: true });
     return;
   }
-  await show(uri, source.name, source.mimeType, action);
+  await show(uri, source, action, host);
 }
 
 async function embeddedAction(
@@ -167,7 +177,7 @@ async function embeddedAction(
     return;
   }
   const file = await writeEmbedded(bytes, source.name);
-  await show(vscode.Uri.file(file), source.name, source.mimeType, action);
+  await show(vscode.Uri.file(file), source, action, host);
 }
 
 /** Save As: VS Code's save dialog, starting in the session's folder; it confirms before replacing a file. */
@@ -180,28 +190,75 @@ async function saveTarget(host: FileActionHost, name: string): Promise<vscode.Ur
   return target === undefined ? undefined : vscode.Uri.file(target);
 }
 
-/** Preview, Open, Open to the Side and Reveal for a local file. */
-async function show(
+/** Video types VS Code's built-in video preview plays (`*.mp4`, `*.webm`, checked in VS Code 1.151). */
+const PREVIEW_VIDEO: ReadonlySet<string> = new Set(['video/mp4', 'video/webm']);
+const VIDEO_PREVIEW_EDITOR = 'vscode.videoPreview';
+
+/**
+ * Opens a local file in an editor. A video VS Code's preview plays that only its MIME type tells (no extension of
+ * its own, #189 review) opens in that preview by its editor id, as `vscode.open` picks the editor by file name.
+ */
+async function openEditor(
+  uri: vscode.Uri,
+  source: FileSource,
+  options: vscode.TextDocumentShowOptions,
+): Promise<void> {
+  const video = sourceVideo(source);
+  if (video && PREVIEW_VIDEO.has(video) && !videoType(uri.fsPath, undefined))
+    await vscode.commands.executeCommand('vscode.openWith', uri, VIDEO_PREVIEW_EDITOR, options);
+  else await vscode.commands.executeCommand('vscode.open', uri, options);
+}
+
+/**
+ * Open in Default App (#189): hands a `.mov`/`.m4v` file to the system's player. The webview is untrusted and the
+ * system would run anything else it is handed, so the host checks it itself (#189 review): the path is resolved once,
+ * both the path and its target must have a video extension, and the resolved path is what the system gets, so a
+ * symlink with another name or one changed after the check is never opened. Remote windows refuse: the file is on
+ * the remote host.
+ */
+async function openInDefaultApp(
   uri: vscode.Uri,
   name: string,
-  mimeType: string | undefined,
-  action: FileCardAction,
+  host: FileActionHost,
 ): Promise<void> {
+  if (vscode.env.remoteName !== undefined) {
+    void vscode.window.showWarningMessage(
+      `${name} cannot be opened in the default app from a remote window: the file is on the remote host.`,
+    );
+    return;
+  }
+  const real = await fs.realpath(uri.fsPath);
+  if (!opensInDefaultApp(uri.fsPath) || !opensInDefaultApp(real)) {
+    host.logger.warn(`Open in Default App refused for ${uri.fsPath} (resolves to ${real})`);
+    void vscode.window.showWarningMessage(
+      `${name} cannot be opened in the default app: only .mov and .m4v files are.`,
+    );
+    return;
+  }
+  await host.prompter.openInDefaultApp(real);
+}
+
+/** Preview, Open, Open to the Side, Open in Default App and Reveal for a local file. */
+async function show(
+  uri: vscode.Uri,
+  source: FileSource,
+  action: FileCardAction,
+  host: FileActionHost,
+): Promise<void> {
+  const { name, mimeType } = source;
   switch (action) {
     case 'preview':
-      // Markdown in its preview; images in VS Code's image preview; text and code in a preview tab.
+      // Markdown in its preview; images in VS Code's image preview; videos in its video preview; text and code in
+      // a preview tab.
       if (mimeType === 'text/markdown' || /\.(md|markdown|mdx)$/i.test(name))
         await vscode.commands.executeCommand('markdown.showPreview', uri);
-      else await vscode.commands.executeCommand('vscode.open', uri, { preview: true });
+      else await openEditor(uri, source, { preview: true });
       return;
     case 'open':
-      await vscode.commands.executeCommand('vscode.open', uri, { preview: false });
+      await openEditor(uri, source, { preview: false });
       return;
     case 'openSide':
-      await vscode.commands.executeCommand('vscode.open', uri, {
-        preview: false,
-        viewColumn: vscode.ViewColumn.Beside,
-      });
+      await openEditor(uri, source, { preview: false, viewColumn: vscode.ViewColumn.Beside });
       return;
     case 'revealExplorer':
       if (vscode.workspace.getWorkspaceFolder(uri)) {
@@ -219,6 +276,9 @@ async function show(
       return;
     case 'revealOs':
       await vscode.commands.executeCommand('revealFileInOS', uri);
+      return;
+    case 'openDefault':
+      await openInDefaultApp(uri, name, host);
       return;
     case 'saveAs':
     case 'copyPath':

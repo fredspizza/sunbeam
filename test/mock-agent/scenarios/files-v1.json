@@ -104,6 +104,17 @@
       {
         "update": {
           "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "resource_link",
+            "uri": "${cwdUri}/files-fixture/recording",
+            "name": "recording",
+            "mimeType": "video/mp4"
+          }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
           "content": { "type": "text", "text": "\n\nAll files sent." }
         }
       }

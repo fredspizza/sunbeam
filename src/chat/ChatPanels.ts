@@ -1275,6 +1275,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       store: deps.store,
       harnessDisplayName: (id) => deps.harnessDisplayName(id),
       locale: vscode.env.language,
+      remote: vscode.env.remoteName !== undefined,
       fileExists: (absPath, roots) => files.get(absPath, roots),
       prompts: (sessionId) => deps.prompts?.(sessionId) ?? [],
       committee: (sessionId) =>

@@ -24,7 +24,9 @@ import {
   htmlImageSources,
   PreviewBudget,
   previewKind,
+  opensInDefaultApp,
   safeFileName,
+  videoType,
   writeChatImage,
   writeEmbedded,
 } from '../../src/chat/fileCards';
@@ -174,6 +176,99 @@ suite('File cards (#187)', () => {
     assert.ok(cached?.kind === 'embedded');
     assert.equal(embeddedBytes(cached), undefined, 'image data is not kept after a reload');
     assert.equal(fileSource({ type: 'text', text: 'x' }), undefined);
+  });
+
+  test('video (#189): by MIME type or extension, GIF and WebP stay images, .mov and .m4v open in the default app', () => {
+    assert.equal(videoType('clip.mp4', undefined), 'video/mp4');
+    assert.equal(videoType('clip.WEBM', undefined), 'video/webm');
+    assert.equal(videoType('clip.mov', undefined), 'video/quicktime');
+    assert.equal(videoType('clip.m4v', undefined), 'video/x-m4v');
+    assert.equal(videoType('recording', 'Video/MP4'), 'video/mp4');
+    assert.equal(videoType('anim.gif', undefined), undefined);
+    assert.equal(videoType('anim.webp', 'image/webp'), undefined);
+    assert.equal(videoType('clip.mp4', 'image/gif'), undefined, 'an image type wins');
+    assert.equal(videoType('clip.avi', undefined), undefined);
+    assert.ok(opensInDefaultApp('/r/clip.MOV') && opensInDefaultApp('/r/clip.m4v'));
+    assert.ok(!opensInDefaultApp('/r/clip.mp4') && !opensInDefaultApp('/r/clip.mov.app'));
+
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: facts({}) };
+    const card = (block: Record<string, unknown>) => fileCard(ctx, fileSource(block)!, 0);
+    const mp4 = card({ type: 'resource_link', uri: 'file:///repo/out/run.mp4', name: 'run.mp4' });
+    assert.equal(mp4.icon, 'device-camera-video');
+    assert.equal(mp4.mimeType, 'video/mp4', 'the type shows also when only the extension tells it');
+    assert.equal(mp4.defaultApp, undefined, "VS Code's preview plays it");
+    assert.equal(mp4.image, undefined, 'no thumbnail');
+    const mov = card({ type: 'resource_link', uri: 'file:///repo/out/run.mov', name: 'run' });
+    assert.equal(mov.defaultApp, true, "by the file's path, not the link's name");
+    assert.equal(mov.mimeType, 'video/quicktime');
+    const named = card({
+      type: 'resource_link',
+      uri: 'file:///repo/out/run.mp4',
+      name: 'run.mov',
+      mimeType: 'video/quicktime',
+    });
+    assert.equal(named.defaultApp, undefined, 'a .mp4 file is never handed to the system as .mov');
+    const gif = card({ type: 'resource_link', uri: 'file:///repo/a.gif', name: 'a.gif' });
+    assert.equal(gif.icon, 'file-media');
+
+    // Embedded video gets the extension of its type, so its temporary copy plays (and Save As suggests it).
+    const blob = (uri: string | undefined, mimeType: string) =>
+      fileSource({
+        type: 'resource',
+        resource: { ...(uri ? { uri } : {}), mimeType, blob: 'AAAA' },
+      });
+    assert.equal(blob(undefined, 'video/webm')?.name, 'resource.webm');
+    assert.equal(blob('mem://rec/screen', 'video/quicktime')?.name, 'screen.mov');
+    assert.equal(blob('mem://rec/screen.mp4', 'video/mp4')?.name, 'screen.mp4');
+    assert.equal(blob('mem://rec/screen.bin', 'application/octet-stream')?.name, 'screen.bin');
+    assert.equal(blob(undefined, 'video/x-unknown')?.name, 'resource', 'no known extension');
+    const embedded = fileCard(ctx, blob(undefined, 'video/quicktime')!, 0);
+    assert.equal(embedded.icon, 'device-camera-video');
+    assert.equal(embedded.defaultApp, true);
+    assert.equal(embedded.image, undefined);
+    assert.equal(embedded.text, undefined);
+  });
+
+  test('video review fixes (#189 review): MIME parameters, image types, written names, remote windows', () => {
+    // MIME parameters (browser recorders) and the `video/m4v` alias.
+    assert.equal(videoType('rec', 'video/webm; codecs=vp9'), 'video/webm');
+    assert.equal(videoType('rec', ' Video/MP4 ;codecs="avc1.42E01E"'), 'video/mp4');
+    const blob = (uri: string | undefined, mimeType: string) =>
+      fileSource({
+        type: 'resource',
+        resource: { ...(uri ? { uri } : {}), mimeType, blob: 'AAAA' },
+      })!;
+    assert.equal(blob(undefined, 'video/webm; codecs=vp9').name, 'resource.webm');
+    assert.equal(blob(undefined, 'video/m4v').name, 'resource.m4v');
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: facts({}) };
+    assert.equal(fileCard(ctx, blob(undefined, 'video/quicktime; foo=bar'), 0).defaultApp, true);
+
+    // An image MIME type rules out video also when it is not shown inline, and also by the file's own path.
+    const avif = fileCard(
+      ctx,
+      fileSource({
+        type: 'resource_link',
+        uri: 'file:///repo/out/run.mov',
+        name: 'run',
+        mimeType: 'image/avif',
+      })!,
+      0,
+    );
+    assert.equal(avif.icon, 'file-media');
+    assert.equal(avif.defaultApp, undefined);
+
+    // Embedded: decided by the name the file is written under (`.mov` is written as `mov`).
+    const dotted = blob('mem://rec/.mov', 'video/quicktime');
+    assert.equal(fileCard(ctx, dotted, 0).defaultApp, undefined);
+
+    // Remote windows: the file is on the remote host, so the system's app cannot open it.
+    const mov = fileSource({
+      type: 'resource_link',
+      uri: 'file:///repo/run.mov',
+      name: 'run.mov',
+    })!;
+    assert.equal(fileCard(ctx, mov, 0).defaultApp, true);
+    assert.equal(fileCard({ ...ctx, remote: true }, mov, 0).defaultApp, undefined);
   });
 
   test('cards: outside the folders, missing, too large, and thumbnails only inside within the limit', () => {
@@ -555,6 +650,17 @@ suite('File cards (#187)', () => {
         ref: '/a',
         action: 'saveAs',
       },
+    );
+    assert.equal(
+      parseWebviewMessage({
+        type: 'fileAction',
+        itemId: 'i1',
+        index: 0,
+        ref: '/a',
+        action: 'openDefault',
+      })?.type,
+      'fileAction',
+      'Open in Default App (#189)',
     );
     for (const bad of [
       { type: 'fileAction', itemId: 'i1', index: 0, ref: '/a', action: 'delete' },

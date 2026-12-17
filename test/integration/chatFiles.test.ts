@@ -60,6 +60,8 @@ suite('Chat file cards (integration, #187)', function () {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-files-test-'));
     await fs.mkdir(fixture, { recursive: true });
     await fs.writeFile(path.join(fixture, 'report.md'), '# Report\n');
+    // The scenario's `recording` link (#189 review): a video only its MIME type tells.
+    await fs.writeFile(path.join(fixture, 'recording'), Buffer.from('a recording'));
     const launch = mockLaunch('files-v1');
     await config().update(
       'harnesses',
@@ -99,7 +101,7 @@ suite('Chat file cards (integration, #187)', function () {
         arguments: { paths: [shot], caption: 'The screenshot' },
       }),
     );
-    await waitFor(() => cards(id).length === 7, 10_000, 'seven file cards');
+    await waitFor(() => cards(id).length === 8, 10_000, 'eight file cards');
 
     // send_file's card comes first (after its tool call), then the message's cards in text order.
     assert.deepEqual(
@@ -112,6 +114,7 @@ suite('Chat file cards (integration, #187)', function () {
         ['gone.txt', 'file'],
         ['remote.png', 'link'],
         ['away.txt', 'file'],
+        ['recording', 'file'],
       ],
     );
     const node = api.store.getSession(id)!;
@@ -201,6 +204,105 @@ suite('Chat file cards (integration, #187)', function () {
       10_000,
       'checked after the user acted',
     );
+  });
+
+  test('video cards: Open plays it in VS Code, Save As copies it, .mov opens in the default app (#189)', async () => {
+    prompter.reset();
+    const mp4 = path.join(fixture, 'run.mp4');
+    const mov = path.join(fixture, 'run.mov');
+    await fs.writeFile(mp4, Buffer.from('not really a video'));
+    await fs.writeFile(mov, Buffer.from('not really a video either'));
+    // #189 review: a video only its MIME type tells (the scenario's `recording` link, `video/mp4`), and symlinks.
+    const recording = path.join(fixture, 'recording');
+    const links = process.platform !== 'win32';
+    const runnable = path.join(fixture, 'run.command');
+    const alias = path.join(fixture, 'alias.mov');
+    const fake = path.join(fixture, 'fake.mov');
+    if (links) {
+      await fs.rm(runnable, { force: true });
+      await fs.rm(alias, { force: true });
+      await fs.rm(fake, { force: true });
+      await fs.symlink(mov, runnable);
+      await fs.symlink(mov, alias);
+      await fs.symlink(path.join(fixture, 'report.md'), fake);
+    }
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({
+        name: 'send_file',
+        arguments: { paths: [mp4, mov, ...(links ? [runnable, alias, fake] : [])] },
+      }),
+    );
+    await waitFor(() => card(id, 'run.mov') !== undefined, 10_000, 'video cards');
+    // A card only: no inline player or preview; .mov adds Open in Default App.
+    assert.equal(card(id, 'run.mp4')?.preview, undefined);
+    assert.equal(card(id, 'run.mp4')?.thumbnail, false);
+    assert.equal(card(id, 'run.mp4')?.actions.includes('file-openDefault'), false);
+    assert.deepEqual(card(id, 'run.mov')?.actions.slice(0, 5), [
+      'file-preview',
+      'file-open',
+      'file-openSide',
+      'file-openDefault',
+      'file-saveAs',
+    ]);
+
+    // Open: VS Code's built-in video preview.
+    await click(id, 'run.mp4', 'open');
+    await waitFor(() => tabFor(mp4), 10_000, 'video opened');
+    const tab = vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .find((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.fsPath === mp4);
+    assert.ok(tab?.input instanceof vscode.TabInputCustom);
+    assert.equal(tab.input.viewType, 'vscode.videoPreview');
+
+    // Save As copies the file where the user chose.
+    const saved = path.join(tmp, 'saved-run.mp4');
+    prompter.saveFileValue = saved;
+    await click(id, 'run.mp4', 'saveAs');
+    await waitForAsync(
+      async () => (await fs.readFile(saved, 'utf8').catch(() => '')) === 'not really a video',
+      'video saved',
+    );
+
+    // A video only its MIME type tells opens in the video preview too, not as a binary file (#189 review).
+    await waitFor(() => card(id, 'recording') !== undefined, 10_000, 'recording card');
+    await click(id, 'recording', 'open');
+    await waitFor(() => tabFor(recording), 10_000, 'recording opened');
+    const recordingTab = vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .find((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.fsPath === recording);
+    assert.ok(recordingTab?.input instanceof vscode.TabInputCustom);
+    assert.equal(recordingTab.input.viewType, 'vscode.videoPreview');
+
+    // Open in Default App hands the resolved file to the system (recorded by the test prompter, never launched).
+    const realMov = await fs.realpath(mov);
+    await click(id, 'run.mov', 'openDefault');
+    await waitFor(() => prompter.defaultAppFiles.length === 1, 10_000, 'default app');
+    assert.deepEqual(prompter.defaultAppFiles, [realMov]);
+    if (links) {
+      // #189 review: the webview is untrusted. A forged Open in Default App for a symlink with a runnable name is
+      // refused although it leads to a .mov; so is a .mov symlink to another file. A .mov alias opens its target.
+      assert.equal(card(id, 'run.command')?.actions.includes('file-openDefault'), false);
+      assert.equal(card(id, 'fake.mov')?.actions.includes('file-openDefault'), true);
+      for (const name of ['run.command', 'fake.mov']) {
+        const c = card(id, name)!;
+        await api.chat.testReceive(id, {
+          type: 'fileAction',
+          itemId: c.itemId,
+          index: c.index,
+          ref: c.ref,
+          action: 'openDefault',
+        });
+      }
+      assert.deepEqual(prompter.defaultAppFiles, [realMov], 'nothing else handed to the system');
+      await click(id, 'alias.mov', 'openDefault');
+      await waitFor(() => prompter.defaultAppFiles.length === 2, 10_000, 'alias opened');
+      assert.deepEqual(prompter.defaultAppFiles, [realMov, realMov], 'the target, not the link');
+    }
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 
   test('send_file shows images, Markdown and text inline without a click (#241)', async () => {
