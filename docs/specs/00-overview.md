@@ -357,6 +357,11 @@ Shows the selected session — or, after drill-in, a subagent. Subagents themsel
    (`FileDecorationProvider`) and `resourceUri` so file icons/themes apply. Click → diff vs merge-base.
    Context: Open File, Open Changes vs HEAD, Reveal in Explorer, Reveal in Source Control, Copy Path, Copy Relative Path.
    Section title toggle: "Show all branch changes" (git-derived list).
+5. **MCP Servers** (#159; collapsed, description "N sent") — for a top-level session, the MCP servers sent at its
+   last `session/new`, `session/load` or `session/resume` in this window (name, transport and source: settings,
+   managed, `.mcp.json`, harness or built-in) and the ones left out with the reason (`warning`, "not sent"). Kept in
+   memory only; before the first setup in this window it shows the session's selection (Default set or the Custom
+   names) instead.
 
 **Drill-in:** selecting a subagent in the Sessions Panel re-roots the panel on it (same sections, using the
 subagent's cwd/branch/settings/plans/files), with every ancestor on the drill stack. View `description` shows a breadcrumb
@@ -594,6 +599,30 @@ layout (#240):
   without asking. The composer's Review button and `sunbeam.review.*` keep reviewing in the session itself. The
   Review Branch Committee (#248, §6.3) delegates to every review preset at once.
 
+### 6.7 Manage MCP Servers (editor tab; WebviewPanel `sunbeam.mcpManager`, #159)
+
+Opened by **Manage MCP Servers** (`sunbeam.manageMcpServers`: Command Palette; the AI Sessions `…` menu, after Manage
+Presets; "Manage MCP Servers…" in the MCP servers section of New Session and Manage Presets). User decision (#159): an
+allowed webview, like Manage Harnesses.
+
+- **Configured Servers:** every user, workspace and managed server (managed first, then workspace, then user), with
+  scope, transport and "Default set" / "Opt-in" badges, a summary with secret values hidden, problems, a note when a
+  server of another scope replaces it or a workspace `null` entry removes a user server, and a note when an enabled
+  harness's probe says it cannot take the transport (not passed to it). Actions: **Edit**, **Add to Default** /
+  **Leave Out of Default**, **Remove** (modal confirmation; removed only when the entry is unchanged meanwhile) and
+  open the scope's settings.json.
+- **Add Custom Server…** opens the form: scope (**Managed**, the default; **User**; **Workspace** only in a trusted
+  workspace with a folder open; fixed once created), name, transport (stdio: command, arguments, environment with
+  masked values; http/sse: URL, headers) and the default-set checkbox. Save validates (name not empty, not `sunbeam`,
+  unique in the scope; command or http(s) URL; variable and header names; secret-looking literals refused unless
+  carried over unchanged, as `${env:NAME}` templates are the rule) and writes at once; only Remove asks. Editing keeps
+  the server's place; a **rename** also renames it in every preset's Custom list (user and workspace
+  `sunbeam.harnesses`) when the renamed entry is the one sessions get; session records keep the old name, which is
+  skipped with a warning.
+- **Read-only:** each workspace folder's `.mcp.json` (its servers and whether it is allowed) and the enabled harnesses'
+  own `mcpServers` (including `null` removals). Plugin-provided servers wait for #90. `.mcp.json` files are read again
+  when the panel becomes visible and on Refresh.
+
 ## 7. Git & link behavior
 
 All Git access goes through the built-in Git extension API (`vscode.extensions.getExtension('vscode.git').exports.getAPI(1)`).
@@ -637,9 +666,10 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   (#13), never asking the user; their permission and elicitation requests are declined without asking. They may
   download a registry binary, run 3 at a time with a 2-minute limit (on timeout the agent is ended, also while it
   initializes), and log to one `ACP: <harness> (probe)` protocol log channel. A harness disabled or removed meanwhile
-  is not launched by a queued probe, and a running one records nothing. Results (options, legacy modes, `agentInfo`)
-  are cached in `globalState` and used until a new probe succeeds; failures are only logged. The New Session form's
-  settings and Manage Harnesses' agent version come from them.
+  is not launched by a queued probe, and a running one records nothing. Results (options, legacy modes, `agentInfo`,
+  the agent's MCP capabilities for Manage MCP Servers' transport notes, #159) are cached in `globalState` and used
+  until a new probe succeeds; failures are only logged. The New Session form's settings and Manage Harnesses' agent
+  version come from them.
 - **Persistence:** `SessionRecord`s in `workspaceState` (global option later). On activation sessions
   appear as `unknown` ("disconnected"); reconnect with `session/resume` (or `session/load` when only
   that is supported) — automatically for non-archived sessions if `sunbeam.reconnectOnStartup`

@@ -67,6 +67,13 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-17 — Manage MCP Servers, Session Info MCP Servers (overview §6.2, §6.7, §8 probe; AGENTS.md; #159 PR B)
+
+- User decisions on #159 (2026-12-17): no Enable/Disable (only the default-set toggle and Remove); a rename also
+  renames the server in presets' Custom lists; Session Info shows what the last setup sent; Save writes at once, only
+  Remove asks.
+- Overview: Session Info section 5 "MCP Servers" (§6.2), the new §6.7 Manage MCP Servers, the probe's MCP
+  capabilities (§8). AGENTS.md: Manage MCP Servers is an allowed webview.
 ### 2026-12-17 — Duplicate chat and prompt editor tabs after reload (#281)
 
 - Cause: VS Code lazily calls `WebviewPanelSerializer.deserializeWebviewPanel` only when a restored webview tab first
@@ -817,6 +824,31 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #159 — MCP servers: Manage MCP Servers tab and Session Info list (PR B) 🚧
+
+Branch: `feature/159-mcp-manager` off `main` (after PR A, #282). Decisions: #159 comment of 2026-12-17.
+
+- **Catalog** (`src/mcp/mcpServerCatalog.ts`, pure): form ↔ entry (`formFromEntry` tolerates invalid entries,
+  `entryFromForm`), `formProblems` (name, command or http(s) URL, variable and header names, secret literals unless
+  carried over unchanged, the same rule in every scope), the rows (`configuredServers`: managed, workspace, user, with
+  `replacedBy` and `removes`), `.mcp.json` and harness read-only rows, `renameInPresets`, `unsupportedBy`.
+- **Host** (`src/views/McpManager.ts`, `sunbeam.manageMcpServers`): writes are serialized; managed servers through
+  `ManagedMcpServers.set`/`replace` (new: a rename that keeps the position); settings scopes keep key order. A rename
+  updates the user and workspace presets only when the renamed entry wins (managed > workspace > user); a name taken
+  in the same scope is refused. The Workspace scope needs a trusted workspace with a folder. Remove confirms and
+  removes only an unchanged entry. `.mcp.json` approval is read with the new `McpJsonApprovals.decision` (never asks).
+  `.mcp.json` files are not watched: read again when the panel becomes visible and on Refresh.
+- **Transport notes:** the harness probe now records the agent's MCP capabilities (`HarnessProbeResult.mcp`), so a
+  server whose transport an enabled harness cannot take says "Not passed to …".
+- **Entry points:** the command (Command Palette, AI Sessions `…` menu after Manage Presets) and a
+  "Manage MCP Servers…" button in the shared MCP picker (New Session, Manage Presets).
+- **Session Info:** `SessionService.mcpServersFor` returns what it sent (name, transport, source) and skipped; kept on
+  `SessionLive.mcpSetup` (memory only) and shown in a collapsed "MCP Servers" section; before the first setup in this
+  window the section shows the selection. Plugin-provided servers wait for #90.
+- **Tests:** unit `mcpServerCatalog.test.ts`, a Session Info case in `mcpServers.test.ts`, probe tests; integration
+  `mcpManager.test.ts` (add managed through the form, secret refused, rename into presets, default toggle, Remove
+  with confirmation, workspace `null` entry).
 
 ## #159 — MCP servers: managed scope, default set, Default/Custom in presets and New Session (PR A) 🚧
 
