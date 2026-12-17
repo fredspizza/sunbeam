@@ -244,6 +244,28 @@ suite('Image attachments in the chat (#59)', () => {
         { type: 'content', content: res({ uri: 'mem://a/s.png', bytes: 1 }) },
       ],
     );
+    // #278 review: as the file cards see them: an encoded name, the block's type, a padded type.
+    const outer = (resource: Record<string, unknown>, mimeType: string) => ({
+      type: 'resource',
+      mimeType,
+      resource,
+    });
+    assert.deepEqual(
+      withoutImageData([
+        res({ uri: 'mem://a/visit%2Emp3', blob: 'YQ==' }),
+        outer({ uri: 'mem://a/clip', blob: 'YQ==' }, 'audio/wav'),
+        outer({ uri: 'mem://a/clip2', mimeType: '', blob: 'YQ==' }, 'video/mp4'),
+        res({ uri: 'mem://a/x', mimeType: ' Audio/OGG ', blob: 'YQ==' }),
+        res({ uri: 'mem://a/bad%E0name', blob: 'YQ==' }),
+      ]),
+      [
+        res({ uri: 'mem://a/visit%2Emp3', bytes: 1 }),
+        outer({ uri: 'mem://a/clip', bytes: 1 }, 'audio/wav'),
+        outer({ uri: 'mem://a/clip2', mimeType: '', bytes: 1 }, 'video/mp4'),
+        res({ uri: 'mem://a/x', mimeType: ' Audio/OGG ', bytes: 1 }),
+        res({ uri: 'mem://a/bad%E0name', blob: 'YQ==' }),
+      ],
+    );
   });
 
   test('a replayed user message holding only audio shows an [audio] chip (#188 review)', () => {
