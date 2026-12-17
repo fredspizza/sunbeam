@@ -24,10 +24,36 @@ export class BrowserPages {
   private readonly grants = new Map<string, SessionGrants>();
   /** `run_playwright_code` runs still going (`deferredResultId`), by the session and page that started them. */
   private readonly deferred = new Map<string, { sessionId: string; pageId: string }>();
+  /** `open_browser_page` calls under way, by URL: a failed one closes its stray tab only when it is alone. */
+  private readonly opens = new Map<string, number>();
 
-  /** Gives `pageId` to `sessionId` (moving it from any other session). */
+  /**
+   * Gives `pageId` to `sessionId` (moving it from any other session). Runs the previous owner started on it end:
+   * the new owner did not start them (#265 review).
+   */
   own(sessionId: string, pageId: string, opened: boolean): void {
+    const before = this.pages.get(pageId)?.sessionId;
+    if (before !== undefined && before !== sessionId)
+      for (const [d, run] of this.deferred) if (run.pageId === pageId) this.deferred.delete(d);
     this.pages.set(pageId, { sessionId, opened });
+  }
+
+  /** An open of `url` starts; call the result when it is over. */
+  beginOpen(url: string): () => void {
+    this.opens.set(url, (this.opens.get(url) ?? 0) + 1);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const n = (this.opens.get(url) ?? 1) - 1;
+      if (n > 0) this.opens.set(url, n);
+      else this.opens.delete(url);
+    };
+  }
+
+  /** How many opens of `url` are under way. */
+  opening(url: string): number {
+    return this.opens.get(url) ?? 0;
   }
 
   owns(sessionId: string, pageId: string): boolean {
@@ -62,6 +88,8 @@ export class BrowserPages {
    * and nothing changes, when the id is already another session's or page's run (#265).
    */
   addDeferred(sessionId: string, pageId: string, deferredId: string): boolean {
+    // A page the session no longer has (closed, or handed over meanwhile) gets no run (#265 review).
+    if (!this.owns(sessionId, pageId)) return false;
     const run = this.deferred.get(deferredId);
     if (run && (run.sessionId !== sessionId || run.pageId !== pageId)) return false;
     this.deferred.set(deferredId, { sessionId, pageId });

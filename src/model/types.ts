@@ -531,6 +531,11 @@ export type TranscriptItem =
       files: unknown[];
       /** The `send_file` tool call it follows, so a history replay can put it back in place. */
       afterToolCallId?: string | undefined;
+      /**
+       * A browser screenshot (#71), anchored to its `screenshot_page` call. A replay that does not bring that call
+       * back (a `/clear`, or no anchor) drops it instead of adding it at the end (review finding on #265).
+       */
+      screenshot?: true | undefined;
     }
   /** A marker line in the chat: where cached history ends, where a reconnect happened (phase 8). */
   | { kind: 'divider'; label: string }

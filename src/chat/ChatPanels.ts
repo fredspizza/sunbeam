@@ -406,6 +406,8 @@ class ChatPanel implements vscode.Disposable {
   }
 
   post(message: HostMessage): void {
+    // A closed tab gets nothing (a file picker can answer after it closed; #188 review).
+    if (this.disposed) return;
     // Until the (re)loaded webview says `ready`, messages are dropped: its snapshot covers them.
     if (!this.ready && message.type !== 'snapshot') return;
     void this.panel.webview.postMessage(message);
@@ -1217,6 +1219,7 @@ class ChatPanel implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.ready = false;
     if (this.timer) clearTimeout(this.timer);
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;

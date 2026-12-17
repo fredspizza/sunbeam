@@ -835,6 +835,21 @@ Edit, default-set toggle, Remove, Session Info list); **C** MCP marketplaces. De
   record while the preset stays).
 - **Not in PR A:** Manage MCP Servers tab and its entry points, scope choice on Add/Install (Managed by default),
   Session Info's active server list, marketplaces, and the `AGENTS.md` / overview allowed-webview update (PR B).
+- **Review committee fixes (2026-12-17):** the managed store keeps only the parsed fields (no unchecked `env` on an
+  http entry), trims names, ignores `Object.prototype` keys and queues its writes; the picker choices are layered
+  exactly as session setup layers them; the picker updates checkboxes in place (focus stays) and Manage Presets
+  disables Reset while Default is chosen; the dirty check ignores list order; New Session compares its override with
+  the preset each time; start-option summaries name a Custom MCP list; `list_mcp_servers` gives harness servers no
+  default-set flag. The same diff base (stale local `main`) also covered merged browser and chat work, fixed here
+  too: screenshots anchor to their `screenshot_page` call, are dropped by a replay that lacks it and lose their data
+  in the transcript cache; failed opens close a stray tab only when it is certainly theirs (and only when the page
+  list was understood); more VS Code 1.151 failure texts are errors, and its remote-forwarding note (`Note: … was
+  rewritten to …`, found in the bundle after all) is not; an interrupted run keeps its deferred id, and Sunbeam's own
+  timeout (now 150 s, above the largest `timeoutMs`) no longer ends a run; uploads must be files; resolved-root
+  `file:` paths are accepted; pages closed with a dialog open are closed after dismissing it; plus the smaller
+  cleanups (thumbnail eviction, `mkdtemp` retry, closed
+  chat tabs, log URL shortening, token disposal, deferred-run ownership). The Markdown media tags, media preview
+  choice and media cache check were fixed on `main` by #278 meanwhile; its versions were kept.
 
 ## #278 — Quota panel: hide unavailable pools ✅
 

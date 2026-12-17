@@ -18,10 +18,14 @@ import {
   VSCODE_BROWSER_TOOLS,
   type VscodeBrowserTool,
 } from './browserControl';
-import { pageIdOf } from './browserTools';
+import { errorForLog } from './browserAttach';
+import { errorOfParts, pageIdOf } from './browserTools';
 
-/** How long one VS Code browser tool call may take (`run_playwright_code` answers with a deferred id sooner). */
-const CALL_TIMEOUT_MS = 120_000;
+/**
+ * How long one VS Code browser tool call may take. More than the longest `run_playwright_code` `timeoutMs` (120 s),
+ * so VS Code answers with its deferred id before Sunbeam gives up (#265 review).
+ */
+const CALL_TIMEOUT_MS = 150_000;
 /**
  * How long opening a page may take. VS Code 1.151 sometimes never answers an open (seen while its window was in
  * the background), so the agent gets an error instead of a call that hangs.
@@ -35,6 +39,8 @@ const CODE_REACH =
 
 export interface VscodeBrowserDeps {
   store: Pick<SessionStore, 'getSession' | 'addSentFiles'>;
+  /** The session that has a page; a page that opened after its call timed out is closed only when nobody has it. */
+  pageOwner?: (pageId: string) => string | undefined;
   prompter: () => Prompter;
   logger: Logger;
 }
@@ -89,24 +95,26 @@ export class VscodeBrowser implements BrowserPort {
     const cts = new vscode.CancellationTokenSource();
     const limit = tool === 'open_browser_page' ? OPEN_TIMEOUT_MS : CALL_TIMEOUT_MS;
     const state = { timedOut: false };
-    const call = Promise.resolve(
-      vscode.lm.invokeTool(tool, { input, toolInvocationToken: undefined }, cts.token),
-    );
+    let call: Promise<vscode.LanguageModelToolResult> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // VS Code does not always end a call when its token is cancelled, so the caller stops waiting on its own.
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        state.timedOut = true;
-        cts.cancel();
-        reject(
-          new Error(
-            `The integrated browser did not answer within ${limit / 1000} seconds. If the VS Code window is ` +
-              'minimized or hidden, bring it to the front and try again.',
-          ),
-        );
-      }, limit);
-    });
     try {
+      // Inside the try: a synchronous throw still disposes the token source (#265 review).
+      call = Promise.resolve(
+        vscode.lm.invokeTool(tool, { input, toolInvocationToken: undefined }, cts.token),
+      );
+      // VS Code does not always end a call when its token is cancelled, so the caller stops waiting on its own.
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          state.timedOut = true;
+          cts.cancel();
+          reject(
+            new Error(
+              `The integrated browser did not answer within ${limit / 1000} seconds. If the VS Code window is ` +
+                'minimized or hidden, bring it to the front and try again.',
+            ),
+          );
+        }, limit);
+      });
       const result = await Promise.race([call, timeout]);
       return result.content.flatMap((part): BrowserPart[] => {
         if (part instanceof vscode.LanguageModelTextPart)
@@ -121,7 +129,7 @@ export class VscodeBrowser implements BrowserPort {
       });
     } finally {
       clearTimeout(timer);
-      if (state.timedOut) this.settleLate(tool, call, cts);
+      if (state.timedOut && call) this.settleLate(tool, call, cts);
       else cts.dispose();
     }
   }
@@ -140,7 +148,8 @@ export class VscodeBrowser implements BrowserPort {
           p instanceof vscode.LanguageModelTextPart ? [{ kind: 'text', text: p.value }] : [],
         );
         const pageId = pageIdOf(texts);
-        if (pageId) {
+        // A page a session has is not this call's to close (#265 review).
+        if (pageId && !this.d.pageOwner?.(pageId)) {
           this.d.logger.info(`Closing browser page ${pageId}: it opened after its call timed out.`);
           void this.closePage(pageId);
         }
@@ -245,13 +254,26 @@ export class VscodeBrowser implements BrowserPort {
   async closePage(pageId: string): Promise<void> {
     try {
       // Playwright's page.close() closes the tab; VS Code then reports the page as gone, which is fine.
-      await this.invoke('run_playwright_code', {
-        pageId,
-        code: 'await page.close(); return "closed";',
-      });
+      let failed = await this.closeOnce(pageId);
+      if (failed?.includes('while a dialog is open')) {
+        // VS Code runs no page code while a dialog is open (1.151): dismiss it, then close (#265 review).
+        await this.invoke('handle_dialog', { pageId, acceptModal: false });
+        failed = await this.closeOnce(pageId);
+      }
+      if (failed) this.d.logger.debug(`Browser page ${pageId} not closed: ${errorForLog(failed)}`);
     } catch (err) {
-      this.d.logger.debug(`Browser page ${pageId} not closed: ${errorMessage(err)}`);
+      this.d.logger.debug(`Browser page ${pageId} not closed: ${errorForLog(err)}`);
     }
+  }
+
+  /** One try at closing a page: VS Code's error, or undefined when it closed (or was gone already). */
+  private async closeOnce(pageId: string): Promise<string | undefined> {
+    const parts = await this.invoke('run_playwright_code', {
+      pageId,
+      code: 'await page.close(); return "closed";',
+    });
+    const error = errorOfParts(parts, 'run_playwright_code');
+    return error && !/not found|No browser page found/.test(error) ? error : undefined;
   }
 
   showScreenshot(
@@ -271,6 +293,8 @@ export class VscodeBrowser implements BrowserPort {
           },
         ],
         caption,
+        // After its own screenshot_page call, never a send_file one (#265 review).
+        { screenshot: true },
       );
       return Promise.resolve(shown);
     } catch (err) {

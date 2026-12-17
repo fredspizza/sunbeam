@@ -272,6 +272,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
   const browserPages = new BrowserPages();
   const vscodeBrowser = new VscodeBrowser({
     store,
+    pageOwner: (pageId) => browserPages.ownerOf(pageId),
     prompter: () => prompter,
     logger: log,
   });

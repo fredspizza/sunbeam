@@ -102,7 +102,10 @@ export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
     .map((t) =>
       t.kind === 'message' && t.attachments
         ? { ...t, attachments: withoutImageData(t.attachments) }
-        : t,
+        : // Sent files and browser screenshots (inline image blocks) lose their data too (#265 review).
+          t.kind === 'files'
+          ? { ...t, files: withoutImageData(t.files) }
+          : t,
     );
   const toolCalls: ToolCall[] = [];
   const plans: Plan[] = [];

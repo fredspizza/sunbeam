@@ -90,6 +90,22 @@ suite('Image attachments (#59)', () => {
     });
   });
 
+  test('media resources: names decoded and the outer MIME type used, as file cards read them (review)', () => {
+    const blob = 'YWJj';
+    assert.deepEqual(
+      withoutImageData([{ type: 'resource', resource: { uri: 'mem://a/song%2Emp3', blob } }]),
+      [{ type: 'resource', resource: { uri: 'mem://a/song%2Emp3', bytes: 3 } }],
+    );
+    assert.deepEqual(
+      withoutImageData([
+        { type: 'resource', mimeType: ' audio/ogg ', resource: { uri: 'mem://x', blob } },
+      ]),
+      [{ type: 'resource', mimeType: ' audio/ogg ', resource: { uri: 'mem://x', bytes: 3 } }],
+    );
+    const other = [{ type: 'resource', resource: { uri: 'mem://data.bin', blob } }];
+    assert.equal(withoutImageData(other), other, 'other blobs are kept');
+  });
+
   test('the transcript cache keeps image placeholders, not image data', () => {
     const node = { ...emptySessionData('s'), kind: 'session' } as unknown as SessionNode;
     const block = { type: 'image', data: 'YWJj', mimeType: 'image/png' };
