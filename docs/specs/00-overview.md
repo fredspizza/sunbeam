@@ -373,8 +373,10 @@ action.
   any view): per harness (its icon image, else its codicon, and name) its pools, and under each pool its meters:
   a bar of what is used, the **percent left**, and the time until the reset (`2d 4h`, `3h 12m`, `45m`; ticks while
   shown). Each meter takes two lines around its bar (user decision, #186): the pool name (repeated on every meter of
-  the pool) left and the percent left right above the bar; the meter label left and the reset right below it. A pool
-  that cannot be used shows its state and description. Bars are green when normal (user decision,
+  the pool) left and the percent left right above the bar; the meter label left and the reset right below it. An
+  exhausted pool shows its state and description. An unavailable pool, or one in a state not in the schema, is not
+  shown in the view or the status bar; a harness left with no pools by that is still listed, with "No quota data."
+  (user decision, #278). Bars are green when normal (user decision,
   #191), yellow for warning and red for exceeded, on a neutral track; the state follows the meter's `status` (or
   ≥ 80% / ≥ 100% used without one) and the pool's `state`.
 - **Percent:** the agent's `usedPercent`; else `used / limit` or `1 − remaining / limit` when `limit > 0`. Never

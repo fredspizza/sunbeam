@@ -1,0 +1,16 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": { "name": "mock-agent", "title": "Mock Agent", "version": "1.0.0" },
+  "quota": {
+    "pools": [
+      {
+        "poolId": "org",
+        "label": "Org pool",
+        "state": "unavailable",
+        "description": "Disabled by your organization",
+        "meters": []
+      }
+    ]
+  },
+  "prompt": { "v1": [] }
+}

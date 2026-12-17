@@ -67,6 +67,11 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-17 — Unavailable quota pools hidden (overview §6.2a; #278)
+
+- §6.2a: a pool whose state is `unavailable` (or not in the schema) is no longer shown, in the view or the status
+  bar. A harness left with no pools by that stays listed with "No quota data."; exhausted pools still show.
+
 ### 2026-12-16 — Audio file cards (chat spec §2; #188)
 
 - Scope (user decisions, on #188): an inline player (native `<audio controls>`, no autoplay, `preload="none"`) plus
@@ -777,6 +782,22 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #278 — Quota panel: hide unavailable pools ✅
+
+Branch: `feat/278-hide-unavailable-quota-pools`. Reported by the user ("unavailable · Disabled by your organization"
+in the Quota panel); decisions are recorded on #278.
+
+- `quotaPresentation.ts`: `shownPools` leaves out pools whose state is `unavailable` or unknown (the RFD maps unknown
+  states to unavailable; user decision: hide them too). `quotaPools`, the status bar tags (`meterTags`, so the first
+  shown pool gets no prefix) and the refresh after a reset (`QuotaView.refreshAfterReset`) use only shown pools.
+- `quotaHarnessListed`: a harness is listed when it has a pool to show, or when all it reported was left out as
+  unavailable (user decision); one that only reports meters without a percent is still skipped (#186). The panel
+  shows "No quota data." for a listed harness without pools (`RenderedQuota.harnesses[].empty`).
+- The mock `quota` scenario's "Extra usage" pool is now `available` (it was `_paused`, which is now hidden) and gains
+  an unavailable and an unknown-state pool that the integration test expects to be left out; a new
+  `quota-unavailable` scenario covers the "No quota data." harness.
+- `meterSeverity` still judges unavailable pools severe; it is no longer reached for them by the view.
 
 ## #265 — Browser tools: fixes from the #145 review committee ✅
 

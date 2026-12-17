@@ -14,6 +14,7 @@ import {
   formatQuotaWindow,
   harnessCodicon,
   meterSeverity,
+  quotaHarnessListed,
   quotaHarnessView,
   quotaStatusEntries,
 } from '../../src/views/quotaPresentation';
@@ -276,6 +277,63 @@ suite('Account quota (#51, #183)', () => {
       quotaStatusEntries(entry, harness, NOW, 'en-US').map((e) => e.text),
       ['$(hubot) Spend \\$(alert) cap 25%'],
     );
+  });
+
+  test('#278: unavailable pools and pools in an unknown state are left out; the harness stays listed', () => {
+    const harness = { name: 'X', codicon: 'hubot' };
+    const entry = {
+      harnessId: 'x',
+      connected: true,
+      snapshot: snapshot([
+        {
+          poolId: 'org',
+          label: 'Org pool',
+          state: 'unavailable',
+          description: 'Disabled by your organization',
+          meters: [{ meterId: '5h', window: 'PT5H', usedPercent: 10 }],
+        },
+        {
+          poolId: 'plan',
+          label: 'Plan',
+          state: 'available',
+          meters: [{ meterId: '5h', window: 'PT5H', usedPercent: 40 }],
+        },
+        { poolId: 'paused', state: '_paused', meters: [{ meterId: 'm', usedPercent: 5 }] },
+        { poolId: 'none', state: 'unavailable', meters: [] },
+        { poolId: 'used-up', state: 'exhausted', meters: [] },
+      ]),
+    };
+    const view = quotaHarnessView(entry, harness, 'en-US');
+    assert.deepEqual(
+      view.pools.map((p) => [p.poolId, p.note]),
+      [
+        ['plan', undefined],
+        ['used-up', 'exhausted'],
+      ],
+    );
+    assert.equal(quotaHarnessListed(entry, view), true);
+    assert.deepEqual(
+      quotaStatusEntries(entry, harness, NOW, 'en-US').map((e) => e.text),
+      ['$(hubot) 5h 60%'],
+      'tags count only the shown pools: the first shown one gets no prefix',
+    );
+
+    // Every pool left out: the harness is still listed, with no pools (the panel shows "No quota data").
+    const allHidden = {
+      ...entry,
+      snapshot: snapshot([entry.snapshot.pools[0]!, entry.snapshot.pools[2]!]),
+    };
+    const hiddenView = quotaHarnessView(allHidden, harness, 'en-US');
+    assert.deepEqual(hiddenView.pools, []);
+    assert.equal(quotaHarnessListed(allHidden, hiddenView), true);
+    assert.deepEqual(quotaStatusEntries(allHidden, harness, NOW, 'en-US'), []);
+
+    // #186 unchanged: a harness with only meters without a percent is not listed.
+    const balances = {
+      ...entry,
+      snapshot: snapshot([{ poolId: 'credits', meters: [{ meterId: 'balance', remaining: 120 }] }]),
+    };
+    assert.equal(quotaHarnessListed(balances, quotaHarnessView(balances, harness)), false);
   });
 
   test('#183 QuotaTracker: newest snapshot per harness, kept after disconnect, empty ones ignored, disabled dropped', async () => {
