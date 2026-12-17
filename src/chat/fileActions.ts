@@ -12,13 +12,12 @@ import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import {
-  audioType,
+  editorChoice,
   embeddedBytes,
   opensInDefaultApp,
   safeFileName,
   sourceAudio,
   sourceVideo,
-  videoType,
   writeEmbedded,
   type FileSource,
 } from './fileCards';
@@ -196,28 +195,10 @@ async function saveTarget(host: FileActionHost, name: string): Promise<vscode.Ur
   return target === undefined ? undefined : vscode.Uri.file(target);
 }
 
-/** Video types VS Code's built-in video preview plays (`*.mp4`, `*.webm`, checked in VS Code 1.151). */
-const PREVIEW_VIDEO: ReadonlySet<string> = new Set(['video/mp4', 'video/webm']);
 const VIDEO_PREVIEW_EDITOR = 'vscode.videoPreview';
-/** Audio types VS Code's built-in audio preview plays (`*.{mp3,wav,ogg,oga}`, checked in VS Code 1.151, #188). */
-const PREVIEW_AUDIO: ReadonlySet<string> = new Set([
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/wave',
-  'audio/vnd.wave',
-  'audio/ogg',
-]);
 const AUDIO_PREVIEW_EDITOR = 'vscode.audioPreview';
-/** Files VS Code's media previews open by name (`vscode.open`): its audio and video types (VS Code 1.151). */
-const VS_CODE_PLAYS = /\.(mp3|wav|ogg|oga|mp4|webm)$/i;
 
-/**
- * Opens a local file in an editor. A video (#189 review) or audio (#188) VS Code's preview plays that only its MIME
- * type tells (no extension of its own) opens in that preview by its editor id, as `vscode.open` picks the editor by
- * file name. Audio VS Code plays neither way gets a message instead of a binary text editor (#188 review).
- */
+/** Opens a local file in an editor, as `editorChoice` says. */
 async function openEditor(
   uri: vscode.Uri,
   source: FileSource,
@@ -225,20 +206,25 @@ async function openEditor(
 ): Promise<void> {
   const video = sourceVideo(source);
   const audio = video ? undefined : sourceAudio(source);
-  if (video && PREVIEW_VIDEO.has(video) && !videoType(uri.fsPath, undefined))
-    await vscode.commands.executeCommand('vscode.openWith', uri, VIDEO_PREVIEW_EDITOR, options);
-  else if (audio && PREVIEW_AUDIO.has(audio) && !audioType(uri.fsPath, undefined))
-    await vscode.commands.executeCommand('vscode.openWith', uri, AUDIO_PREVIEW_EDITOR, options);
-  else if (audio && !PREVIEW_AUDIO.has(audio) && !VS_CODE_PLAYS.test(uri.fsPath))
-    // Not as binary in a text editor (#188 review): say what does play it.
-    void vscode.window.showInformationMessage(
-      `VS Code cannot play ${source.name} (${audio}). ${
-        opensInDefaultApp(uri.fsPath) && vscode.env.remoteName === undefined
-          ? 'Use Open in Default App or Save As.'
-          : 'Use Save As to keep it.'
-      }`,
-    );
-  else await vscode.commands.executeCommand('vscode.open', uri, options);
+  switch (editorChoice(uri.fsPath, video, audio)) {
+    case 'videoPreview':
+      await vscode.commands.executeCommand('vscode.openWith', uri, VIDEO_PREVIEW_EDITOR, options);
+      return;
+    case 'audioPreview':
+      await vscode.commands.executeCommand('vscode.openWith', uri, AUDIO_PREVIEW_EDITOR, options);
+      return;
+    case 'cannotPlay':
+      void vscode.window.showInformationMessage(
+        `VS Code cannot play ${source.name} (${video ?? audio ?? 'media'}). ${
+          opensInDefaultApp(uri.fsPath) && vscode.env.remoteName === undefined
+            ? 'Use Open in Default App or Save As.'
+            : 'Use Save As to keep it.'
+        }`,
+      );
+      return;
+    case 'open':
+      await vscode.commands.executeCommand('vscode.open', uri, options);
+  }
 }
 
 /**

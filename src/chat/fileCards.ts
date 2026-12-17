@@ -214,7 +214,11 @@ export function fileSource(block: unknown): FileSource | undefined {
       const resMime = str(res['mimeType']) ?? mimeType;
       return {
         kind: 'embedded',
-        name: mediaName((uri && baseName(uri)) || 'resource', resMime),
+        // Embedded text keeps its own name (#278 review): no media extension added.
+        name:
+          text !== undefined && blob === undefined
+            ? (uri && baseName(uri)) || 'resource'
+            : mediaName((uri && baseName(uri)) || 'resource', resMime),
         mimeType: resMime,
         text,
         data: blob,
@@ -462,6 +466,8 @@ const AUDIO_TYPES: Record<string, string> = {
  */
 export function videoType(name: string, mimeType: string | undefined): string | undefined {
   const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  // Text by its type is never video by its name (#278 review).
+  if (type?.startsWith('text/')) return undefined;
   if (imageType(name, type) || type?.startsWith('image/')) return undefined;
   if (type?.startsWith('video/')) return type;
   // An audio type rules out video (#188 review): `recording.mp4` typed `audio/mp4` is audio.
@@ -486,9 +492,44 @@ export function opensInDefaultApp(file: string): boolean {
 export function audioType(name: string, mimeType: string | undefined): string | undefined {
   const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
   if (type?.startsWith('audio/')) return type;
-  if (type?.startsWith('image/') || type?.startsWith('video/')) return undefined;
+  // Text by its type is never audio by its name (#278 review).
+  if (type?.startsWith('image/') || type?.startsWith('video/') || type?.startsWith('text/'))
+    return undefined;
   const dot = name.lastIndexOf('.');
   return dot < 0 ? undefined : ownValue(AUDIO_TYPES, name.slice(dot + 1).toLowerCase());
+}
+
+/** Video types VS Code's built-in video preview plays (`*.mp4`, `*.webm`, checked in VS Code 1.151). */
+const PREVIEW_VIDEO: ReadonlySet<string> = new Set(['video/mp4', 'video/webm']);
+/** Audio types VS Code's built-in audio preview plays (`*.{mp3,wav,ogg,oga}`, checked in VS Code 1.151, #188). */
+const PREVIEW_AUDIO: ReadonlySet<string> = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/vnd.wave',
+  'audio/ogg',
+]);
+/** Files VS Code's media previews open by name (`vscode.open`): its audio and video types (VS Code 1.151). */
+const VS_CODE_PLAYS = /\.(mp3|wav|ogg|oga|mp4|webm)$/i;
+
+/** How a local file opens in an editor (#278 review). */
+export type EditorChoice = 'open' | 'videoPreview' | 'audioPreview' | 'cannotPlay';
+
+/**
+ * How a local file opens in an editor (#278 review): by name (`vscode.open`) when VS Code's media previews take its
+ * extension, or when it is not media; else a video or audio type the preview plays opens in that preview by its editor
+ * id; other media gets a message instead of a binary text editor (#188 review), whatever its type and extension say.
+ */
+export function editorChoice(
+  filePath: string,
+  video: string | undefined,
+  audio: string | undefined,
+): EditorChoice {
+  if (VS_CODE_PLAYS.test(filePath) || (!video && !audio)) return 'open';
+  if (video) return PREVIEW_VIDEO.has(video) ? 'videoPreview' : 'cannotPlay';
+  return audio && PREVIEW_AUDIO.has(audio) ? 'audioPreview' : 'cannotPlay';
 }
 
 /**
@@ -503,9 +544,15 @@ function audioExtension(type: string | undefined): string {
   return sub ?? 'bin';
 }
 
+/** Embedded text without data (#278 review): never media, whatever its name says. */
+function isEmbeddedText(source: FileSource): boolean {
+  return source.kind === 'embedded' && source.data === undefined && source.text !== undefined;
+}
+
 /** A local or embedded source's audio type (#188): by its name or type, then a local file's own path. */
 export function sourceAudio(source: FileSource): string | undefined {
-  if (source.kind === 'remote' || source.kind === 'link') return undefined;
+  if (source.kind === 'remote' || source.kind === 'link' || isEmbeddedText(source))
+    return undefined;
   const type = audioType(source.name, source.mimeType);
   // An image by its name or type is never audio by its path (#188 review), as for video.
   if (source.kind === 'file' && !type && !imageType(source.name, source.mimeType))
@@ -530,7 +577,8 @@ function playableAudio(source: FileSource, type: string): string | undefined {
  * still ruling out images, also ones not shown inline such as `image/avif`, #189 review).
  */
 export function sourceVideo(source: FileSource): string | undefined {
-  if (source.kind === 'remote' || source.kind === 'link') return undefined;
+  if (source.kind === 'remote' || source.kind === 'link' || isEmbeddedText(source))
+    return undefined;
   const type = videoType(source.name, source.mimeType);
   if (source.kind === 'file' && !type && !imageType(source.name, source.mimeType))
     return videoType(source.path, source.mimeType);
@@ -721,10 +769,14 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const type = imageType(source.name, source.mimeType);
       const preview = ctx.preview ? previewKind(source.name, source.mimeType) : undefined;
       const textual = preview === 'markdown' || preview === 'text' || preview === 'html';
+      // Never read a file that usually holds secrets (#188 review): an agent may label `.env` as audio.
+      const secret = isSecretFile(source.path) || isSecretFile(source.name);
       // Flagged only when inline content is what the limit withholds (#211): an image (or, on a `send_file` card, a
-      // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline.
+      // text file, #241) inside the folders that is not known to be gone. Other files are never shown inline, and
+      // neither is a secret at any size (#278 review).
       const tooLarge =
         (type !== undefined || playable !== undefined || textual) &&
+        !secret &&
         !outside &&
         stat !== null &&
         bytes !== undefined &&
@@ -737,8 +789,6 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const image: ImageView | undefined = type
         ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
         : undefined;
-      // Never read a file that usually holds secrets (#188 review): an agent may label `.env` as audio.
-      const secret = isSecretFile(source.path) || isSecretFile(source.name);
       const audioKey =
         playable && stat && !outside && !tooLarge && !secret
           ? ctx.facts?.thumbnail(source.path, ctx.roots, ctx.limitBytes, playable)
