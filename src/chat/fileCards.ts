@@ -19,6 +19,7 @@ import {
   imageMimeForName,
   isAudioMime,
   isImageMime,
+  ownValue,
 } from './webview/images';
 import { type FileCardView, type FilePreviewKind, type ImageView } from './webview/protocol';
 
@@ -187,10 +188,9 @@ export function fileSource(block: unknown): FileSource | undefined {
       // ACP audio (#188): base64 data and a MIME type, no URI. Cached blocks keep only `bytes`.
       const data = str(block['data']);
       const type = audioType('', mimeType);
-      const ext = (type && AUDIO_EXTENSIONS[type]) ?? 'audio';
       return {
         kind: 'embedded',
-        name: `audio.${ext}`,
+        name: `audio.${audioExtension(type)}`,
         mimeType: mimeType ?? type,
         data,
         bytes: data ? base64Bytes(data) : num(block['bytes']),
@@ -218,9 +218,16 @@ export function fileSource(block: unknown): FileSource | undefined {
         mimeType: resMime,
         text,
         data: blob,
-        bytes: text !== undefined ? Buffer.byteLength(text) : blob ? base64Bytes(blob) : undefined,
+        // A cached media resource keeps only `bytes` (#188 review).
+        bytes:
+          text !== undefined
+            ? Buffer.byteLength(text)
+            : blob
+              ? base64Bytes(blob)
+              : num(res['bytes']),
         uri,
-        ...(blob && resMime ? { block: blobImageBlock(res, resMime, blob) } : {}),
+        // Also without a type (#188 review): the card keys its media from a block held by the resource itself.
+        ...(blob ? { block: blobImageBlock(res, resMime ?? '', blob) } : {}),
       };
     }
   }
@@ -409,6 +416,9 @@ export function previewKind(
 /** The image type of a source, by MIME type or name; undefined when it is not an inline image type. */
 function imageType(name: string, mimeType: string | undefined): string | undefined {
   if (mimeType && isImageMime(mimeType)) return mimeType.toLowerCase();
+  // An explicit audio or video type wins over an image name (#188 review): never both a thumbnail and a player.
+  const base = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (base?.startsWith('audio/') || base?.startsWith('video/')) return undefined;
   return imageMimeForName(name);
 }
 
@@ -454,8 +464,11 @@ export function videoType(name: string, mimeType: string | undefined): string | 
   const type = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
   if (imageType(name, type) || type?.startsWith('image/')) return undefined;
   if (type?.startsWith('video/')) return type;
+  // An audio type rules out video (#188 review): `recording.mp4` typed `audio/mp4` is audio.
+  if (type?.startsWith('audio/')) return undefined;
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : VIDEO_TYPES[name.slice(dot + 1).toLowerCase()];
+  // Own keys only (#188 review): `x.constructor` must not find `Object.prototype.constructor`.
+  return dot < 0 ? undefined : ownValue(VIDEO_TYPES, name.slice(dot + 1).toLowerCase());
 }
 
 /**
@@ -475,14 +488,28 @@ export function audioType(name: string, mimeType: string | undefined): string | 
   if (type?.startsWith('audio/')) return type;
   if (type?.startsWith('image/') || type?.startsWith('video/')) return undefined;
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : AUDIO_TYPES[name.slice(dot + 1).toLowerCase()];
+  return dot < 0 ? undefined : ownValue(AUDIO_TYPES, name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * The extension for an audio type (#188): a known type's, else its subtype when it is a plain word (`audio/x-aiff`
+ * → `aiff`, #188 review), else `bin`; never `audio`.
+ */
+function audioExtension(type: string | undefined): string {
+  if (!type) return 'bin';
+  const known = ownValue(AUDIO_EXTENSIONS, type);
+  if (known) return known;
+  const sub = /^audio\/(?:x-)?([a-z0-9]{1,10})$/.exec(type)?.[1];
+  return sub ?? 'bin';
 }
 
 /** A local or embedded source's audio type (#188): by its name or type, then a local file's own path. */
 export function sourceAudio(source: FileSource): string | undefined {
   if (source.kind === 'remote' || source.kind === 'link') return undefined;
   const type = audioType(source.name, source.mimeType);
-  if (source.kind === 'file' && !type) return audioType(source.path, source.mimeType);
+  // An image by its name or type is never audio by its path (#188 review), as for video.
+  if (source.kind === 'file' && !type && !imageType(source.name, source.mimeType))
+    return audioType(source.path, source.mimeType);
   return type;
 }
 
@@ -528,13 +555,12 @@ function mediaName(name: string, mimeType: string | undefined): string {
   const video = videoType(name, mimeType);
   if (video) {
     if (videoType(name, undefined)) return name;
-    const ext = VIDEO_EXTENSIONS[video];
+    const ext = ownValue(VIDEO_EXTENSIONS, video);
     return ext ? `${name}.${ext}` : name;
   }
   const audio = audioType(name, mimeType);
   if (!audio || audioType(name, undefined)) return name;
-  const ext = AUDIO_EXTENSIONS[audio];
-  return ext ? `${name}.${ext}` : name;
+  return `${name}.${audioExtension(audio)}`;
 }
 
 /** A codicon for a source's type. */
@@ -711,8 +737,10 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const image: ImageView | undefined = type
         ? { mimeType: type, ...(key ? { key } : {}), ...(bytes === undefined ? {} : { bytes }) }
         : undefined;
+      // Never read a file that usually holds secrets (#188 review): an agent may label `.env` as audio.
+      const secret = isSecretFile(source.path) || isSecretFile(source.name);
       const audioKey =
-        playable && stat && !outside && !tooLarge
+        playable && stat && !outside && !tooLarge && !secret
           ? ctx.facts?.thumbnail(source.path, ctx.roots, ctx.limitBytes, playable)
           : undefined;
       // Taken from the budget before reading: by the size (UTF-8 text has at most as many characters as bytes).
@@ -731,7 +759,7 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
         ...(stat === null ? { missing: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(image && stat && !outside && !tooLarge ? { image } : {}),
-        ...(playable && stat && !outside && !tooLarge
+        ...(playable && stat && !outside && !tooLarge && !secret
           ? { audio: mediaView(playable, audioKey, bytes) }
           : {}),
         ...(preview ? { preview } : {}),
@@ -747,22 +775,21 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
       const unavailable = data === undefined && text === undefined;
       const type = imageType(source.name, source.mimeType);
       // Flagged only for what would be shown inline (#211): image or audio data, or text that is not an image.
+      // By the content it carries (#188 review): a text resource named `notes.mp3` is limited as text.
       const tooLarge =
-        type || playable
-          ? data !== undefined && data.length > ctx.limitBytes
+        data !== undefined
+          ? (type !== undefined || playable !== undefined) && data.length > ctx.limitBytes
           : text !== undefined && base64Length(Buffer.byteLength(text)) > ctx.limitBytes;
       // Audio blocks are keyed as they are; a blob resource gets its own block (#188), under the type it plays as.
       const audioKey =
         playable && data && !tooLarge
-          ? ctx.images?.key(playableBlock(source, playable, data))
+          ? ctx.images?.key(typedBlock(source, 'audio', playable, data))
           : undefined;
       let image: ImageView | undefined;
       if (type) {
         // Image blocks are keyed as they are (#59); a blob resource that is an image gets its own block.
         const key =
-          data && !tooLarge
-            ? ctx.images?.key(source.block ?? { type: 'image', mimeType: type, data })
-            : undefined;
+          data && !tooLarge ? ctx.images?.key(typedBlock(source, 'image', type, data)) : undefined;
         image = {
           mimeType: type,
           ...(key ? { key } : {}),
@@ -791,21 +818,28 @@ export function fileCard(ctx: FileCardContext, source: FileSource, index: number
   }
 }
 
-/** Audio blocks under the type they play as (#188), one per source block, so a re-render does not rehash. */
-const playableBlocks = new WeakMap<object, Record<string, unknown>>();
+/**
+ * Media blocks under the type they are shown as (#188), one per source block, so a re-render does not rehash and the
+ * image registry's weak reference stays alive as long as the source block does (#188 review).
+ */
+const typedBlocks = new WeakMap<object, Record<string, unknown>>();
 
-/** The block whose data an embedded audio card plays (#188): its own block when it has the type it plays as. */
-function playableBlock(
+/**
+ * The block whose data an embedded image or audio card shows: its own block when it has that type, else one held by
+ * it. Every embedded source with data has a block (ACP image and audio blocks, blob resources).
+ */
+function typedBlock(
   source: Extract<FileSource, { kind: 'embedded' }>,
+  kind: 'image' | 'audio',
   mimeType: string,
   data: string,
 ): Record<string, unknown> {
   const own = source.block;
   if (own?.['mimeType'] === mimeType && own['data'] === data) return own;
-  if (!own) return { type: 'audio', mimeType, data };
-  let block = playableBlocks.get(own);
-  if (block?.['mimeType'] !== mimeType || block['data'] !== data)
-    playableBlocks.set(own, (block = { type: 'audio', mimeType, data }));
+  if (!own) return { type: kind, mimeType, data };
+  let block = typedBlocks.get(own);
+  if (block?.['type'] !== kind || block['mimeType'] !== mimeType || block['data'] !== data)
+    typedBlocks.set(own, (block = { type: kind, mimeType, data }));
   return block;
 }
 
@@ -1031,7 +1065,8 @@ export class FileFactsCache implements FileFacts {
     const stat = this.stats.get(absPath)?.value;
     const type = mimeType ?? imageMimeForName(absPath);
     if (!stat || !type || base64Length(stat.bytes) > limitBytes || !this.images) return undefined;
-    const id = [absPath, type, stat.mtime, limitBytes, ...roots].join('\0');
+    // The size too (#188 review): a file replaced with its modification time kept has a new size.
+    const id = [absPath, type, stat.mtime, stat.bytes, limitBytes, ...roots].join('\0');
     const cached = this.thumbs.get(id);
     if (cached) {
       // Most recently used last.
@@ -1181,9 +1216,18 @@ async function readThumbnail(
   limitBytes: number,
 ): Promise<string | undefined> {
   try {
-    if (base64Length(bytes) > limitBytes || !(await isAllowedPath(absPath, roots)))
+    if (
+      base64Length(bytes) > limitBytes ||
+      isSecretFile(absPath) ||
+      !(await isAllowedPath(absPath, roots))
+    )
       return undefined;
-    const data = await fs.readFile(absPath);
+    // The file itself, symlinks resolved (#188 review, as #241's previews): `clip.mp3` linking to `.env` is a secret
+    // too. The resolved path, checked inside the resolved roots, is the one read.
+    const real = await fs.realpath(absPath);
+    const realRoots = await Promise.all(roots.map((r) => fs.realpath(r).catch(() => r)));
+    if (isSecretFile(real) || !isWithinRoots(real, realRoots)) return undefined;
+    const data = await fs.readFile(real);
     return base64Length(data.length) > limitBytes ? undefined : data.toString('base64');
   } catch {
     return undefined;

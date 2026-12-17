@@ -228,6 +228,46 @@ suite('Image attachments in the chat (#59)', () => {
         { type: 'content', content: { type: 'audio', mimeType: 'audio/mpeg', bytes: 1 } },
       ],
     );
+    // Embedded media resources drop their blob too (#188 review), by type or by name; other blobs are kept.
+    const res = (resource: Record<string, unknown>) => ({ type: 'resource', resource });
+    assert.deepEqual(
+      withoutImageData([
+        res({ uri: 'mem://a/clip', mimeType: 'audio/ogg', blob: 'YWJj' }),
+        res({ uri: 'mem://a/run.mp4?x=1', blob: 'YQ==' }),
+        res({ uri: 'mem://a/data.bin', mimeType: 'application/octet-stream', blob: 'YQ==' }),
+        { type: 'content', content: res({ uri: 'mem://a/s.png', blob: 'YQ==' }) },
+      ]),
+      [
+        res({ uri: 'mem://a/clip', mimeType: 'audio/ogg', bytes: 3 }),
+        res({ uri: 'mem://a/run.mp4?x=1', bytes: 1 }),
+        res({ uri: 'mem://a/data.bin', mimeType: 'application/octet-stream', blob: 'YQ==' }),
+        { type: 'content', content: res({ uri: 'mem://a/s.png', bytes: 1 }) },
+      ],
+    );
+  });
+
+  test('a replayed user message holding only audio shows an [audio] chip (#188 review)', () => {
+    const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    store.addSession(
+      {
+        id: 's',
+        harnessId: 'mock',
+        cwd: '/repo',
+        additionalDirectories: [],
+        archived: false,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastSeenAt: '2026-01-01T00:00:00.000Z',
+      },
+      { connected: true },
+    );
+    const { text, attachments } = blocksText([
+      { type: 'audio', mimeType: 'audio/wav', data: 'YWJj' },
+    ]);
+    store.apply('s', [{ type: 'MessageUpsert', role: 'user', messageId: 'u1', text, attachments }]);
+    const ctx: ChatContext = { store, harnessDisplayName: () => 'Mock' };
+    const user = chatItems(ctx, store.get('s')!).find((i) => i.kind === 'user');
+    assert.ok(user?.kind === 'user');
+    assert.deepEqual(user.attachments, ['[audio]']);
   });
 
   test('chat items: images by key on messages and tool calls, placeholders without data', () => {

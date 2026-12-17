@@ -370,6 +370,11 @@ suite('Chat file cards (integration, #187)', function () {
       'audio preview',
     );
 
+    // Open on audio VS Code cannot play says so instead of showing the bytes in a text editor (#188 review).
+    await click(id, 'clip.m4a', 'open');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(tabFor(m4a), false, 'no editor for audio VS Code cannot play');
+
     // Open in Default App hands the .m4a to the system (recorded by the test prompter, never launched).
     await click(id, 'clip.m4a', 'openDefault');
     await waitFor(() => prompter.defaultAppFiles.length === 1, 10_000, 'default app');

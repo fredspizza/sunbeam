@@ -127,7 +127,9 @@ export class VscodePrompter implements Prompter {
   }
 
   async openInDefaultApp(file: string): Promise<void> {
-    await vscode.env.openExternal(vscode.Uri.file(file));
+    // `false` when the system could not open it (#188 review): thrown, so the file action reports it.
+    if (!(await vscode.env.openExternal(vscode.Uri.file(file))))
+      throw new Error('the system has no app that opens it');
   }
 
   search(options: {

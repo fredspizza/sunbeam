@@ -220,8 +220,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     is flagged "Too large to show"; audio outside the folders, remote links and types the chat does not play get no
     player. Preview and Open use VS Code's built-in audio preview (`*.mp3`, `*.wav`, `*.ogg`, `*.oga`; by editor id
     when only the MIME type tells); `.opus`, `.m4a`, `.aac` and `.flac` also offer Open in Default App under the same
-    rules as video. Save As as for other files. Audio data is not cached: after a reload the card says "Not kept", and
-    text-only consumers read `[audio]`.
+    rules as video. Save As as for other files. Audio is never read from files that usually hold secrets (also through
+    a symlink). Audio data, and the blobs of embedded image, audio and video resources, are not cached: after a reload
+    the card says "Not kept". Text-only consumers and user message chips read `[audio]`.
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI. So are network locations (#209): a `file:` URI naming a host other than `localhost`, and UNC or
     `//`-prefixed paths (also once converted); they are never stat-ed or read.

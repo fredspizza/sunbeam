@@ -73,10 +73,18 @@ export function isImageMime(mimeType: string): boolean {
   return IMAGE_MIME_TYPES.includes(mimeType.toLowerCase());
 }
 
+/**
+ * A table's own value for a key (#188 review): file extensions and MIME types come from agents, and a plain lookup
+ * of `constructor` or `__proto__` would return `Object.prototype` members.
+ */
+export function ownValue(table: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** The image type of a file name or path by its extension, if it is an accepted image. */
 export function imageMimeForName(name: string): string | undefined {
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? undefined : EXTENSION_TYPES[name.slice(dot + 1).toLowerCase()];
+  return dot < 0 ? undefined : ownValue(EXTENSION_TYPES, name.slice(dot + 1).toLowerCase());
 }
 
 /** The file extension for an image type (`png` for unknown types). */

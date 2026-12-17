@@ -309,7 +309,7 @@ suite('File cards (#187)', () => {
     );
     assert.equal(unknown.icon, 'music');
     assert.equal(unknown.audio, undefined);
-    assert.equal(fileSource({ type: 'audio', data: 'AAAA' })?.name, 'audio.audio');
+    assert.equal(fileSource({ type: 'audio', data: 'AAAA' })?.name, 'audio.bin');
     // A type with parameters plays as its base type, from a block of that type (keyed once per source block).
     const opus = { type: 'audio', mimeType: 'audio/opus; rate=48000', data: 'AAAA' };
     const opusCard = fileCard(ctx, fileSource(opus)!, 0);
@@ -343,6 +343,162 @@ suite('File cards (#187)', () => {
     assert.equal(m4aCard.mimeType, 'audio/mp4');
     assert.equal(m4aCard.defaultApp, true);
     assert.equal(fileCard({ ...ctx, remote: true }, m4a, 0).defaultApp, undefined);
+  });
+
+  test('audio review fixes (#188 review): types, prototype names, text limits, blobs, names', () => {
+    const images = new ImageRegistry();
+    const ctx = { roots: ['/repo'], limitBytes: 1000, images, facts: facts({}) };
+    // Prototype member names never match a type table (they used to crash the chat).
+    for (const name of ['a.constructor', 'a.toString', 'a.__proto__', 'a.hasOwnProperty']) {
+      assert.equal(videoType(name, undefined), undefined, name);
+      assert.equal(audioType(name, undefined), undefined, name);
+      const src = fileSource({
+        type: 'resource',
+        resource: { uri: `mem://x/${name}`, text: 'x' },
+      })!;
+      assert.equal(fileCard(ctx, src, 0).icon, 'file', name);
+    }
+    assert.equal(
+      fileSource({ type: 'audio', mimeType: 'audio.bin', data: 'AAAA' })?.name,
+      'audio.bin',
+    );
+
+    // An audio type rules out video by extension.
+    assert.equal(videoType('recording.mp4', 'audio/mp4'), undefined);
+    const rec = fileCard(
+      ctx,
+      fileSource({
+        type: 'resource',
+        resource: { uri: 'mem://x/recording.mp4', mimeType: 'audio/mp4', blob: 'AAAA' },
+      })!,
+      0,
+    );
+    assert.equal(rec.icon, 'music');
+    assert.equal(rec.audio?.mimeType, 'audio/mp4');
+
+    // Text resources named like audio are limited as text.
+    const notes = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/notes.mp3', text: 'x'.repeat(5000) },
+    })!;
+    const notesCard = fileCard(ctx, notes, 0);
+    assert.equal(notesCard.tooLarge, true);
+    assert.equal(notesCard.text, undefined);
+
+    // A blob without a type keeps one block per resource: the same key, held as long as the resource.
+    const res = { uri: 'mem://x/clip.mp3', blob: 'AAAA' };
+    const first = fileCard(ctx, fileSource({ type: 'resource', resource: res })!, 0).audio?.key;
+    assert.ok(first);
+    const block = (fileSource({ type: 'resource', resource: res }) as { block?: unknown }).block;
+    assert.ok(block, 'a block held by the resource');
+    assert.equal(
+      block,
+      (fileSource({ type: 'resource', resource: res }) as { block?: unknown }).block,
+    );
+    assert.equal(
+      fileCard(ctx, fileSource({ type: 'resource', resource: res })!, 0).audio?.key,
+      first,
+    );
+    // Image blobs without a type still get a thumbnail.
+    const png = fileCard(
+      ctx,
+      fileSource({ type: 'resource', resource: { uri: 'mem://x/a.png', blob: PNG } })!,
+      0,
+    );
+    assert.ok(png.image?.key);
+
+    // Never a thumbnail and a player on one card: an explicit audio type wins over an image name, an image name over
+    // the path's audio extension.
+    const thumbs = facts(
+      { '/repo/clip.mp3': 10, '/repo/photo.png': 10 },
+      {
+        '/repo/clip.mp3': 'img-k',
+        '/repo/photo.png': 'img-k',
+      },
+    );
+    const both = (link: Record<string, unknown>) =>
+      fileCard({ ...ctx, facts: thumbs }, fileSource(link)!, 0);
+    const cover = both({ type: 'resource_link', uri: 'file:///repo/clip.mp3', name: 'cover.png' });
+    assert.ok(cover.image && !cover.audio);
+    const typed = both({
+      type: 'resource_link',
+      uri: 'file:///repo/photo.png',
+      name: 'photo.png',
+      mimeType: 'audio/mpeg',
+    });
+    assert.ok(typed.audio && !typed.image);
+
+    // Unknown audio types are named by their subtype, never `.audio`.
+    const name = (mimeType: string) => fileSource({ type: 'audio', mimeType, data: 'AAAA' })?.name;
+    assert.equal(name('audio/webm'), 'audio.webm');
+    assert.equal(name('audio/x-aiff'), 'audio.aiff');
+    assert.equal(name('audio/vnd.weird+stuff'), 'audio.bin');
+    assert.equal(
+      fileSource({ type: 'resource', resource: { mimeType: 'audio/x-aiff', blob: 'AAAA' } })?.name,
+      'resource.aiff',
+    );
+  });
+
+  test('audio is never read from files that usually hold secrets (#188 review)', async () => {
+    // The card does not ask for a secret file's data, whatever type the agent gives it.
+    const asked: string[] = [];
+    const f = {
+      ...facts({ '/repo/.env': 10, '/repo/id_rsa': 10 }),
+      thumbnail: (p: string) => {
+        asked.push(p);
+        return 'aud-x';
+      },
+    };
+    const ctx = { roots: ['/repo'], limitBytes: 1000, facts: f };
+    for (const uri of ['file:///repo/.env', 'file:///repo/id_rsa']) {
+      const card = fileCard(
+        ctx,
+        fileSource({ type: 'resource_link', uri, name: 'clip.mp3', mimeType: 'audio/mpeg' })!,
+        0,
+      );
+      assert.equal(card.audio, undefined, uri);
+    }
+    assert.deepEqual(asked, []);
+
+    // The reader refuses a secret path and a symlink to one, and reads an ordinary file.
+    const dir = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-audio-secret-')),
+    );
+    try {
+      await fs.writeFile(path.join(dir, '.env'), 'TOKEN=1');
+      await fs.writeFile(path.join(dir, 'ok.mp3'), 'ID3');
+      await fs.symlink(path.join(dir, '.env'), path.join(dir, 'clip.mp3'));
+      let now = 0;
+      const cache = new FileFactsCache(
+        () => undefined,
+        new ImageRegistry(),
+        () => now,
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 50));
+      const read = async (file: string) => {
+        cache.stat(file);
+        await settle();
+        cache.thumbnail(file, [dir], 1000, 'audio/mpeg');
+        await settle();
+        return cache.thumbnail(file, [dir], 1000, 'audio/mpeg');
+      };
+      assert.equal(await read(path.join(dir, '.env')), undefined);
+      assert.equal(await read(path.join(dir, 'clip.mp3')), undefined, 'a symlink to a secret');
+      const ok = path.join(dir, 'ok.mp3');
+      const before = await read(ok);
+      assert.match(before ?? '', /^aud-mpeg-/);
+
+      // Replaced with its modification time kept: the new size reads it again, so the player plays the new audio.
+      const { mtime } = await fs.stat(ok);
+      await fs.writeFile(ok, 'ID3 new');
+      await fs.utimes(ok, mtime, mtime);
+      now += 60 * 60 * 1000;
+      const after = await read(ok);
+      assert.match(after ?? '', /^aud-mpeg-/);
+      assert.notEqual(after, before);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('audio plays inline only inside the folders within the limit (#188)', () => {
