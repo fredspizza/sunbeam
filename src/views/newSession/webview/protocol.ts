@@ -139,6 +139,8 @@ export type FormMessage =
   | { type: 'browse' }
   /** #160: open Manage Harnesses. */
   | { type: 'manageHarnesses' }
+  /** #159: open Manage MCP Servers. */
+  | { type: 'manageMcpServers' }
   /** #222: save the form's settings as a start option. */
   | { type: 'saveStartOption' }
   | { type: 'create' }

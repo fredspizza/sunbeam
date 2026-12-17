@@ -251,5 +251,8 @@ textarea:focus {
 }
 
 .mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 4px 0;
 }

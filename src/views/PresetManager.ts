@@ -166,6 +166,7 @@ function parseMessage(raw: unknown): PresetsWebviewMessage | undefined {
   switch (m['type']) {
     case 'ready':
     case 'openSettingsJson':
+    case 'manageMcpServers':
       return { type: m['type'] };
     case 'fields': {
       const edited = parseStrings(m['edited']);
@@ -654,6 +655,9 @@ export class PresetManager implements vscode.Disposable {
       case 'retryProbe':
         // Not awaited: a probe may take minutes; `probes.onDidChange` updates the panel.
         void this.deps.probes?.probe(msg.harness);
+        return;
+      case 'manageMcpServers':
+        await vscode.commands.executeCommand('sunbeam.manageMcpServers');
         return;
       case 'openSettingsJson':
         await vscode.commands.executeCommand('workbench.action.openSettingsJson');

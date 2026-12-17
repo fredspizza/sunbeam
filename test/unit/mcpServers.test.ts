@@ -9,6 +9,7 @@ import { toV2McpServers } from '../../src/acp/protocol/v2';
 import { REDACTED } from '../../src/acp/redact';
 import { type McpServerSpec } from '../../src/acp/types';
 import { buildHarnessDefinitions } from '../../src/harness/resolve';
+import { mcpInfoRows } from '../../src/views/infoPresentation';
 import {
   expandMcpJsonVars,
   filterBySupport,
@@ -224,6 +225,17 @@ suite('MCP servers (#66): resolution', () => {
     );
     assert.deepEqual(r.servers, []);
     assert.deepEqual(r.skipped, [{ name: 'x', reason: 'command "missing" not found on PATH' }]);
+  });
+
+  test('#159 review: a skipped command shows as configured, never with an ${env:…} value filled in', async () => {
+    const { d } = deps({});
+    const r = await resolveMcpServers(
+      input({ globalServers: { x: { command: '${env:TOKEN}' } } }),
+      d,
+    );
+    assert.deepEqual(r.skipped, [
+      { name: 'x', reason: 'command "${env:TOKEN}" not found on PATH' },
+    ]);
   });
 
   test('invalid .mcp.json is warned about, not thrown', async () => {
@@ -681,6 +693,40 @@ suite('MCP servers (#66): sent on new and resume (mock agent)', function () {
   }
 
   const stdio = (): McpServerSpec => ({ ...STDIO, command: process.execPath });
+
+  test('#159 PR B: Session Info learns what each setup sent and left out', async () => {
+    const kv = new Map<string, unknown>();
+    const rig = window(kv, cacheDir, [stdio(), HTTP, SSE]);
+    rigs.push(rig);
+    const s = await rig.service.startSession('mcp-v1', dir);
+    const setup = rig.store.getSession(s.id)?.mcpSetup;
+    assert.ok(setup, 'kept on the live session');
+    assert.deepEqual(
+      setup.sent.map((x) => `${x.name}:${x.transport}:${x.source}`),
+      [`${STDIO.name}:stdio:settings`, `${HTTP.name}:http:settings`],
+    );
+    assert.deepEqual(setup.skipped, [
+      { name: 'old', reason: 'the agent does not support SSE MCP servers' },
+    ]);
+    assert.deepEqual(
+      mcpInfoRows(rig.store.getSession(s.id)!).map((r) => `${r.icon}:${r.label}:${r.description}`),
+      [
+        `server:${STDIO.name}:stdio · settings`,
+        `server:${HTTP.name}:http · settings`,
+        'warning:old:not sent',
+      ],
+    );
+    const fresh = {
+      ...rig.store.getSession(s.id)!,
+      mcpSetup: undefined,
+      record: { ...rig.store.getSession(s.id)!.record, startMcpServers: ['a', 'b'] },
+    };
+    assert.deepEqual(
+      mcpInfoRows(fresh).map((r) => `${r.label}:${r.description}`),
+      ['Custom list:a, b'],
+      'before the first setup in this window: the selection',
+    );
+  });
 
   test('v1: stdio and http sent (sse not advertised: skipped and reported); secrets redacted in the log', async () => {
     const r = await roundTrip('mcp-v1', [stdio(), HTTP, SSE]);

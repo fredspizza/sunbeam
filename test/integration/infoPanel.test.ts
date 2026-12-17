@@ -134,8 +134,14 @@ suite('Session Info panel (integration)', () => {
     assert.equal(api.selection.focusedId, sessionId);
     const tree = await rows();
     // Environment first (#203); the workspace is a git repository on `main`, so it has the branch row from the
-    // start. Subagents are in the Sessions panel (#103).
-    assert.deepEqual(labels(tree), ['Environment', 'Settings', 'Plan', 'Modified Files']);
+    // start. Subagents are in the Sessions panel (#103). MCP Servers: top-level sessions only (#159).
+    assert.deepEqual(labels(tree), [
+      'Environment',
+      'Settings',
+      'MCP Servers',
+      'Plan',
+      'Modified Files',
+    ]);
     assert.deepEqual(
       section(tree, 'Environment')?.children.map((r) => [
         r.label,
@@ -622,7 +628,7 @@ suite('Environment directories (integration, #203)', () => {
       const top = await provider.getChildren();
       assert.deepEqual(
         top.map((e) => (e.type === 'section' ? e.section : e.type)),
-        ['environment', 'files'],
+        ['environment', 'mcp', 'files'],
         'Environment without git; no Settings before the agent reports any',
       );
       const env = await infoRows(provider, infoSection(id, 'environment'));

@@ -19,6 +19,7 @@ import {
   toSpec,
   type McpServerEntry,
   type McpServerMap,
+  type McpServerSource,
   type SkippedMcpServer,
 } from './mcpServers';
 
@@ -94,6 +95,8 @@ export function mcpJsonHash(servers: unknown): string {
 export interface ResolvedMcpServers {
   servers: McpServerSpec[];
   skipped: SkippedMcpServer[];
+  /** #159: where each sent server came from, by name (Session Info). */
+  sources?: Record<string, McpServerSource> | undefined;
 }
 
 async function readMcpJsonServers(
@@ -205,7 +208,9 @@ export async function resolveMcpServers(
     if (entry.transport === 'stdio') {
       const command = await absoluteCommand(entry.command, input, deps);
       if (!command) {
-        skipped.push({ name: entry.name, reason: `command "${entry.command}" not found on PATH` });
+        // The command as configured, not expanded: an `${env:…}` value is never shown (#159 review).
+        const shown = raw.transport === 'stdio' ? raw.command : entry.command;
+        skipped.push({ name: entry.name, reason: `command "${shown}" not found on PATH` });
         continue;
       }
       servers.push(toSpec({ ...entry, command }));
@@ -213,5 +218,5 @@ export async function resolveMcpServers(
       servers.push(toSpec(entry));
     }
   }
-  return { servers, skipped };
+  return { servers, skipped, sources: Object.fromEntries(merged.map((e) => [e.name, e.source])) };
 }

@@ -713,10 +713,21 @@ export interface SessionLive extends SessionData {
   quota?: QuotaSnapshot | undefined;
   /** Agent instructions at the last setup (#55); in memory only, unknown until connected. */
   agentInstructions?: AgentInstructionsState | undefined;
+  /** #159: the MCP servers sent at the last setup, and those left out; in memory only, unknown until connected. */
+  mcpSetup?: McpSetupState | undefined;
   /** Reconnect progress or the reason the session is disconnected (phase 8). */
   issue?: ConnectionIssue | undefined;
   /** `cache`: the transcript was restored from the local cache, not replayed by the agent. */
   history?: HistorySource | undefined;
+}
+
+/** #159: where a server sent at setup came from. */
+export type McpSetupSource = 'mcp.json' | 'settings' | 'managed' | 'harness' | 'builtin';
+
+/** #159: the MCP servers a session's last setup sent (Session Info), and those left out with the reason. */
+export interface McpSetupState {
+  sent: { name: string; transport: string; source: McpSetupSource }[];
+  skipped: { name: string; reason: string }[];
 }
 
 export interface SubagentNode extends SessionData {

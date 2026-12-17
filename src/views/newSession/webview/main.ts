@@ -245,6 +245,9 @@ const mcp = mcpPicker({
   value: null,
   resetTo: () => view?.mcp.presetValue ?? null,
   resetTitle: 'Go back to the MCP servers of the chosen start options',
+  manage: () => {
+    post({ type: 'manageMcpServers' });
+  },
   onChange: (value) => {
     post({ type: 'mcp', value });
   },

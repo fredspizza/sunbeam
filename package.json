@@ -49,6 +49,12 @@
         "icon": "$(server-process)"
       },
       {
+        "command": "sunbeam.manageMcpServers",
+        "title": "Manage MCP Servers",
+        "category": "Sunbeam",
+        "icon": "$(server)"
+      },
+      {
         "command": "sunbeam.managePresets",
         "title": "Manage Presets",
         "category": "Sunbeam",
@@ -944,6 +950,11 @@
           "command": "sunbeam.managePresets",
           "when": "view == sunbeam.sessions",
           "group": "4_harnesses@2"
+        },
+        {
+          "command": "sunbeam.manageMcpServers",
+          "when": "view == sunbeam.sessions",
+          "group": "4_harnesses@3"
         },
         {
           "command": "sunbeam.prompts.add",

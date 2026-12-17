@@ -163,6 +163,7 @@ function parseFormMessage(raw: unknown): FormMessage | undefined {
     case 'create':
     case 'cancel':
     case 'manageHarnesses':
+    case 'manageMcpServers':
     case 'retryProbe':
     case 'saveStartOption':
       return { type: m['type'] };
@@ -366,6 +367,9 @@ class NewSessionForm implements vscode.Disposable {
         return;
       case 'manageHarnesses':
         await vscode.commands.executeCommand('sunbeam.manageHarnesses');
+        return;
+      case 'manageMcpServers':
+        await vscode.commands.executeCommand('sunbeam.manageMcpServers');
         return;
       case 'saveStartOption': {
         const draft = this.model.startOptionDraft();

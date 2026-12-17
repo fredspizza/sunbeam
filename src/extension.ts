@@ -45,6 +45,7 @@ import { ReviewActions } from './chat/reviewActions';
 import { IdeActions } from './chat/ideActions';
 import { PromptEditors } from './chat/promptEditor';
 import { PresetManager } from './views/PresetManager';
+import { McpManager } from './views/McpManager';
 import { VscodePrompter, type Prompter } from './views/Prompter';
 import { SelectionService } from './views/SelectionService';
 import { SessionsPanel } from './views/SessionsPanel';
@@ -112,6 +113,8 @@ export interface SunbeamApi {
   harnessManager: HarnessManager;
   /** Manage Presets (#237). */
   presetManager: PresetManager;
+  /** Manage MCP Servers (#159). */
+  mcpManager: McpManager;
   /** Quota panel and status bar items (#183). */
   quota: QuotaView;
   quotaTracker: QuotaTracker;
@@ -726,6 +729,17 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     testMode,
   });
   context.subscriptions.push(presetManager);
+  const mcpManager = new McpManager({
+    registry,
+    managed: managedMcpServers,
+    approvals: mcpSettings.approvals,
+    probes: harnessProbes,
+    prompter: () => prompter,
+    extensionUri: context.extensionUri,
+    log,
+    testMode,
+  });
+  context.subscriptions.push(mcpManager);
   // #183: account quota per harness; disabled or removed harnesses drop out.
   const quotaTracker = new QuotaTracker(store, (id) => {
     const def = registry.get(id);
@@ -857,6 +871,9 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     vscode.commands.registerCommand('sunbeam.managePresets', () => {
       presetManager.open();
     }),
+    vscode.commands.registerCommand('sunbeam.manageMcpServers', () => {
+      mcpManager.open();
+    }),
     vscode.commands.registerCommand('sunbeam.showProtocolLog', (sessionId?: unknown) =>
       manager?.showProtocolLog(typeof sessionId === 'string' ? sessionId : undefined),
     ),
@@ -912,6 +929,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     promptLibraryPanel,
     harnessManager,
     presetManager,
+    mcpManager,
     quota,
     quotaTracker,
     ideActions,

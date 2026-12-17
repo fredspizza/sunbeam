@@ -5,7 +5,15 @@
 import path from 'node:path';
 import { isProposedPlanId, proposedPlan } from '../model/plans';
 import { type SessionStore } from '../model/SessionStore';
-import { type ModifiedFile, type Plan, type PlanEntry, type SessionNode } from '../model/types';
+import { recordStartMcpServers } from '../model/config';
+import {
+  type McpSetupSource,
+  type ModifiedFile,
+  type Plan,
+  type PlanEntry,
+  type SessionLive,
+  type SessionNode,
+} from '../model/types';
 import { truncate } from './sessionPresentation';
 
 /** Plan entry icon (§6.4): pending → circle-large-outline, in_progress → spinner, completed → green check. */
@@ -147,4 +155,64 @@ export function directoryRow(
     tooltip: exists ? `${name}: ${dir}` : `${name} not found: ${dir}`,
     icon: exists ? 'folder' : 'warning',
   };
+}
+
+const MCP_SOURCE_LABEL: Record<McpSetupSource, string> = {
+  'mcp.json': '.mcp.json',
+  settings: 'settings',
+  managed: 'managed',
+  harness: 'harness',
+  builtin: 'built-in',
+};
+
+/** #159: one row of Session Info's MCP Servers section. */
+export interface McpInfoRow {
+  key: string;
+  label: string;
+  description: string;
+  tooltip: string;
+  icon: 'server' | 'warning' | 'info';
+}
+
+/**
+ * #159: the MCP servers of a session (its root for a subagent): those its last setup sent, then those left out with
+ * the reason. Before the first setup in this window, its selection (Default or the Custom names) instead.
+ */
+export function mcpInfoRows(root: SessionLive): McpInfoRow[] {
+  const setup = root.mcpSetup;
+  if (!setup) {
+    const selection = recordStartMcpServers(root.record);
+    return [
+      {
+        key: 'selection',
+        label: selection === 'default' ? 'Default set' : 'Custom list',
+        description:
+          selection === 'default'
+            ? 'listed once the session connects'
+            : selection.length
+              ? selection.join(', ')
+              : 'no servers',
+        tooltip:
+          'The servers sent are listed once the session connects in this window; .mcp.json and harness servers ' +
+          'are added then too.',
+        icon: 'info',
+      },
+    ];
+  }
+  return [
+    ...setup.sent.map((s): McpInfoRow => ({
+      key: `sent/${s.name}`,
+      label: s.name,
+      description: `${s.transport} · ${MCP_SOURCE_LABEL[s.source]}`,
+      tooltip: `Sent to the agent at the last start or reconnect (${MCP_SOURCE_LABEL[s.source]}).`,
+      icon: 'server',
+    })),
+    ...setup.skipped.map((s): McpInfoRow => ({
+      key: `skipped/${s.name}`,
+      label: s.name,
+      description: 'not sent',
+      tooltip: `Not sent: ${s.reason}.`,
+      icon: 'warning',
+    })),
+  ];
 }

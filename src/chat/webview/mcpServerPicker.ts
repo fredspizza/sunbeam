@@ -40,6 +40,25 @@ export interface McpPickerOptions {
    * it on a Default preset would turn it into Custom; review finding on #159).
    */
   resetOnlyCustom?: boolean | undefined;
+  /** Opens Manage MCP Servers (#159 PR B): a link next to Reset. */
+  manage?: (() => void) | undefined;
+}
+
+/** The Manage MCP Servers… button, when the panel can open it. */
+function manageButton(manage: (() => void) | undefined): HTMLElement | null {
+  if (!manage) return null;
+  const b = h(
+    'button',
+    {
+      type: 'button',
+      class: 'button secondary',
+      'data-action': 'mcp-manage',
+      title: 'Add, edit or remove MCP servers, and choose the default set',
+    },
+    'Manage MCP Servers…',
+  );
+  b.addEventListener('click', manage);
+  return b;
 }
 
 export function defaultNames(choices: readonly McpChoiceView[]): string[] {
@@ -109,7 +128,7 @@ export function mcpPicker(o: McpPickerOptions): McpPicker {
     def.row,
     custom.row,
     list,
-    h('div', { class: 'mcp-actions' }, reset),
+    h('div', { class: 'mcp-actions' }, reset, manageButton(o.manage)),
     extra,
   );
 

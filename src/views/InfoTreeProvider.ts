@@ -16,6 +16,7 @@ import {
   showNoPlan,
   shownPlan,
   visiblePlans,
+  mcpInfoRows,
 } from './infoPresentation';
 import { infoFileUri, type InfoFileDecorations } from './FileDecorations';
 import { type SelectionService } from './SelectionService';
@@ -28,7 +29,7 @@ import {
 } from './sessionPresentation';
 import { isTemporary } from './temporaryPresentation';
 
-export type InfoSection = 'environment' | 'settings' | 'plan' | 'files';
+export type InfoSection = 'environment' | 'settings' | 'mcp' | 'plan' | 'files';
 
 export type InfoElement =
   /** `branch`: the Environment section has a branch row (its review actions apply). */
@@ -53,7 +54,9 @@ export type InfoElement =
   | { type: 'planDoc'; nodeId: string; planId: string }
   | { type: 'noPlan'; nodeId: string }
   | { type: 'file'; nodeId: string; path: string; status?: string | undefined; branchView: boolean }
-  | { type: 'branchChangesUnavailable'; nodeId: string };
+  | { type: 'branchChangesUnavailable'; nodeId: string }
+  /** #159: a row of the MCP Servers section (`mcpInfoRows` key). */
+  | { type: 'mcpServer'; nodeId: string; key: string };
 
 async function isDirectory(p: string): Promise<boolean> {
   try {
@@ -72,6 +75,7 @@ export const CHANGE_SETTING = 'sunbeam.changeSetting';
 const SECTION_LABELS: Record<InfoSection, string> = {
   environment: 'Environment',
   settings: 'Settings',
+  mcp: 'MCP Servers',
   plan: 'Plan',
   files: 'Modified Files',
 };
@@ -208,6 +212,16 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
           }
           case 'files':
             return this.files(node);
+          case 'mcp': {
+            const root = this.store.rootOf(nodeId);
+            return root
+              ? mcpInfoRows(root).map((r): InfoElement => ({
+                  type: 'mcpServer',
+                  nodeId,
+                  key: r.key,
+                }))
+              : [];
+          }
         }
         return [];
       case 'plan': {
@@ -219,6 +233,7 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       case 'directory':
       case 'otherOption':
       case 'agentInstructions':
+      case 'mcpServer':
       case 'planEntry':
       case 'planDoc':
       case 'noPlan':
@@ -319,6 +334,8 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       sections.push({ type: 'section', nodeId, section: 'environment', branch });
     }
     if (this.settings(node).length) sections.push({ type: 'section', nodeId, section: 'settings' });
+    // #159: the servers a top-level session was given (subagents share them; not repeated in a drill-in).
+    if (node.kind === 'session') sections.push({ type: 'section', nodeId, section: 'mcp' });
     if (visiblePlans(node).length || showNoPlan(node)) {
       sections.push({ type: 'section', nodeId, section: 'plan' });
     }
@@ -496,7 +513,26 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
         return this.optionItem(node, element.optionId);
       case 'agentInstructions':
         return this.agentInstructionsItem(node);
+      case 'mcpServer':
+        return this.mcpServerItem(node, element.key);
     }
+  }
+
+  /** #159: one server of the MCP Servers section. */
+  private mcpServerItem(node: SessionNode, key: string): vscode.TreeItem {
+    const root = this.store.rootOf(node.id);
+    const row = root ? mcpInfoRows(root).find((r) => r.key === key) : undefined;
+    if (!row) return new vscode.TreeItem('(gone)');
+    const item = new vscode.TreeItem(row.label, vscode.TreeItemCollapsibleState.None);
+    item.id = `${node.id}/mcp/${key}`;
+    item.description = row.description;
+    item.tooltip = row.tooltip;
+    item.iconPath =
+      row.icon === 'warning'
+        ? new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'))
+        : new vscode.ThemeIcon(row.icon);
+    item.contextValue = 'sunbeam.info.mcpServer';
+    return item;
   }
 
   private directoryItem(element: Extract<InfoElement, { type: 'directory' }>): vscode.TreeItem {
@@ -601,6 +637,11 @@ export class InfoTreeProvider implements vscode.TreeDataProvider<InfoElement>, v
       item.description = this.showsBranchChanges
         ? 'all branch changes'
         : `${node.modifiedFiles.size} by the agent`;
+    } else if (section === 'mcp') {
+      const sent = this.store.rootOf(node.id)?.mcpSetup?.sent.length;
+      item.description = sent === undefined ? '' : `${sent} sent`;
+      // Collapsed: most sessions get the same servers; the count says enough.
+      item.collapsibleState = vscode.TreeItemCollapsibleState.Collapsed;
     } else if (section === 'plan') {
       const count = visiblePlans(node).length;
       item.description = count > 1 ? `${count} plans` : '';

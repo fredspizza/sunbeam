@@ -8,7 +8,7 @@
  * new probe succeeds. Failures are only logged. VS Code-free (unit-tested in plain Node).
  */
 import { type AcpConnection } from '../acp/AcpConnection';
-import { type AgentInfo, type SessionUpdateEvent } from '../acp/types';
+import { type AgentInfo, type McpSupport, type SessionUpdateEvent } from '../acp/types';
 import { Emitter } from '../util/emitter';
 import { Limiter } from '../util/limiter';
 import { errorMessage, type Logger } from '../util/logger';
@@ -60,6 +60,8 @@ export interface HarnessProbeResult {
   modes?: ModesState | undefined;
   /** Config options after switching to each model, by model value (the agent's model option only). */
   byModel?: Record<string, ConfigOption[]> | undefined;
+  /** #159 PR B: the MCP transports the agent accepts (Manage MCP Servers shows which harnesses skip a server). */
+  mcp?: McpSupport | undefined;
 }
 
 export interface HarnessProbeState {
@@ -158,7 +160,7 @@ const isOptions = (v: unknown) => Array.isArray(v) && v.every(isOption);
 /** A cached probe result, checked in depth: the form renders it without further checks. */
 function isResult(id: string, r: unknown): r is HarnessProbeResult {
   if (!isRecord(r)) return false;
-  const { byModel, modes, agentInfo } = r;
+  const { byModel, modes, agentInfo, mcp } = r;
   return (
     r['harnessId'] === id &&
     isString(r['probedAt']) &&
@@ -180,7 +182,10 @@ function isResult(id: string, r: unknown): r is HarnessProbeResult {
       (isRecord(agentInfo) &&
         isString(agentInfo['name']) &&
         optionalString(agentInfo['title']) &&
-        optionalString(agentInfo['version'])))
+        optionalString(agentInfo['version']))) &&
+    (mcp === undefined ||
+      (isRecord(mcp) &&
+        (['stdio', 'http', 'sse', 'acp'] as const).every((k) => typeof mcp[k] === 'boolean')))
   );
 }
 
@@ -516,6 +521,7 @@ export class HarnessProbes {
         probedAt: (this.options.now?.() ?? new Date()).toISOString(),
         protocolVersion: connection.protocolVersion,
         ...(connection.agentInfo ? { agentInfo: connection.agentInfo } : {}),
+        mcp: { ...connection.capabilities.mcp },
         options: defaults,
         ...(defaultModes ? { modes: defaultModes } : {}),
         ...(byModel ? { byModel } : {}),
