@@ -789,15 +789,38 @@ Branch: `feat/278-hide-unavailable-quota-pools`. Reported by the user ("unavaila
 in the Quota panel); decisions are recorded on #278.
 
 - `quotaPresentation.ts`: `shownPools` leaves out pools whose state is `unavailable` or unknown (the RFD maps unknown
-  states to unavailable; user decision: hide them too). `quotaPools`, the status bar tags (`meterTags`, so the first
-  shown pool gets no prefix) and the refresh after a reset (`QuotaView.refreshAfterReset`) use only shown pools.
-- `quotaHarnessListed`: a harness is listed when it has a pool to show, or when all it reported was left out as
-  unavailable (user decision); one that only reports meters without a percent is still skipped (#186). The panel
+  states to unavailable; user decision: hide them too). `quotaPools` and the refresh after a reset
+  (`QuotaView.refreshAfterReset`) use only shown pools; the status bar tags (`meterTags`) only the meters shown, so
+  the first shown pool gets no prefix.
+- `quotaHarnessListed`: a harness is listed when it has a pool to show, or when every pool was left out and at least
+  one of them as unavailable (user decision); one whose pools were all left out for meters without a percent is still
+  skipped (#186). The panel
   shows "No quota data." for a listed harness without pools (`RenderedQuota.harnesses[].empty`).
 - The mock `quota` scenario's "Extra usage" pool is now `available` (it was `_paused`, which is now hidden) and gains
   an unavailable and an unknown-state pool that the integration test expects to be left out; a new
   `quota-unavailable` scenario covers the "No quota data." harness.
 - `meterSeverity` still judges unavailable pools severe; it is no longer reached for them by the view.
+
+Review committee (Claude · Opus 5.5, Antigravity · Neon 4, Codex · Astra 6.3) over the branch since `a692dfad00ef`,
+which includes the merged #188, #189 and #260 work. Fixed:
+
+- `fileCards.ts` `editorChoice` (moved there from `fileActions.ts` so it is unit-tested): a file VS Code's media
+  previews take by name opens with `vscode.open`; other media opens in the audio or video preview by editor id when
+  its type plays there (`clip.m4a` typed `audio/mpeg`, `clip.mov` typed `video/mp4`); anything else, video included
+  (`.mov` typed `video/quicktime`), gets the "VS Code cannot play" message instead of a binary text editor.
+- `markdown.ts`: `audio`, `video`, `source` and `track` are forbidden in agent Markdown; `media-src data:` (#188) is
+  only for the file cards' players.
+- `audioType` / `videoType` return nothing for `text/*` types, and `sourceAudio` / `sourceVideo` for embedded text
+  without data; such text keeps its own name (no media extension added) and gets no Open in Default App.
+- `SessionStore`: session messages merge by message id, chunks and full messages alike. Sender and recipient that
+  arrive after the text fill in the existing entry, so #260 collapses one card instead of showing an expanded
+  "unknown session" card and an empty one. A full message with text replaces the entry's text.
+- `images.ts` `isMediaResource` matches the cards: the URI's last segment decoded (`visit%2Emp3`), the block's
+  `mimeType` when the resource has none, the type trimmed; such blobs leave the transcript cache too.
+- Quota status bar tags are built from the meters shown: a pool with only a balance, or without meters, placed first
+  no longer gives the first shown pool a prefix. `quotaHarnessListed`'s comment says what it does.
+- A secret file (`.env`, `id_rsa`) labelled as audio or an image is never flagged "Too large to show".
+- Not covered by a test: the Markdown media tags (no test hook reports rendered message HTML).
 
 ## #265 — Browser tools: fixes from the #145 review committee ✅
 
