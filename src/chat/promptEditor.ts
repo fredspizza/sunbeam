@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { type KeyValueStore } from '../model/persistence';
 import { type SessionStore } from '../model/SessionStore';
 import { type LibraryPrompt } from '../prompts/types';
 import { bodySummary } from '../prompts/variables';
@@ -13,6 +14,7 @@ import { turnActive } from '../model/stateDeriver';
 import { type Logger } from '../util/logger';
 import { composerDisabledReason, nodeTitle } from './chatPresentation';
 import { type TemporaryRuns } from './temporaryRuns';
+import { VscodeSerializedTabs } from './vscodeSerializedTabs';
 import { parsePromptMessage } from './webviewMessages';
 import {
   isPromptFormat,
@@ -23,7 +25,11 @@ import {
   type RenderedPromptEditor,
 } from './webview/promptEditorProtocol';
 
-const PROMPT_EDITOR_VIEW_TYPE = 'sunbeam.promptEditor';
+export const PROMPT_EDITOR_VIEW_TYPE = 'sunbeam.promptEditor';
+/** workspaceState key for open prompt editor tabs (#281: identify un-deserialized tabs after reload). */
+export const OPEN_PROMPT_TABS_KEY = 'sunbeam.openPromptTabs';
+/** workspaceState key for unsaved prompt editor drafts mirrored from webviews (#281). */
+export const PROMPT_DRAFTS_KEY = 'sunbeam.promptDrafts';
 const FORMAT_SETTING = 'chat.promptFormat';
 
 /** What the prompt editor needs from the chat tabs. */
@@ -48,6 +54,8 @@ export interface PromptEditorDeps {
   log: Logger;
   /** The mic button (#89, #128): starts the OS dictation; the webview has focused the editor. */
   dictate?(): Promise<void>;
+  /** Persists open prompt editor tab layout so un-deserialized tabs are not duplicated after reload (#281). */
+  workspaceState?: KeyValueStore | undefined;
   /** Integration tests: the webview reports what it shows and accepts `test*` messages. */
   testMode?: boolean | undefined;
   /** Improve (#134): the transform prompts, and runs on temporary sessions. */
@@ -152,11 +160,39 @@ class PromptPanel {
   }
 }
 
+interface SavedPromptDraft {
+  readonly text: string;
+  readonly format: PromptFormatId;
+}
+
+function parsePromptDrafts(raw: unknown): Map<string, SavedPromptDraft> {
+  const result = new Map<string, SavedPromptDraft>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const obj = value as Record<string, unknown>;
+    if (typeof obj['text'] === 'string' && isPromptFormat(obj['format'])) {
+      result.set(id, { text: obj['text'], format: obj['format'] });
+    }
+  }
+  return result;
+}
+
 export class PromptEditors implements vscode.Disposable {
   private readonly panels = new Map<string, PromptPanel>();
+  private readonly tabs: VscodeSerializedTabs;
+  /** Unsaved prompt editor text and format mirrored from live webviews to workspaceState (#281). */
+  private savedDrafts = new Map<string, SavedPromptDraft>();
+  private disposing = false;
   private readonly disposables: { dispose(): void }[] = [];
 
   constructor(private readonly deps: PromptEditorDeps) {
+    this.tabs = new VscodeSerializedTabs(
+      PROMPT_EDITOR_VIEW_TYPE,
+      OPEN_PROMPT_TABS_KEY,
+      deps.workspaceState,
+    );
+    this.savedDrafts = parsePromptDrafts(deps.workspaceState?.get(PROMPT_DRAFTS_KEY));
     this.disposables.push(
       vscode.window.registerWebviewPanelSerializer(PROMPT_EDITOR_VIEW_TYPE, {
         deserializeWebviewPanel: (panel, state: unknown) => {
@@ -192,15 +228,29 @@ export class PromptEditors implements vscode.Disposable {
       open.panel.reveal(undefined, false);
       return Promise.resolve();
     }
-    // The chat tab is the active one when Edit is clicked, so the new tab opens just right of it.
-    const column = this.deps.target.chatColumn(sessionId) ?? vscode.ViewColumn.Active;
+    const pending = this.tabs.takePending(sessionId);
+    // The chat tab is the active one when Edit is clicked, so the new tab opens just right of it
+    // (or in the pending un-deserialized tab's editor group if replacing one, #281).
+    const column =
+      pending?.viewColumn ?? this.deps.target.chatColumn(sessionId) ?? vscode.ViewColumn.Active;
+    // When replacing an un-deserialized tab, preserve its mirrored unsaved text and format (#281).
+    const saved = pending ? this.savedDrafts.get(sessionId) : undefined;
+    const initialText = saved ? saved.text : text;
+    const initialFormat = saved ? saved.format : lastFormat();
+    const original = saved ? '' : text;
+    const knownBefore = this.tabs.knownTabs();
     const panel = vscode.window.createWebviewPanel(
       PROMPT_EDITOR_VIEW_TYPE,
       this.title(sessionId),
       { viewColumn: column, preserveFocus: false },
       this.panelOptions(),
     );
-    this.adopt(sessionId, panel, text, lastFormat(), text);
+    this.adopt(sessionId, panel, initialText, initialFormat, original, {
+      kind: 'created',
+      knownBefore,
+      requestedColumn: column,
+    });
+    if (pending) this.tabs.closePending(pending);
     return Promise.resolve();
   }
 
@@ -218,18 +268,49 @@ export class PromptEditors implements vscode.Disposable {
     return `Prompt: ${nodeTitle(this.deps.store, sessionId)}`;
   }
 
+  private saveDraft(sessionId: string, text: string, format: PromptFormatId): void {
+    const prev = this.savedDrafts.get(sessionId);
+    if (prev?.text === text && prev.format === format) return;
+    this.savedDrafts.set(sessionId, { text, format });
+    this.persistDrafts();
+  }
+
+  private clearDraft(sessionId: string): void {
+    if (!this.savedDrafts.delete(sessionId)) return;
+    this.persistDrafts();
+  }
+
+  private persistDrafts(): void {
+    if (this.disposing || !this.deps.workspaceState) return;
+    void this.deps.workspaceState.update(PROMPT_DRAFTS_KEY, Object.fromEntries(this.savedDrafts));
+  }
+
   private adopt(
     sessionId: string,
     panel: vscode.WebviewPanel,
     text: string,
     format: PromptFormatId,
     original: string,
+    registration:
+      | {
+          kind: 'created';
+          knownBefore: ReadonlySet<vscode.Tab>;
+          requestedColumn: vscode.ViewColumn;
+        }
+      | { kind: 'restored' },
   ): PromptPanel {
     const dist = vscode.Uri.joinPath(this.deps.extensionUri, 'dist');
     panel.webview.options = this.panelOptions();
     panel.webview.html = editorHtml(panel.webview, dist, randomBytes(16).toString('base64'));
     const prompt = new PromptPanel(sessionId, panel, text, format, original);
     this.panels.set(sessionId, prompt);
+    this.saveDraft(sessionId, text, format);
+    if (registration.kind === 'created') {
+      const col = this.tabs.resolveColumn(panel.viewColumn, registration.requestedColumn);
+      this.tabs.registerCreated(sessionId, col, registration.knownBefore);
+    } else {
+      this.tabs.registerRestored(sessionId, panel.viewColumn, panel.visible);
+    }
     const subscription = panel.webview.onDidReceiveMessage((raw: unknown) => {
       const msg = parsePromptMessage(raw);
       if (!msg) {
@@ -238,10 +319,18 @@ export class PromptEditors implements vscode.Disposable {
       }
       this.handle(prompt, msg);
     });
+    const viewState = panel.onDidChangeViewState((e) => {
+      if (e.webviewPanel.visible) this.tabs.onPanelVisible(sessionId, e.webviewPanel.viewColumn);
+    });
     panel.onDidDispose(() => {
       prompt.disposed = true;
       subscription.dispose();
-      if (this.panels.get(sessionId) === prompt) this.panels.delete(sessionId);
+      viewState.dispose();
+      if (this.panels.get(sessionId) === prompt) {
+        this.panels.delete(sessionId);
+        this.tabs.unregisterLive(sessionId);
+        if (!this.disposing) this.clearDraft(sessionId);
+      }
       // Closed without Send: the editor's text is dropped; the composer keeps (or gets back) what it had.
       if (!prompt.done && prompt.original.trim())
         this.deps.target.setInput(sessionId, prompt.original, { onlyIfEmpty: true });
@@ -249,18 +338,36 @@ export class PromptEditors implements vscode.Disposable {
     return prompt;
   }
 
-  /** Restores a panel after a window reload, from the webview state (session id, text, format). */
-  private restore(panel: vscode.WebviewPanel, state: unknown): void {
+  /**
+   * Restores a panel after a window reload, from the webview state (session id, text, format).
+   * If a live prompt editor already exists for the session, the duplicate is closed and the live tab is
+   * revealed (#281).
+   */
+  restore(panel: vscode.WebviewPanel, state: unknown): boolean {
     const s = typeof state === 'object' && state !== null ? (state as Record<string, unknown>) : {};
     const sessionId = typeof s['sessionId'] === 'string' ? s['sessionId'] : undefined;
-    if (!sessionId || !this.deps.store.getSession(sessionId) || this.panels.has(sessionId)) {
+    if (!sessionId || !this.deps.store.getSession(sessionId)) {
       panel.dispose();
-      return;
+      return false;
+    }
+    const existing = this.panels.get(sessionId);
+    if (existing) {
+      const preserveFocus = !panel.active;
+      panel.dispose();
+      existing.panel.reveal(undefined, preserveFocus);
+      return false;
     }
     const text = typeof s['text'] === 'string' ? s['text'] : '';
     const format = isPromptFormat(s['format']) ? s['format'] : lastFormat();
     panel.title = this.title(sessionId);
-    this.adopt(sessionId, panel, text, format, '');
+    this.adopt(sessionId, panel, text, format, '', { kind: 'restored' });
+    return true;
+  }
+
+  /** Test seam (#281): re-reads persisted tab layout and drafts from workspaceState as after a window reload. */
+  rehydrateTabs(): void {
+    this.savedDrafts = parsePromptDrafts(this.deps.workspaceState?.get(PROMPT_DRAFTS_KEY));
+    this.tabs.rehydrate();
   }
 
   private status(sessionId: string): PromptEditorStatus {
@@ -325,6 +432,9 @@ export class PromptEditors implements vscode.Disposable {
         void vscode.workspace
           .getConfiguration('sunbeam')
           .update(FORMAT_SETTING, msg.format, vscode.ConfigurationTarget.Global);
+        return;
+      case 'draft':
+        this.saveDraft(sessionId, msg.text, msg.format);
         return;
       case 'testAck':
         prompt.acknowledged(msg.seq);
@@ -450,6 +560,9 @@ export class PromptEditors implements vscode.Disposable {
   }
 
   dispose(): void {
+    // Stop persisting before disposing panels so a window reload keeps open tab layout and unsaved drafts (#281).
+    this.disposing = true;
+    this.tabs.dispose();
     for (const p of [...this.panels.values()]) {
       p.done = true;
       p.panel.dispose();

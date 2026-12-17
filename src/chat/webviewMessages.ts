@@ -94,6 +94,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return isString(m['text']) ? { type: m['type'], text: m['text'] } : undefined;
     case 'resetSession':
       return isString(m['draft']) ? { type: 'resetSession', draft: m['draft'] } : undefined;
+    case 'draft':
+      return isString(m['text']) ? { type: 'draft', text: m['text'] } : undefined;
     case 'removeAttachment':
     case 'editQueued':
     case 'removeQueued':
@@ -355,6 +357,10 @@ export function parsePromptMessage(raw: unknown): PromptWebviewMessage | undefin
         : undefined;
     case 'setFormat':
       return isPromptFormat(m['format']) ? { type: 'setFormat', format: m['format'] } : undefined;
+    case 'draft':
+      return isString(m['text']) && isPromptFormat(m['format'])
+        ? { type: 'draft', text: m['text'], format: m['format'] }
+        : undefined;
     case 'testAck':
       return typeof m['seq'] === 'number' ? { type: 'testAck', seq: m['seq'] } : undefined;
     case 'rendered':

@@ -805,6 +805,8 @@ export type WebviewMessage =
   | { type: 'dictate' }
   /** The Reset button (#180): a new session takes this one's place; `draft` (the composer's text) moves along. */
   | { type: 'resetSession'; draft: string }
+  /** Unsent composer draft mirrored to the host so replacing an un-deserialized tab keeps it (#281). */
+  | { type: 'draft'; text: string }
   | { type: 'removeAttachment'; id: string }
   /** A pasted or dropped image (#59), already downscaled: base64 `data`; `uri` for a file from the Explorer. */
   | { type: 'attachImage'; name: string; mimeType: string; data: string; uri?: string | undefined }

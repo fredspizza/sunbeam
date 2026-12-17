@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LinkService } from '../links/LinkService';
 import { getConfig, nextMode } from '../model/config';
+import { type KeyValueStore } from '../model/persistence';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
@@ -48,6 +49,7 @@ import {
 import { runFileAction } from './fileActions';
 import { type Prompter } from '../views/Prompter';
 import { type PromptTarget } from './promptEditor';
+import { VscodeSerializedTabs } from './vscodeSerializedTabs';
 import { isString, parseWebviewMessage } from './webviewMessages';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from './imageAttachments';
 import {
@@ -81,6 +83,10 @@ import {
 } from './webview/protocol';
 
 export const CHAT_VIEW_TYPE = 'sunbeam.chat';
+/** workspaceState key for open chat tabs (#281: identify un-deserialized background tabs after reload). */
+export const OPEN_CHAT_TABS_KEY = 'sunbeam.openChatTabs';
+/** workspaceState key for unsent chat composer drafts mirrored from webviews (#281). */
+export const CHAT_DRAFTS_KEY = 'sunbeam.chatDrafts';
 const SHOW_TOOL_CALLS = 'chat.showToolCalls';
 /** File cards' inline limit in MB (#187). */
 const INLINE_CONTENT_LIMIT = 'chat.inlineContentLimit';
@@ -134,6 +140,8 @@ export interface OpenChatOptions {
   /** Scroll to this transcript entry (#77: a search result), also once a history replay brings it back. */
   scrollToItem?: TranscriptTarget | undefined;
   preserveFocus?: boolean | undefined;
+  /** Editor group to open the tab in when creating a new panel (#281). */
+  viewColumn?: vscode.ViewColumn | undefined;
 }
 
 /**
@@ -223,6 +231,8 @@ export interface ChatPanelDeps {
   ): Promise<{ text: string; title?: string | undefined } | 'cancelled' | undefined>;
   /** Cancels a temporary session's run (#134), by run id: the card's Cancel. */
   cancelTemporary?(runId: string): Promise<void>;
+  /** Persists open chat tab layout so un-deserialized background tabs are not duplicated after reload (#281). */
+  workspaceState?: KeyValueStore | undefined;
   /** Integration tests: webviews report what they render and accept `test*` messages. */
   testMode?: boolean | undefined;
 }
@@ -378,6 +388,8 @@ class ChatPanel implements vscode.Disposable {
      * manager, so closing and reopening the tab does not ask again (item ids are unique in the window).
      */
     private readonly confirmedOutside: Set<string> = new Set(),
+    /** Mirrors unsent composer drafts to host workspaceState (#281). */
+    private readonly onDraft: (text: string) => void = () => undefined,
   ) {
     const dist = vscode.Uri.joinPath(deps.extensionUri, 'dist');
     panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
@@ -448,11 +460,12 @@ class ChatPanel implements vscode.Disposable {
     this.rendered = undefined;
   }
 
-  /** Calls `onActive` whenever this tab becomes the active editor. */
-  trackActive(onActive: () => void): void {
+  /** Calls `onActive` when this tab becomes active and `onVisible` whenever it becomes visible (#281). */
+  trackViewState(onActive: () => void, onVisible: () => void): void {
     this.disposables.push(
       this.panel.onDidChangeViewState((e) => {
         if (e.webviewPanel.active) onActive();
+        if (e.webviewPanel.visible) onVisible();
       }),
     );
   }
@@ -619,6 +632,7 @@ class ChatPanel implements vscode.Disposable {
       .filter((a): a is PromptAttachment => a !== undefined);
     this.attachments.clear();
     this.postAttachments();
+    this.onDraft('');
     await this.sendInOrder(this.sessionId, async () => {
       // A Prompt Library prompt picked with `//` is already resolved: its text is sent as it is (#223).
       const resolved =
@@ -802,6 +816,9 @@ class ChatPanel implements vscode.Disposable {
           // The webview froze its composer on the click: no reset (or a failed one) must leave it frozen.
           this.scheduleUpdate();
         }
+        return;
+      case 'draft':
+        this.onDraft(msg.text);
         return;
       case 'usePrompt': {
         if (!deps.store.getSession(this.sessionId) || !deps.usePrompt) return;
@@ -1249,12 +1266,24 @@ async function openHttpLink(href: string): Promise<void> {
   if (uri.scheme === 'http' || uri.scheme === 'https') await vscode.env.openExternal(uri);
 }
 
+function parseChatDrafts(raw: unknown): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+  for (const [id, text] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof text === 'string' && text.length > 0) result.set(id, text);
+  }
+  return result;
+}
+
 /**
  * `ChatPanels` on `WebviewPanel`s (phase 6): one tab per node, restored after reload by a serializer
  * (disconnected sessions show their cached transcript until phase 8 reconnects them).
  */
 export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Disposable {
   private readonly panels = new Map<string, ChatPanel>();
+  private readonly tabs: VscodeSerializedTabs;
+  /** Unsent composer drafts mirrored from live webviews to workspaceState (#281). */
+  private savedDrafts = new Map<string, string>();
   /** See `ChatPanel.confirmedOutside` (#187). */
   private readonly confirmedOutside = new Set<string>();
   /** The newest tab icon request per tab (see `applyIcon`). */
@@ -1296,6 +1325,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
           .get<number>(INLINE_CONTENT_LIMIT, DEFAULT_INLINE_LIMIT_MB);
       },
     };
+    this.tabs = new VscodeSerializedTabs(CHAT_VIEW_TYPE, OPEN_CHAT_TABS_KEY, deps.workspaceState);
+    this.savedDrafts = parseChatDrafts(deps.workspaceState?.get(CHAT_DRAFTS_KEY));
     this.disposables.push(
       vscode.window.registerWebviewPanelSerializer(CHAT_VIEW_TYPE, {
         deserializeWebviewPanel: (panel, state: unknown) => {
@@ -1325,11 +1356,19 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       }),
       // #152: a session replaced on reconnect (it never ran a prompt): its tab shows the new session instead.
       deps.sessions.onDidReplaceSession(({ oldId, newId }) => {
+        this.setDraft(oldId, '');
         const chat = this.panels.get(oldId);
-        if (!chat) return;
-        const preserveFocus = !chat.panel.active;
-        chat.panel.dispose();
-        this.open(newId, { preserveFocus });
+        if (chat) {
+          const preserveFocus = !chat.panel.active;
+          const viewColumn = chat.panel.viewColumn;
+          chat.panel.dispose();
+          this.open(newId, { preserveFocus, viewColumn });
+          return;
+        }
+        const pending = this.tabs.takePending(oldId);
+        if (!pending) return;
+        this.open(newId, { preserveFocus: true, viewColumn: pending.viewColumn });
+        this.tabs.closePending(pending);
       }),
       deps.store.onDidChangeTree(() => {
         for (const [id, panel] of this.panels) {
@@ -1382,7 +1421,27 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     });
   }
 
-  private adopt(sessionId: string, panel: vscode.WebviewPanel): ChatPanel {
+  private setDraft(sessionId: string, text: string): void {
+    const prev = this.savedDrafts.get(sessionId) ?? '';
+    if (prev === text) return;
+    if (text.length > 0) this.savedDrafts.set(sessionId, text);
+    else this.savedDrafts.delete(sessionId);
+    if (this.deps.workspaceState) {
+      void this.deps.workspaceState.update(CHAT_DRAFTS_KEY, Object.fromEntries(this.savedDrafts));
+    }
+  }
+
+  private adopt(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    registration:
+      | {
+          kind: 'created';
+          knownBefore: ReadonlySet<vscode.Tab>;
+          requestedColumn: vscode.ViewColumn;
+        }
+      | { kind: 'restored' },
+  ): ChatPanel {
     const openChat = (id: string) => {
       this.open(id);
     };
@@ -1393,28 +1452,69 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       this.ctx,
       openChat,
       () => {
-        if (this.panels.get(sessionId) === chat) this.panels.delete(sessionId);
+        if (this.panels.get(sessionId) === chat) {
+          this.panels.delete(sessionId);
+          this.tabs.unregisterLive(sessionId);
+        }
       },
       this.sendInOrder,
       this.confirmedOutside,
+      (text) => {
+        this.setDraft(sessionId, text);
+      },
     );
     this.panels.set(sessionId, chat);
+    if (registration.kind === 'created') {
+      const col = this.tabs.resolveColumn(panel.viewColumn, registration.requestedColumn);
+      this.tabs.registerCreated(sessionId, col, registration.knownBefore);
+    } else {
+      this.tabs.registerRestored(sessionId, panel.viewColumn, panel.visible);
+    }
     const input = this.pendingInputs.get(sessionId);
     if (input) {
       this.pendingInputs.delete(sessionId);
       chat.setInput(input.text, input.onlyIfEmpty);
     }
     if (panel.active) this.lastActive = sessionId;
-    chat.trackActive(() => {
-      this.lastActive = sessionId;
-    });
+    chat.trackViewState(
+      () => {
+        this.lastActive = sessionId;
+      },
+      () => {
+        this.tabs.onPanelVisible(sessionId, panel.viewColumn);
+      },
+    );
     panel.iconPath = vscode.Uri.joinPath(this.deps.extensionUri, 'media', 'sessions.svg');
     this.applyIcon(chat);
     return chat;
   }
 
+  private createPanel(
+    sessionId: string,
+    viewColumn: vscode.ViewColumn,
+    preserveFocus: boolean,
+  ): ChatPanel {
+    const knownBefore = this.tabs.knownTabs();
+    const panel = vscode.window.createWebviewPanel(
+      CHAT_VIEW_TYPE,
+      nodeTitle(this.deps.store, sessionId),
+      { viewColumn, preserveFocus },
+      {
+        enableScripts: true,
+        enableFindWidget: true,
+        retainContextWhenHidden: false,
+        localResourceRoots: [vscode.Uri.joinPath(this.deps.extensionUri, 'dist')],
+      },
+    );
+    return this.adopt(sessionId, panel, {
+      kind: 'created',
+      knownBefore,
+      requestedColumn: viewColumn,
+    });
+  }
+
   isOpen(sessionId: string): boolean {
-    return this.panels.has(sessionId);
+    return this.panels.has(sessionId) || this.tabs.hasPending(sessionId);
   }
 
   /** The node's chat tab is open and visible. */
@@ -1426,18 +1526,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     void this.deps.sessions.reconnectIfRestored(sessionId);
     const preserveFocus = options.preserveFocus === true;
     if (!this.reveal(sessionId, preserveFocus)) {
-      const panel = vscode.window.createWebviewPanel(
-        CHAT_VIEW_TYPE,
-        nodeTitle(this.deps.store, sessionId),
-        { viewColumn: vscode.ViewColumn.Active, preserveFocus },
-        {
-          enableScripts: true,
-          enableFindWidget: true,
-          retainContextWhenHidden: false,
-          localResourceRoots: [vscode.Uri.joinPath(this.deps.extensionUri, 'dist')],
-        },
-      );
-      this.adopt(sessionId, panel);
+      this.createPanel(sessionId, options.viewColumn ?? vscode.ViewColumn.Active, preserveFocus);
     }
     if (options.scrollToRequest)
       this.panels.get(sessionId)?.scrollToRequest(options.scrollToRequest);
@@ -1446,9 +1535,18 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
 
   reveal(sessionId: string, preserveFocus: boolean): boolean {
     const chat = this.panels.get(sessionId);
-    if (!chat) return false;
-    if (!chat.panel.visible) chat.reloading();
-    chat.panel.reveal(undefined, preserveFocus);
+    if (chat) {
+      if (!chat.panel.visible) chat.reloading();
+      chat.panel.reveal(undefined, preserveFocus);
+      return true;
+    }
+    const pending = this.tabs.takePending(sessionId);
+    if (!pending) return false;
+    const hadPendingInput = this.pendingInputs.has(sessionId);
+    const created = this.createPanel(sessionId, pending.viewColumn, preserveFocus);
+    const savedDraft = this.savedDrafts.get(sessionId);
+    if (!hadPendingInput && savedDraft) created.setInput(savedDraft, true);
+    this.tabs.closePending(pending);
     return true;
   }
 
@@ -1465,6 +1563,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     const chat = this.panels.get(sessionId);
     chat?.setInput('', false);
     this.pendingInputs.delete(sessionId);
+    this.setDraft(sessionId, '');
     const sent = chat
       ? chat.submit(text, undefined, steer)
       : this.submitWithoutChat(sessionId, text, steer);
@@ -1530,7 +1629,7 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   };
 
   chatColumn(sessionId: string): vscode.ViewColumn | undefined {
-    return this.panels.get(sessionId)?.panel.viewColumn;
+    return this.panels.get(sessionId)?.panel.viewColumn ?? this.tabs.pendingColumn(sessionId);
   }
 
   setInput(sessionId: string, text: string, options: { onlyIfEmpty?: boolean } = {}): void {
@@ -1552,7 +1651,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
 
   /**
    * Restores a chat tab after a window reload (`WebviewPanelSerializer`). The webview state holds the session
-   * id; tabs of sessions that no longer exist are closed.
+   * id; tabs of sessions that no longer exist are closed. If a live tab already exists for the session, the
+   * duplicate is closed and the live tab is revealed (#281).
    */
   restore(panel: vscode.WebviewPanel, state: unknown): boolean {
     const sessionId =
@@ -1561,12 +1661,24 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
       isString((state as { sessionId?: unknown }).sessionId)
         ? (state as { sessionId: string }).sessionId
         : undefined;
-    if (!sessionId || !this.deps.store.get(sessionId) || this.panels.has(sessionId)) {
+    if (!sessionId || !this.deps.store.get(sessionId)) {
       panel.dispose();
       return false;
     }
-    this.adopt(sessionId, panel);
+    if (this.panels.has(sessionId)) {
+      const preserveFocus = !panel.active;
+      panel.dispose();
+      this.reveal(sessionId, preserveFocus);
+      return false;
+    }
+    this.adopt(sessionId, panel, { kind: 'restored' });
     return true;
+  }
+
+  /** Test seam (#281): re-reads persisted tab layout and drafts from workspaceState as after a window reload. */
+  rehydrateTabs(): void {
+    this.savedDrafts = parseChatDrafts(this.deps.workspaceState?.get(CHAT_DRAFTS_KEY));
+    this.tabs.rehydrate();
   }
 
   /** Test seam: the webview panel of a node's chat. */
@@ -1627,6 +1739,8 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   }
 
   dispose(): void {
+    // Stop persisting before disposing panels so a window reload keeps the open tab layout (#281).
+    this.tabs.dispose();
     for (const p of [...this.panels.values()]) p.panel.dispose();
     this.panels.clear();
     for (const d of this.disposables) d.dispose();

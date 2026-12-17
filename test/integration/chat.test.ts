@@ -3,7 +3,13 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { chatHtml, CHAT_VIEW_TYPE } from '../../src/chat/ChatPanels';
+import {
+  CHAT_DRAFTS_KEY,
+  chatHtml,
+  CHAT_VIEW_TYPE,
+  OPEN_CHAT_TABS_KEY,
+} from '../../src/chat/ChatPanels';
+import { matchesWebviewType } from '../../src/chat/serializedTabs';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
 import { mockLaunch } from '../support/mockAgent';
@@ -504,5 +510,82 @@ suite('Chat view (integration)', function () {
       5000,
       'active icons restored after unarchive',
     );
+  });
+
+  test('open() replaces an un-deserialized background tab in its editor group, and duplicate restore() reveals the live tab (#281)', async () => {
+    const chatTabsIn = (column: vscode.ViewColumn) =>
+      vscode.window.tabGroups.all
+        .filter((g) => g.viewColumn === column)
+        .flatMap((g) => g.tabs)
+        .filter(
+          (t) =>
+            t.input instanceof vscode.TabInputWebview &&
+            matchesWebviewType(t.input.viewType, CHAT_VIEW_TYPE),
+        );
+
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await waitFor(() => !api.chat.isOpen(sessionId), 5000, 'chat tab closed');
+    // Ensure editor group One exists so ViewColumn.Two stays a distinct group.
+    const doc = await vscode.workspace.openTextDocument({ content: 'anchor' });
+    await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+
+    // Simulate an un-deserialized background tab in editor group Two.
+    const stale = vscode.window.createWebviewPanel(
+      CHAT_VIEW_TYPE,
+      'un-deserialized',
+      { viewColumn: vscode.ViewColumn.Two, preserveFocus: true },
+      {},
+    );
+    let staleDisposed = false;
+    stale.onDidDispose(() => {
+      staleDisposed = true;
+    });
+    await waitFor(
+      () => chatTabsIn(vscode.ViewColumn.Two).length === 1,
+      5000,
+      'un-deserialized tab in column two',
+    );
+    await api.workspaceState.update(OPEN_CHAT_TABS_KEY, {
+      groups: [{ viewColumn: vscode.ViewColumn.Two, sessionIds: [sessionId] }],
+    });
+    await api.workspaceState.update(CHAT_DRAFTS_KEY, {
+      [sessionId]: 'unsent draft before reload',
+    });
+    api.chat.rehydrateTabs();
+    assert.equal(api.chat.isOpen(sessionId), true, 'pending tab counts as open');
+    assert.equal(api.chat.panelFor(sessionId), undefined, 'not deserialized yet');
+
+    // Opening the session replaces the un-deserialized tab in the same editor group (no duplicate)
+    // and restores the mirrored unsent composer draft.
+    api.chat.open(sessionId);
+    await waitFor(() => staleDisposed, 5000, 'un-deserialized tab closed');
+    await waitFor(
+      () => api.chat.panelFor(sessionId)?.viewColumn === vscode.ViewColumn.Two,
+      5000,
+      'live tab opened in column two',
+    );
+    await waitFor(
+      () => rendered(sessionId)?.input === 'unsent draft before reload',
+      10_000,
+      'unsent draft restored into replacement chat tab',
+    );
+    assert.equal(chatTabsIn(vscode.ViewColumn.Two).length, 1, 'no duplicate chat tab');
+
+    // Fallback: if restore() ever receives a duplicate panel, it disposes it and reveals the live tab.
+    await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+    await waitFor(() => api.chat.activeChat() === undefined, 5000, 'chat inactive');
+    const duplicate = vscode.window.createWebviewPanel(
+      CHAT_VIEW_TYPE,
+      'duplicate',
+      vscode.ViewColumn.One,
+      {},
+    );
+    let dupDisposed = false;
+    duplicate.onDidDispose(() => {
+      dupDisposed = true;
+    });
+    assert.equal(api.chat.restore(duplicate, { sessionId }), false);
+    assert.equal(dupDisposed, true, 'duplicate panel disposed');
+    await waitFor(() => api.chat.activeChat() === sessionId, 5000, 'existing live tab revealed');
   });
 });

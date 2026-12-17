@@ -610,6 +610,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       return resolved === undefined ? 'cancelled' : { text: resolved, title: match.prompt.name };
     },
     cancelTemporary: (runId) => temps.cancel(runId),
+    workspaceState: context.workspaceState,
     testMode: context.extensionMode === vscode.ExtensionMode.Test,
   });
   const promptEditors: PromptEditors = new PromptEditors({
@@ -618,6 +619,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     extensionUri: context.extensionUri,
     log,
     dictate: (): Promise<void> => dictation.start(),
+    workspaceState: context.workspaceState,
     testMode: context.extensionMode === vscode.ExtensionMode.Test,
     improve: {
       prompts: () => transformPrompts(promptLibrary.current()),
