@@ -15,6 +15,9 @@ import {
   type McpManagerHostMessage,
   type McpManagerState,
   type McpManagerWebviewMessage,
+  type McpMarketplaceView,
+  type McpRegistryDetail,
+  type McpResultGroup,
   type McpScopeView,
   type RenderedMcpManager,
 } from '../chat/webview/mcpManagerProtocol';
@@ -34,6 +37,15 @@ import {
   type McpScope,
   type McpServerForm,
 } from '../mcp/mcpServerCatalog';
+import {
+  GITHUB_REGISTRY,
+  marketplaceUrlProblem,
+  normalizeMarketplaceUrl,
+  OFFICIAL_REGISTRY,
+  RegistryClient,
+  type RegistryServer,
+  serverNameFor,
+} from '../mcp/mcpRegistry';
 import { mcpJsonHash } from '../mcp/resolveMcpServers';
 import { type HarnessProbes } from '../model/harnessProbe';
 import { errorMessage, type Logger } from '../util/logger';
@@ -55,7 +67,14 @@ export interface McpManagerDeps {
   extensionUri: vscode.Uri;
   log: Logger;
   testMode?: boolean | undefined;
+  /** MCP marketplaces (#159 PR C); a fake in tests. */
+  registryClient?: RegistryClient | undefined;
 }
+
+const BUILTIN_MARKETPLACES = [
+  { builtin: 'github', url: GITHUB_REGISTRY, label: 'GitHub MCP Registry' },
+  { builtin: 'official', url: OFFICIAL_REGISTRY, label: 'Official MCP Registry' },
+] as const;
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isScope = (v: unknown): v is McpScopeView =>
@@ -63,7 +82,7 @@ const isScope = (v: unknown): v is McpScopeView =>
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
-type WithoutSeq<M> = M extends { seq: number } ? Omit<M, 'seq'> : never;
+type WithoutSeq<M> = M extends { type: 'testClick' | 'testInput' } ? Omit<M, 'seq'> : never;
 type TestMessage = WithoutSeq<McpManagerHostMessage>;
 
 function parsePairs(v: unknown): { name: string; value: string }[] | undefined {
@@ -138,6 +157,35 @@ function parseMessage(raw: unknown): McpManagerWebviewMessage | undefined {
       return m['scope'] === 'user' || m['scope'] === 'workspace'
         ? { type: 'openSettingsJson', scope: m['scope'] }
         : undefined;
+    case 'search':
+      return typeof m['seq'] === 'number' && isString(m['query'])
+        ? { type: 'search', seq: m['seq'], query: m['query'], force: m['force'] === true }
+        : undefined;
+    case 'loadMore':
+      return typeof m['seq'] === 'number' &&
+        isString(m['id']) &&
+        isString(m['query']) &&
+        isString(m['cursor'])
+        ? { type: 'loadMore', seq: m['seq'], id: m['id'], query: m['query'], cursor: m['cursor'] }
+        : undefined;
+    case 'detail':
+      return isString(m['id']) && isString(m['name'])
+        ? { type: 'detail', id: m['id'], name: m['name'] }
+        : undefined;
+    case 'install':
+      return isString(m['id']) && isString(m['name']) && Number.isInteger(m['option'])
+        ? { type: 'install', id: m['id'], name: m['name'], option: m['option'] as number }
+        : undefined;
+    case 'setMarketplace':
+      return isString(m['id']) && typeof m['enabled'] === 'boolean'
+        ? { type: 'setMarketplace', id: m['id'], enabled: m['enabled'] }
+        : undefined;
+    case 'addMarketplace':
+      return isString(m['url']) ? { type: 'addMarketplace', url: m['url'] } : undefined;
+    case 'removeMarketplace':
+      return isString(m['id']) ? { type: 'removeMarketplace', id: m['id'] } : undefined;
+    case 'openLink':
+      return isString(m['url']) ? { type: 'openLink', url: m['url'] } : undefined;
     case 'testAck':
       return typeof m['seq'] === 'number' ? { type: 'testAck', seq: m['seq'] } : undefined;
     case 'rendered': {
@@ -165,6 +213,19 @@ function parseMessage(raw: unknown): McpManagerWebviewMessage | undefined {
         })),
         editing: text(m['editing']),
         scopes: strings(m['scopes']),
+        marketplaces: list(m['marketplaces']).map((x) => ({
+          id: text(x['id']),
+          enabled: x['enabled'] === true,
+          fromWorkspace: x['fromWorkspace'] === true,
+        })),
+        discover: list(m['discover']).map((x) => ({
+          id: text(x['id']),
+          names: strings(x['names']),
+          error: text(x['error']),
+          more: x['more'] === true,
+        })),
+        detail: text(m['detail']),
+        installNotes: strings(m['installNotes']),
         error: text(m['error']),
         untitledButtons: strings(m['untitledButtons']),
       };
@@ -221,6 +282,15 @@ function revisionOf(entry: unknown): string {
 const entryIn = (servers: unknown, key: string): unknown =>
   isRecord(servers) ? servers[key] : undefined;
 
+const summary = (s: RegistryServer) => ({
+  name: s.name,
+  title: s.title,
+  description: s.description,
+  version: s.version,
+  publisher: s.publisher,
+  status: s.status,
+});
+
 /** Which scope wins a name clash: managed over workspace over user. */
 const PRIORITY: Record<McpScope, number> = { user: 1, workspace: 2, managed: 3 };
 
@@ -233,8 +303,16 @@ export class McpManager implements vscode.Disposable {
   private readonly disposables: { dispose(): unknown }[] = [];
   /** The newest state requested: an older one finishing later is not posted (#159 review). */
   private stateSeq = 0;
+  private readonly registryClient: RegistryClient;
+  /** Registry servers shown, by marketplace and name: details and installs read them, never the webview. */
+  private readonly shown = new Map<string, RegistryServer>();
+  /** Links of the details shown: the only ones `openLink` opens. */
+  private readonly links = new Set<string>();
+  /** A section to show once the panel is ready (`Manage MCP Marketplaces`). */
+  private pendingFocus: 'marketplaces' | 'discover' | undefined;
 
   constructor(private readonly deps: McpManagerDeps) {
+    this.registryClient = deps.registryClient ?? new RegistryClient();
     const refresh = () => {
       void this.postState();
     };
@@ -242,7 +320,9 @@ export class McpManager implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
           e.affectsConfiguration('sunbeam.mcpServers') ||
-          e.affectsConfiguration('sunbeam.harnesses')
+          e.affectsConfiguration('sunbeam.harnesses') ||
+          e.affectsConfiguration('sunbeam.mcp.marketplaces') ||
+          e.affectsConfiguration('sunbeam.mcp.customMarketplaces')
         )
           refresh();
       }),
@@ -254,12 +334,14 @@ export class McpManager implements vscode.Disposable {
     if (deps.probes) this.disposables.push(deps.probes.onDidChange(refresh));
   }
 
-  /** Opens the panel, or reveals it. */
-  open(): void {
+  /** Opens the panel, or reveals it; `section` scrolls to it (and opens it). */
+  open(section?: 'marketplaces' | 'discover'): void {
     if (this.panel) {
       this.panel.reveal(undefined, false);
+      if (section) this.post({ type: 'focus', section });
       return;
     }
+    this.pendingFocus = section;
     const dist = vscode.Uri.joinPath(this.deps.extensionUri, 'dist');
     const panel = vscode.window.createWebviewPanel(
       VIEW_TYPE,
@@ -341,6 +423,7 @@ export class McpManager implements vscode.Disposable {
         const servers = readOnlyServers(d.mcpServers);
         return servers.length ? [{ harnessId: d.id, harnessName: d.displayName, servers }] : [];
       }),
+      marketplaces: this.marketplaces(),
       canWriteWorkspace: this.canWriteWorkspace(),
       settingProblems,
     };
@@ -390,6 +473,8 @@ export class McpManager implements vscode.Disposable {
       case 'ready':
         this.ready = true;
         await this.postState();
+        if (this.pendingFocus) this.post({ type: 'focus', section: this.pendingFocus });
+        this.pendingFocus = undefined;
         for (const m of this.testMessages.values()) this.post(m);
         return;
       case 'refresh':
@@ -410,6 +495,30 @@ export class McpManager implements vscode.Disposable {
             ? 'workbench.action.openSettingsJson'
             : 'workbench.action.openWorkspaceSettingsFile',
         );
+        return;
+      case 'search':
+        await this.search(msg.seq, msg.query, msg.force === true);
+        return;
+      case 'loadMore':
+        await this.loadMore(msg.seq, msg.id, msg.query, msg.cursor);
+        return;
+      case 'detail':
+        this.detail(msg.id, msg.name);
+        return;
+      case 'install':
+        this.install(msg.id, msg.name, msg.option);
+        return;
+      case 'setMarketplace':
+        await this.setMarketplace(msg.id, msg.enabled);
+        return;
+      case 'addMarketplace':
+        await this.addMarketplace(msg.url);
+        return;
+      case 'removeMarketplace':
+        await this.removeMarketplace(msg.id);
+        return;
+      case 'openLink':
+        if (this.links.has(msg.url)) await vscode.env.openExternal(vscode.Uri.parse(msg.url));
         return;
       case 'testAck':
         this.testMessages.delete(msg.seq);
@@ -687,6 +796,218 @@ export class McpManager implements vscode.Disposable {
         );
       }
     });
+  }
+
+  // ---------------- marketplaces (#159 PR C) ----------------
+
+  /**
+   * The built-in and custom marketplaces. Workspace values count only in a trusted workspace (the settings are
+   * restricted); a workspace custom entry overrides the user's for the same URL.
+   */
+  marketplaces(): McpMarketplaceView[] {
+    const trusted = vscode.workspace.isTrusted;
+    const out: McpMarketplaceView[] = BUILTIN_MARKETPLACES.map((b) => {
+      const i = config().inspect<unknown>(`mcp.marketplaces.${b.builtin}`);
+      const ws = trusted && typeof i?.workspaceValue === 'boolean' ? i.workspaceValue : undefined;
+      const user = typeof i?.globalValue === 'boolean' ? i.globalValue : undefined;
+      return {
+        id: b.url,
+        label: b.label,
+        builtin: b.builtin,
+        enabled: ws ?? user ?? b.builtin === 'github',
+        fromWorkspace: ws !== undefined,
+        canChange: ws === undefined || this.canWriteWorkspace(),
+      };
+    });
+    const i = config().inspect<unknown>('mcp.customMarketplaces');
+    const user = isRecord(i?.globalValue) ? i.globalValue : {};
+    const ws = trusted && isRecord(i?.workspaceValue) ? i.workspaceValue : {};
+    const urls = new Map<string, { enabled: boolean; fromWorkspace: boolean }>();
+    for (const [raw, v] of Object.entries(user))
+      if (typeof v === 'boolean')
+        urls.set(normalizeMarketplaceUrl(raw), { enabled: v, fromWorkspace: false });
+    for (const [raw, v] of Object.entries(ws))
+      if (typeof v === 'boolean')
+        urls.set(normalizeMarketplaceUrl(raw), { enabled: v, fromWorkspace: true });
+    for (const [url, v] of urls) {
+      if (out.some((m) => m.id === url) || marketplaceUrlProblem(url)) continue;
+      out.push({
+        id: url,
+        label: new URL(url).host,
+        enabled: v.enabled,
+        fromWorkspace: v.fromWorkspace,
+        canChange: !v.fromWorkspace || this.canWriteWorkspace(),
+      });
+    }
+    return out;
+  }
+
+  private async search(seq: number, query: string, force: boolean): Promise<void> {
+    const enabled = this.marketplaces().filter((m) => m.enabled);
+    if (force) this.registryClient.clear();
+    const groups = await Promise.all(
+      enabled.map(async (m): Promise<McpResultGroup> => {
+        try {
+          const page = await this.registryClient.page(m.id, query);
+          for (const s of page.servers) this.shown.set(`${m.id}\n${s.name}`, s);
+          return {
+            id: m.id,
+            label: m.label,
+            servers: page.servers.map(summary),
+            ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+          };
+        } catch (err) {
+          this.deps.log.warn(`MCP marketplace ${m.id}: ${errorMessage(err)}`);
+          return { id: m.id, label: m.label, servers: [], error: errorMessage(err) };
+        }
+      }),
+    );
+    this.post({ type: 'results', seq, groups });
+  }
+
+  private async loadMore(seq: number, id: string, query: string, cursor: string): Promise<void> {
+    const m = this.marketplaces().find((x) => x.id === id && x.enabled);
+    if (!m) return;
+    let group: McpResultGroup;
+    try {
+      const page = await this.registryClient.page(m.id, query, cursor);
+      for (const s of page.servers) this.shown.set(`${m.id}\n${s.name}`, s);
+      group = {
+        id: m.id,
+        label: m.label,
+        servers: page.servers.map(summary),
+        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+      };
+    } catch (err) {
+      group = { id: m.id, label: m.label, servers: [], error: errorMessage(err) };
+    }
+    this.post({ type: 'results', seq, groups: [group], append: true });
+  }
+
+  private detail(id: string, name: string): void {
+    const server = this.shown.get(`${id}\n${name}`);
+    if (!server) return;
+    for (const url of [server.websiteUrl, server.repositoryUrl]) if (url) this.links.add(url);
+    const detail: McpRegistryDetail = {
+      ...summary(server),
+      marketplace: id,
+      marketplaceLabel: this.marketplaces().find((m) => m.id === id)?.label ?? id,
+      websiteUrl: server.websiteUrl,
+      repositoryUrl: server.repositoryUrl,
+      license: server.license,
+      readme: server.readme,
+      options: server.options.map((o) => ({
+        kind: o.kind,
+        label: o.label,
+        installable: !!o.form,
+        unsupported: o.unsupported,
+        variables: o.variables,
+      })),
+    };
+    this.post({ type: 'detail', detail });
+  }
+
+  /** Install: the Add form prefilled (named uniquely among the managed servers, the default scope). */
+  private install(id: string, name: string, index: number): void {
+    const server = this.shown.get(`${id}\n${name}`);
+    const option = server?.options[index];
+    if (!server || !option?.form) return;
+    const taken = new Set(Object.keys(this.deps.managed.all()).map((k) => k.trim()));
+    this.post({
+      type: 'prefill',
+      form: { ...option.form, name: serverNameFor(server.name, taken) },
+      source: `${server.name} ${server.version} (${option.label})`,
+      notes: option.variables,
+    });
+  }
+
+  /** Where a marketplace setting is changed: the workspace when it sets it (trusted), else the user settings. */
+  private marketplaceTarget(key: string): 'user' | 'workspace' {
+    const i = config().inspect<unknown>(key);
+    return i?.workspaceValue !== undefined && vscode.workspace.isTrusted ? 'workspace' : 'user';
+  }
+
+  private async setMarketplace(id: string, enabled: boolean): Promise<void> {
+    const m = this.marketplaces().find((x) => x.id === id);
+    if (!m) return;
+    if (!m.canChange) {
+      this.post({
+        type: 'error',
+        message: 'This marketplace is set by the workspace; trust it to change it here.',
+      });
+      return;
+    }
+    await this.mutate(async () => {
+      if (m.builtin) {
+        const key = `mcp.marketplaces.${m.builtin}`;
+        await config().update(key, enabled, target(this.marketplaceTarget(key)));
+        return;
+      }
+      await this.updateCustom(m.fromWorkspace ? 'workspace' : 'user', (urls) => {
+        const key = Object.keys(urls).find((k) => normalizeMarketplaceUrl(k) === id) ?? id;
+        return { ...urls, [key]: enabled };
+      });
+    });
+    this.registryClient.clear();
+  }
+
+  private async addMarketplace(raw: string): Promise<void> {
+    const problem = marketplaceUrlProblem(raw);
+    if (problem) {
+      this.post({ type: 'error', key: 'marketplace', message: problem });
+      return;
+    }
+    const url = normalizeMarketplaceUrl(raw);
+    if (this.marketplaces().some((m) => m.id === url)) {
+      this.post({
+        type: 'error',
+        key: 'marketplace',
+        message: 'That marketplace is already in the list.',
+      });
+      return;
+    }
+    await this.mutate(() => this.updateCustom('user', (urls) => ({ ...urls, [url]: true })));
+    this.post({ type: 'saved', key: 'marketplace' });
+  }
+
+  private async removeMarketplace(id: string): Promise<void> {
+    const m = this.marketplaces().find((x) => x.id === id && !x.builtin);
+    if (!m) return;
+    if (!m.canChange) {
+      this.post({
+        type: 'error',
+        message: 'This marketplace is set by the workspace; trust it to change it here.',
+      });
+      return;
+    }
+    const ok = await this.deps
+      .prompter()
+      .confirm(
+        `Remove the MCP marketplace ${m.label}?`,
+        `It is removed from your ${m.fromWorkspace ? 'workspace' : 'user'} settings. Servers you installed from it stay.`,
+        'Remove',
+      );
+    if (!ok) return;
+    await this.mutate(() =>
+      this.updateCustom(m.fromWorkspace ? 'workspace' : 'user', (urls) =>
+        Object.fromEntries(Object.entries(urls).filter(([k]) => normalizeMarketplaceUrl(k) !== id)),
+      ),
+    );
+  }
+
+  /** Rewrites `sunbeam.mcp.customMarketplaces` in one scope (read when the write runs). */
+  private async updateCustom(
+    scope: 'user' | 'workspace',
+    change: (urls: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void> {
+    const i = config().inspect<unknown>('mcp.customMarketplaces');
+    const value = scope === 'user' ? i?.globalValue : i?.workspaceValue;
+    const next = change(isRecord(value) ? value : {});
+    await config().update(
+      'mcp.customMarketplaces',
+      Object.keys(next).length ? next : undefined,
+      target(scope),
+    );
   }
 
   // ---------------- test seams ----------------

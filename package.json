@@ -30,7 +30,10 @@
       "description": "Launching AI agents requires a trusted workspace.",
       "restrictedConfigurations": [
         "sunbeam.harnesses",
-        "sunbeam.registryUrl"
+        "sunbeam.registryUrl",
+        "sunbeam.mcp.marketplaces.github",
+        "sunbeam.mcp.marketplaces.official",
+        "sunbeam.mcp.customMarketplaces"
       ]
     },
     "virtualWorkspaces": false
@@ -53,6 +56,11 @@
         "title": "Manage MCP Servers",
         "category": "Sunbeam",
         "icon": "$(server)"
+      },
+      {
+        "command": "sunbeam.manageMcpMarketplaces",
+        "title": "Manage MCP Marketplaces",
+        "category": "Sunbeam"
       },
       {
         "command": "sunbeam.managePresets",
@@ -1800,6 +1808,24 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Give every session tools on Sunbeam's built-in MCP server (`sunbeam`) to drive Sunbeam from the chat: list, read and propose Prompt Library prompts (created or changed prompts open in the Prompt Library editor for you to save), list, rename, archive and group sessions, open their chats, open the New Session form prefilled, and open files, diffs and the branch graph of the session's folders. Deleting a prompt and archiving a working session ask you first. Never in untrusted workspaces."
+        },
+        "sunbeam.mcp.marketplaces.github": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Search the GitHub MCP Registry (`https://api.mcp.github.com`) in the Discover section of **Manage MCP Servers**. Ignored in the workspace settings of an untrusted workspace."
+        },
+        "sunbeam.mcp.marketplaces.official": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Search the Official MCP Registry (`https://registry.modelcontextprotocol.io`) in the Discover section of **Manage MCP Servers**. It is large and only lightly moderated. Ignored in the workspace settings of an untrusted workspace."
+        },
+        "sunbeam.mcp.customMarketplaces": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "markdownDescription": "More MCP marketplaces: MCP Registry API URLs (https; http only for localhost), each `true` to search it or `false` to keep it turned off, e.g. `{ \"https://mcp.example.com\": true }`. Registries that need a token are not supported yet. Workspace entries are ignored in an untrusted workspace."
         },
         "sunbeam.mcp.configuration": {
           "type": "boolean",
