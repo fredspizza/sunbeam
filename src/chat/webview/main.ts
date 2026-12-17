@@ -2103,6 +2103,7 @@ function reportRendered(): void {
         (b) => b.dataset['action'] ?? '',
       ),
       thumbnail: card.querySelector('img.inline-image') !== null,
+      audio: card.querySelector('audio.file-card-audio[src^="data:audio/"]') !== null,
       ...renderedPreview(card),
     })),
     untitledButtons: untitledButtons(document),

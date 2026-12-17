@@ -109,6 +109,40 @@ export function imageDataUri(mimeType: string, data: string): string | undefined
     : undefined;
 }
 
+/**
+ * Audio types the chat plays inline (#188), with the extension a file of that type gets. Aliases agents send map to
+ * the same extension. Only these become `data:` URIs: the type is written into the URI.
+ */
+export const AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/x-aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+/** Whether the chat plays an audio type inline (#188); MIME parameters are not accepted here. */
+export function isAudioMime(mimeType: string): boolean {
+  return Object.hasOwn(AUDIO_EXTENSIONS, mimeType.toLowerCase());
+}
+
+/** A `data:` URI for an inline audio type (#188) with well-formed base64 data; undefined otherwise. */
+export function audioDataUri(mimeType: string, data: string): string | undefined {
+  return isAudioMime(mimeType) && data !== '' && isBase64(data)
+    ? `data:${mimeType.toLowerCase()};base64,${data}`
+    : undefined;
+}
+
 /** `1.2 MB`, `340 KB`. */
 export function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024

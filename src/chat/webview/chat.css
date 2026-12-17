@@ -1562,6 +1562,13 @@ button.file-card-name:hover {
   align-self: flex-start;
 }
 
+/* Inline audio (#188): the browser's player, as wide as the card allows up to a fixed width. */
+.file-card > .file-card-audio {
+  width: 100%;
+  max-width: 420px;
+  height: 32px;
+}
+
 /* send_file previews (#241): images, Markdown and text shown inline, large, up to a fixed height. */
 .file-card > .image-button.file-preview-image {
   align-self: stretch;

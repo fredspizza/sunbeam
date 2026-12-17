@@ -38,15 +38,15 @@ export function patchStr(v: unknown): string | null | undefined {
  */
 const FILE_OFFSET_KEY = 'sunbeamOffset';
 
-/** ACP block types the chat shows as file cards (#187), not as text. */
-const FILE_BLOCK_TYPES = new Set(['image', 'resource_link', 'resource']);
+/** ACP block types the chat shows as file cards (#187; audio #188), not as text. */
+const FILE_BLOCK_TYPES = new Set(['image', 'audio', 'resource_link', 'resource']);
 
 /** Text of one ACP content block; non-text blocks are summarized and returned as attachments. */
 function blockText(block: unknown): { text: string; attachment?: unknown } {
   if (!isRecord(block)) return { text: '' };
   const type = block['type'];
   if (type === 'text') return { text: str(block['text']) ?? '' };
-  // Images (#59), links and embedded resources (#187) are shown as file cards, not as text.
+  // Images (#59), audio (#188), links and embedded resources (#187) are shown as file cards, not as text.
   if (typeof type === 'string' && FILE_BLOCK_TYPES.has(type))
     return { text: '', attachment: block };
   return { text: `[${String(type)}]`, attachment: block };
@@ -98,7 +98,8 @@ export function blocksText(blocks: unknown): { text: string; attachments?: unkno
 
 /**
  * A message's text with its file attachments written back in at their offsets (#187), as the text used to carry
- * them: a Markdown link for a resource link, the content of an embedded text resource (else a link). For plain-text
+ * them: a Markdown link for a resource link, the content of an embedded text resource (else a link), `[audio]` for
+ * audio. For plain-text
  * uses: `{{transcript}}`, delegate and temporary-run replies, session messages, compaction summaries.
  */
 export function textWithFileLinks(
@@ -116,7 +117,9 @@ export function textWithFileLinks(
     const res = isRecord(a['resource']) ? a['resource'] : a;
     const uri = str(res['uri']) ?? '';
     const name = str(a['title']) ?? str(a['name']) ?? (uri.split('/').pop() || 'file');
-    const embedded = a['type'] === 'resource' ? str(res['text']) : undefined;
+    // Audio (#188) has no URI: it reads `[audio]`, as its text did before it became a card.
+    const embedded =
+      a['type'] === 'resource' ? str(res['text']) : a['type'] === 'audio' ? '[audio]' : undefined;
     const cut = Math.min(at, text.length);
     out += `${text.slice(from, cut)}${embedded ?? `[${name}](${uri})`}`;
     from = cut;

@@ -27,7 +27,7 @@ export interface Prompter {
   browseFile(title: string, defaultDir: string): Promise<string | undefined>;
   /** Save dialog starting at `defaultPath` (#187); it asks before replacing a file. Undefined when cancelled. */
   saveFile(title: string, defaultPath: string): Promise<string | undefined>;
-  /** Hands a local file to the system's default app (#189: videos VS Code cannot play). */
+  /** Hands a local file to the system's default app (#189, #188: video and audio VS Code cannot play). */
   openInDefaultApp(file: string): Promise<void>;
   /**
    * A QuickPick whose items `results` computes from the typed text, as the user types (#77). Undefined when

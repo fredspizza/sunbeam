@@ -25,6 +25,7 @@ import {
   PreviewBudget,
   previewKind,
   opensInDefaultApp,
+  audioType,
   safeFileName,
   videoType,
   writeChatImage,
@@ -269,6 +270,146 @@ suite('File cards (#187)', () => {
     })!;
     assert.equal(fileCard(ctx, mov, 0).defaultApp, true);
     assert.equal(fileCard({ ...ctx, remote: true }, mov, 0).defaultApp, undefined);
+  });
+
+  test('audio (#188): ACP audio blocks, by MIME type or extension, default app for types VS Code cannot play', () => {
+    assert.equal(audioType('a.mp3', undefined), 'audio/mpeg');
+    assert.equal(audioType('a.OGA', undefined), 'audio/ogg');
+    assert.equal(audioType('a.flac', undefined), 'audio/flac');
+    assert.equal(audioType('voice', 'Audio/Opus; rate=48000'), 'audio/opus');
+    assert.equal(audioType('a.mp3', 'video/mp4'), undefined, 'a video type wins');
+    assert.equal(audioType('a.mp3', 'image/png'), undefined, 'an image type wins');
+    assert.equal(audioType('a.mid', undefined), undefined);
+    for (const ext of ['opus', 'm4a', 'aac', 'FLAC']) assert.ok(opensInDefaultApp(`/r/a.${ext}`));
+    for (const ext of ['mp3', 'wav', 'ogg', 'oga']) assert.ok(!opensInDefaultApp(`/r/a.${ext}`));
+
+    const images = new ImageRegistry();
+    const ctx = { roots: ['/repo'], limitBytes: 1000, images, facts: facts({}) };
+    // An ACP audio block: embedded, named by its type, played inline from its data by key.
+    const block = { type: 'audio', mimeType: 'audio/wav', data: 'UklGRg==' };
+    const source = fileSource(block)!;
+    assert.equal(source.kind, 'embedded');
+    assert.equal(source.name, 'audio.wav');
+    assert.equal(embeddedBytes(source)?.length, 4);
+    const card = fileCard(ctx, source, 0);
+    assert.equal(card.icon, 'music');
+    assert.equal(card.mimeType, 'audio/wav');
+    assert.equal(card.bytes, 4);
+    assert.equal(card.defaultApp, undefined);
+    assert.match(card.audio?.key ?? '', /^aud-wav-/);
+    assert.deepEqual(images.get(card.audio!.key!), { mimeType: 'audio/wav', data: 'UklGRg==' });
+    assert.deepEqual(chatImageKeysOfCard(card), [card.audio!.key]);
+    assert.equal(fileCard(ctx, fileSource(block)!, 0).audio?.key, card.audio?.key, 'stable key');
+
+    // Types the chat cannot play get a card without a player; unknown audio blocks keep a generic name.
+    const unknown = fileCard(
+      ctx,
+      fileSource({ type: 'audio', mimeType: 'audio/x-foo', data: 'AAAA' })!,
+      0,
+    );
+    assert.equal(unknown.icon, 'music');
+    assert.equal(unknown.audio, undefined);
+    assert.equal(fileSource({ type: 'audio', data: 'AAAA' })?.name, 'audio.audio');
+    // A type with parameters plays as its base type, from a block of that type (keyed once per source block).
+    const opus = { type: 'audio', mimeType: 'audio/opus; rate=48000', data: 'AAAA' };
+    const opusCard = fileCard(ctx, fileSource(opus)!, 0);
+    assert.equal(opusCard.defaultApp, true, 'written as audio.opus, which VS Code cannot play');
+    assert.equal(images.get(opusCard.audio!.key!)?.mimeType, 'audio/opus');
+    // An unplayable type on a file whose name the chat plays: played by the name.
+    const named = fileSource({
+      type: 'resource',
+      resource: { uri: 'mem://x/voice.mp3', mimeType: 'audio/x-unknown', blob: 'AAAA' },
+    })!;
+    assert.equal(fileCard(ctx, named, 0).audio?.mimeType, 'audio/mpeg');
+
+    // Blob resources get the extension of their type.
+    const blob = (mimeType: string) =>
+      fileSource({ type: 'resource', resource: { mimeType, blob: 'AAAA' } })!;
+    assert.equal(blob('audio/mpeg').name, 'resource.mp3');
+    assert.equal(blob('audio/x-m4a').name, 'resource.m4a');
+    assert.equal(fileCard(ctx, blob('audio/x-m4a'), 0).defaultApp, true);
+
+    // Remote links never play; local files by extension, with Open in Default App by the file's path.
+    const remote = fileCard(
+      ctx,
+      fileSource({ type: 'resource_link', uri: 'https://x/a.mp3', name: 'a.mp3' })!,
+      0,
+    );
+    assert.equal(remote.audio, undefined);
+    assert.equal(remote.icon, 'link-external');
+    const m4a = fileSource({ type: 'resource_link', uri: 'file:///repo/a.m4a', name: 'take' })!;
+    const m4aCard = fileCard(ctx, m4a, 0);
+    assert.equal(m4aCard.icon, 'music');
+    assert.equal(m4aCard.mimeType, 'audio/mp4');
+    assert.equal(m4aCard.defaultApp, true);
+    assert.equal(fileCard({ ...ctx, remote: true }, m4a, 0).defaultApp, undefined);
+  });
+
+  test('audio plays inline only inside the folders within the limit (#188)', () => {
+    const asked: (string | undefined)[] = [];
+    const audioFacts = (sizes: Record<string, number | null>) => ({
+      ...facts(sizes),
+      thumbnail: (p: string, _roots: readonly string[], _limit: number, type?: string) => {
+        asked.push(type);
+        return `aud-${p}`;
+      },
+    });
+    const ctx = (f: FileFacts) => ({ roots: ['/repo'], limitBytes: 1000, facts: f });
+    const src = (uri: string) => fileSource({ type: 'resource_link', uri, name: 'clip.mp3' })!;
+    const inside = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': 100 })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.deepEqual(inside.audio, {
+      mimeType: 'audio/mpeg',
+      key: 'aud-/repo/clip.mp3',
+      bytes: 100,
+    });
+    assert.deepEqual(asked, ['audio/mpeg'], 'read as audio, not as an image');
+    const big = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': 5000 })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.equal(big.tooLarge, true);
+    assert.equal(big.audio, undefined);
+    const out = fileCard(ctx(audioFacts({ '/tmp/clip.mp3': 100 })), src('file:///tmp/clip.mp3'), 0);
+    assert.equal(out.outside, true);
+    assert.equal(out.audio, undefined);
+    assert.equal(out.tooLarge, undefined);
+    const gone = fileCard(
+      ctx(audioFacts({ '/repo/clip.mp3': null })),
+      src('file:///repo/clip.mp3'),
+      0,
+    );
+    assert.equal(gone.missing, true);
+    assert.equal(gone.audio, undefined);
+
+    // Embedded audio above the limit: flagged, no player, still saved and opened from its data.
+    const loud = fileSource({ type: 'audio', mimeType: 'audio/mpeg', data: 'A'.repeat(2000) })!;
+    const loudCard = fileCard({ ...ctx(facts({})), images: new ImageRegistry() }, loud, 0);
+    assert.equal(loudCard.tooLarge, true);
+    assert.equal(loudCard.audio, undefined);
+    assert.equal(loudCard.unavailable, undefined);
+    // Cached audio (data dropped): not kept, no player.
+    const cached = fileCard(
+      ctx(facts({})),
+      fileSource({ type: 'audio', mimeType: 'audio/wav', bytes: 9 })!,
+      0,
+    );
+    assert.equal(cached.unavailable, true);
+    assert.equal(cached.audio, undefined);
+    assert.equal(cached.bytes, 9);
+  });
+
+  test('audio in messages: a card at its place, `[audio]` for text consumers, data not cached (#188)', () => {
+    const audio = { type: 'audio', mimeType: 'audio/wav', data: 'UklGRg==' };
+    const { text, attachments } = blocksText([{ type: 'text', text: 'Hear: ' }, audio]);
+    assert.equal(text, 'Hear: ');
+    assert.equal(attachments?.length, 1);
+    assert.equal(blocksPlainText([{ type: 'text', text: 'Hear: ' }, audio]), 'Hear: [audio]');
+    assert.equal(textWithFileLinks('Hear: ', [{ ...audio, sunbeamOffset: 6 }]), 'Hear: [audio]');
   });
 
   test('cards: outside the folders, missing, too large, and thumbnails only inside within the limit', () => {

@@ -312,6 +312,8 @@ export function fileCardSource(
 function cardImageKeys(cards: readonly (FileCardView | undefined)[]): string[] {
   return cards.flatMap((c) => [
     ...(c?.image?.key ? [c.image.key] : []),
+    // Inline audio (#188) takes the same path.
+    ...(c?.audio?.key ? [c.audio.key] : []),
     // An HTML preview's local images (#243).
     ...Object.values(c?.htmlImages ?? {}),
   ]);
@@ -337,8 +339,8 @@ export function chatImageKeys(items: readonly ChatItem[]): string[] {
 }
 
 /**
- * One ACP content block of a tool call: text as Markdown; images, resource links and embedded resources as file
- * cards (#187). `fileIndex`: the block's position among the call's file cards.
+ * One ACP content block of a tool call: text as Markdown; images, audio (#188), resource links and embedded resources
+ * as file cards (#187). `fileIndex`: the block's position among the call's file cards.
  */
 function blockText(ctx: ChatContext, roots: Roots, block: unknown, fileIndex: number): ToolBlock {
   if (!isRecord(block)) return { type: 'other', text: String(block) };

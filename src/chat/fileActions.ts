@@ -12,9 +12,11 @@ import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
 import {
+  audioType,
   embeddedBytes,
   opensInDefaultApp,
   safeFileName,
+  sourceAudio,
   sourceVideo,
   videoType,
   writeEmbedded,
@@ -193,10 +195,22 @@ async function saveTarget(host: FileActionHost, name: string): Promise<vscode.Ur
 /** Video types VS Code's built-in video preview plays (`*.mp4`, `*.webm`, checked in VS Code 1.151). */
 const PREVIEW_VIDEO: ReadonlySet<string> = new Set(['video/mp4', 'video/webm']);
 const VIDEO_PREVIEW_EDITOR = 'vscode.videoPreview';
+/** Audio types VS Code's built-in audio preview plays (`*.{mp3,wav,ogg,oga}`, checked in VS Code 1.151, #188). */
+const PREVIEW_AUDIO: ReadonlySet<string> = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/vnd.wave',
+  'audio/ogg',
+]);
+const AUDIO_PREVIEW_EDITOR = 'vscode.audioPreview';
 
 /**
- * Opens a local file in an editor. A video VS Code's preview plays that only its MIME type tells (no extension of
- * its own, #189 review) opens in that preview by its editor id, as `vscode.open` picks the editor by file name.
+ * Opens a local file in an editor. A video (#189 review) or audio (#188) VS Code's preview plays that only its MIME
+ * type tells (no extension of its own) opens in that preview by its editor id, as `vscode.open` picks the editor by
+ * file name.
  */
 async function openEditor(
   uri: vscode.Uri,
@@ -204,15 +218,18 @@ async function openEditor(
   options: vscode.TextDocumentShowOptions,
 ): Promise<void> {
   const video = sourceVideo(source);
+  const audio = video ? undefined : sourceAudio(source);
   if (video && PREVIEW_VIDEO.has(video) && !videoType(uri.fsPath, undefined))
     await vscode.commands.executeCommand('vscode.openWith', uri, VIDEO_PREVIEW_EDITOR, options);
+  else if (audio && PREVIEW_AUDIO.has(audio) && !audioType(uri.fsPath, undefined))
+    await vscode.commands.executeCommand('vscode.openWith', uri, AUDIO_PREVIEW_EDITOR, options);
   else await vscode.commands.executeCommand('vscode.open', uri, options);
 }
 
 /**
- * Open in Default App (#189): hands a `.mov`/`.m4v` file to the system's player. The webview is untrusted and the
- * system would run anything else it is handed, so the host checks it itself (#189 review): the path is resolved once,
- * both the path and its target must have a video extension, and the resolved path is what the system gets, so a
+ * Open in Default App (#189): hands a `.mov`/`.m4v` video or `.opus`/`.m4a`/`.aac`/`.flac` audio file (#188) to the
+ * system's player. The webview is untrusted and the system would run anything else it is handed, so the host checks
+ * it itself (#189 review): the path is resolved once, both the path and its target must have one of these extensions, and the resolved path is what the system gets, so a
  * symlink with another name or one changed after the check is never opened. Remote windows refuse: the file is on
  * the remote host.
  */
@@ -231,7 +248,7 @@ async function openInDefaultApp(
   if (!opensInDefaultApp(uri.fsPath) || !opensInDefaultApp(real)) {
     host.logger.warn(`Open in Default App refused for ${uri.fsPath} (resolves to ${real})`);
     void vscode.window.showWarningMessage(
-      `${name} cannot be opened in the default app: only .mov and .m4v files are.`,
+      `${name} cannot be opened in the default app: only .mov, .m4v, .opus, .m4a, .aac and .flac files are.`,
     );
     return;
   }
@@ -248,7 +265,7 @@ async function show(
   const { name, mimeType } = source;
   switch (action) {
     case 'preview':
-      // Markdown in its preview; images in VS Code's image preview; videos in its video preview; text and code in
+      // Markdown in its preview; images, videos and audio in VS Code's media previews; text and code in
       // a preview tab.
       if (mimeType === 'text/markdown' || /\.(md|markdown|mdx)$/i.test(name))
         await vscode.commands.executeCommand('markdown.showPreview', uri);

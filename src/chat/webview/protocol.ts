@@ -268,7 +268,10 @@ export interface FileCardView {
   bytes?: number | undefined;
   /** Markdown: Preview opens the Markdown preview. */
   markdown?: boolean | undefined;
-  /** A video VS Code's preview cannot play (`.mov`, `.m4v`, #189): the card also offers Open in Default App. */
+  /**
+   * Media VS Code's previews cannot play (`.mov`, `.m4v` #189; `.opus`, `.m4a`, `.aac`, `.flac` #188): the card also
+   * offers Open in Default App.
+   */
   defaultApp?: boolean | undefined;
   /** A local file outside the session's folders: opening it asks first, and no thumbnail is read. */
   outside?: boolean | undefined;
@@ -280,6 +283,11 @@ export interface FileCardView {
   tooLarge?: boolean | undefined;
   /** An image's thumbnail. */
   image?: ImageView | undefined;
+  /**
+   * Audio the chat plays inline (#188): embedded audio, or a local file inside the session's folders, within the
+   * limit. Its data comes by key like an image's.
+   */
+  audio?: ImageView | undefined;
   /** Embedded text shown inline (within the limit); on a `send_file` card also a local text file's start (#241). */
   text?: string | undefined;
   /** A `send_file` card (#241): how it shows its content inline, large, instead of a thumbnail or "Content". */
@@ -592,6 +600,8 @@ export interface RenderedFileCard {
   /** The `data-action` of each action button, e.g. `file-preview`. */
   actions: string[];
   thumbnail: boolean;
+  /** An inline audio player with its data (#188). */
+  audio: boolean;
   /** A `send_file` preview (#241): `image`, `markdown`, `text` or `html` (#243); absent without one. */
   preview?: string | undefined;
   /** The preview's text as shown (Markdown rendered, text cut to its first lines while collapsed). */

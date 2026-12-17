@@ -3,12 +3,14 @@ import { type ChatContext, chatImageKeys, chatItems } from '../../src/chat/chatP
 import { imageAttachmentProblem, imagesNotRestoredNotice } from '../../src/chat/imageAttachments';
 import { ImageRegistry, imageSync } from '../../src/chat/imageRegistry';
 import {
+  audioDataUri,
   clipboardHasText,
   extensionForMime,
   formatBytes,
   IMAGE_TYPES_NOTICE,
   imageDataUri,
   imageMimeForName,
+  isAudioMime,
   isImagePasteKey,
   base64Length,
   fitsImageLimit,
@@ -199,6 +201,33 @@ suite('Image attachments in the chat (#59)', () => {
     assert.equal(images.key({ type: 'image', data: png, mimeType: 'image/svg+xml' }), undefined);
     assert.equal(images.key({ type: 'image', mimeType: 'image/png', bytes: 3 }), undefined);
     assert.equal(images.get('nope'), undefined);
+  });
+
+  test('audio (#188): data URIs for inline types only, registry keys, cache drops the data', () => {
+    assert.equal(audioDataUri('Audio/MPEG', png), `data:audio/mpeg;base64,${png}`);
+    assert.equal(audioDataUri('audio/x-foo', png), undefined, 'unknown types are not played');
+    assert.equal(audioDataUri('audio/mpeg;x=<b>', png), undefined, 'no parameters in the URI');
+    assert.equal(audioDataUri('audio/wav', 'abc'), undefined, 'malformed base64');
+    assert.equal(audioDataUri('image/png', png), undefined);
+    assert.equal(imageDataUri('audio/mpeg', png), undefined, 'audio is never an image');
+    assert.ok(isAudioMime('audio/x-m4a') && !isAudioMime('audio/midi'));
+
+    const images = new ImageRegistry();
+    const key = images.key({ type: 'audio', data: png, mimeType: 'audio/ogg' });
+    assert.match(key ?? '', /^aud-ogg-[\w-]{22}$/);
+    assert.deepEqual(images.get(key!), { mimeType: 'audio/ogg', data: png });
+    assert.equal(images.key({ type: 'audio', data: png, mimeType: 'audio/x-foo' }), undefined);
+
+    assert.deepEqual(
+      withoutImageData([
+        { type: 'audio', data: 'YWJj', mimeType: 'audio/wav' },
+        { type: 'content', content: { type: 'audio', data: 'YQ==', mimeType: 'audio/mpeg' } },
+      ]),
+      [
+        { type: 'audio', mimeType: 'audio/wav', bytes: 3 },
+        { type: 'content', content: { type: 'audio', mimeType: 'audio/mpeg', bytes: 1 } },
+      ],
+    );
   });
 
   test('chat items: images by key on messages and tool calls, placeholders without data', () => {

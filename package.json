@@ -1909,7 +1909,7 @@
           "default": 5,
           "minimum": 0.1,
           "maximum": 50,
-          "markdownDescription": "Largest file content the chat shows inline on a file card, in MB (measured as base64, like the image limit): image thumbnails and embedded text. Larger files still get a card with Open and Save As, without inline content."
+          "markdownDescription": "Largest file content the chat shows inline on a file card, in MB (measured as base64, like the image limit): image thumbnails, embedded text and audio players. Larger files still get a card with Open and Save As, without inline content."
         },
         "sunbeam.chat.trackShellChanges": {
           "type": "boolean",

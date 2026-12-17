@@ -13,10 +13,16 @@ export function base64Bytes(data: string): number {
   return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
 }
 
-/** An ACP `image` block without its data: `bytes` records how large it was. Other values are returned as is. */
+/**
+ * An ACP `image` or `audio` (#188) block without its data: `bytes` records how large it was. Other values are returned
+ * as is.
+ */
 function stripImage(block: unknown): unknown {
   if (!isRecord(block)) return block;
-  if (block['type'] === 'image' && typeof block['data'] === 'string') {
+  if (
+    (block['type'] === 'image' || block['type'] === 'audio') &&
+    typeof block['data'] === 'string'
+  ) {
     const { data, ...rest } = block;
     return { ...rest, bytes: base64Bytes(data) };
   }
@@ -28,7 +34,7 @@ function stripImage(block: unknown): unknown {
   return block;
 }
 
-/** Content blocks with image data dropped (for the transcript cache). Returns the same array when nothing changed. */
+/** Content blocks with image and audio data dropped (for the transcript cache). Returns the same array when nothing changed. */
 export function withoutImageData<T extends unknown[] | undefined>(blocks: T): T {
   if (!blocks) return blocks;
   const out = blocks.map(stripImage);
