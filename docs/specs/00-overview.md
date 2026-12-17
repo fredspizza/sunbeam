@@ -626,6 +626,25 @@ allowed webview, like Manage Harnesses.
 - **Read-only:** each workspace folder's `.mcp.json` (its servers and whether it is allowed) and the enabled harnesses'
   own `mcpServers` (including `null` removals). Plugin-provided servers wait for #90. `.mcp.json` files are read again
   when the panel becomes visible and on Refresh.
+- **Discover** (#159 PR C; collapsed; the first search runs when it is opened, so opening the tab calls no
+  marketplace): a search box (debounced) over every enabled marketplace through the MCP Registry API (`GET
+  /v0.1/servers` with `search`, `limit` 20, `version=latest`, `cursor` for **Load More**), from the extension host
+  (15 s limit, 5 MB limit, answers cached for 5 minutes; refresh skips the cache). Results are grouped by marketplace;
+  a failing one shows its error without hiding the others. **Details:** title, registry name, version, publisher,
+  status, license, Website and Repository links (http(s) only, opened only when shown), the README as plain text,
+  and the install options: remotes first (`streamable-http` → http, `sse`), then packages pinned to the entry's
+  version (npm → `npx -y pkg@v`, PyPI → `uvx pkg==v`, OCI → `docker run -i --rm -e NAME… image:v`); other kinds, and
+  packages from a non-default package registry, are listed with the reason they cannot be installed. **Install…**
+  opens the Add form filled in (named after the last part of the registry name, unique among managed servers): secret
+  and required variables and header `{VAR}`s become `${env:VAR}` templates, defaults are used, optional ones are
+  left out; a note lists the variables to set. Nothing is saved until Save (the explicit confirmation), with the scope
+  chosen there (Managed by default). User decisions (#159): secrets as `${env:NAME}`, pinned versions.
+- **Marketplaces** (#159 PR C; collapsed; **Manage MCP Marketplaces**, `sunbeam.manageMcpMarketplaces`, opens the tab
+  there): the built-in GitHub MCP Registry (`sunbeam.mcp.marketplaces.github`, on by default) and Official MCP Registry
+  (`sunbeam.mcp.marketplaces.official`, off) with a checkbox each (never removed), and custom MCP Registry URLs
+  (`sunbeam.mcp.customMarketplaces`, URL → enabled; https, http only for localhost; added to the user settings,
+  removed after a confirmation). The settings are restricted: workspace values count only in a trusted workspace and
+  are labelled "From this workspace". Registries that need a token are #285.
 
 ## 7. Git & link behavior
 
@@ -702,7 +721,10 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   passed on new, load and resume to sessions whose selection includes them; a session folder's `.mcp.json`
   servers only after the user approves that file's content, asked again when it changes; a server the agent has no
   transport for, or whose command is not on PATH, is skipped with one warning per harness and server; #66),
-  `mcp.ideContext` (default `true`: the built-in `sunbeam` MCP server with read-only IDE context tools; #66),
+  `mcp.marketplaces.github` (default `true`), `mcp.marketplaces.official` (default `false`) and
+  `mcp.customMarketplaces` (MCP Registry URL → enabled): the marketplaces Manage MCP Servers' Discover searches (§6.7,
+  #159; restricted settings), `mcp.ideContext` (default `true`: the built-in `sunbeam` MCP server with read-only IDE
+  context tools; #66),
   `mcp.uiControl` (default `true`: tools on the same server to drive Sunbeam from the chat: Prompt Library, sessions,
   navigation, and `send_file` to show files to the user as chat file cards; #158, #187), `mcp.configuration`
   (default `true`: tools on the same server to list and change `mcpServers` in user or workspace settings, and

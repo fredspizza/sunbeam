@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-17 — MCP marketplaces: Discover, Install, Marketplaces (overview §6.7, settings; #159 PR C)
+
+- User decisions on #159 (2026-12-17): secrets become `${env:NAME}` templates on Install; packages are pinned to the
+  registry entry's version; installable are remotes, npm, PyPI and OCI; private registries (tokens) are #285.
+- Overview: Discover and Marketplaces in §6.7, the three marketplace settings.
+
 ### 2026-12-17 — Manage MCP Servers, Session Info MCP Servers (overview §6.2, §6.7, §8 probe; AGENTS.md; #159 PR B)
 
 - User decisions on #159 (2026-12-17): no Enable/Disable (only the default-set toggle and Remove); a rename also
@@ -825,6 +831,29 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #159 — MCP servers: MCP marketplaces (PR C) 🚧
+
+Branch: `feature/159-mcp-marketplaces` off `main` (after PR B, #284). Decisions: #159 comment of 2026-12-17.
+
+- **Verified live (2026-12-17):** the Official (`https://registry.modelcontextprotocol.io`) and GitHub
+  (`https://api.mcp.github.com`) registries both serve `GET /v0.1/servers` with `search`, `limit`, `cursor` and
+  `version=latest`; entries use the `server.schema.json` of 2025-09-29 / 2025-12-11 (`packages`, `remotes`, `_meta`).
+  The GitHub one adds `readme`, `license` and the repository under the publisher-provided `_meta`.
+- **Registry module** (`src/mcp/mcpRegistry.ts`, no VS Code API): parsing (unnamed entries dropped, only http(s)
+  links), the install options (remotes first, pinned packages, `{VAR}` → `${env:VAR}`, secret and required variables
+  as templates, defaults used, optional ones listed), server names, marketplace URL rules and `RegistryClient` (15 s,
+  5 MB, 5-minute cache).
+- **Host** (`McpManager`): the marketplaces (workspace values only when trusted), search per enabled marketplace in
+  parallel, Load More, details and Install from the entries it fetched (the webview never sends an entry back), links
+  opened only when a detail showed them, marketplace writes through the shared settings queue.
+- **Deviation:** registries give no display name, so custom marketplaces are labelled with their host. The README is
+  shown as plain text (not rendered Markdown): it is untrusted remote content, and the Markdown renderer would grow
+  the bundle several times over.
+- **Tests:** unit `mcpRegistry.test.ts` (live shapes); integration `mcpMarketplaces.test.ts` against a mock
+  registry on localhost (the real ones are never called; the built-in GitHub marketplace is turned off there). The
+  MCP suites now close the panel in their teardown instead of calling `dispose()`, which also dropped the shared
+  manager's listeners for every later suite.
 
 ## #159 — MCP servers: Manage MCP Servers tab and Session Info list (PR B) 🚧
 
