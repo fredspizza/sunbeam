@@ -67,6 +67,29 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-16 — Audio file cards (chat spec §2; #188)
+
+- Scope (user decisions, on #188): an inline player (native `<audio controls>`, no autoplay, `preload="none"`) plus
+  Open and Save As; generic like #189 (ACP `audio` blocks, `resource_link`, embedded `resource` blobs, `send_file`),
+  recognized by `audio/*` MIME type or `.mp3`/`.wav`/`.ogg`/`.oga`/`.opus`/`.m4a`/`.aac`/`.flac`; the player only for
+  embedded audio and local files inside the session's folders within `sunbeam.chat.inlineContentLimit`.
+- Verified 2026-12-16 in VS Code 1.151 (`workbench.desktop.main.js`): `vscode.audioPreview` opens
+  `*.{mp3,wav,ogg,oga}` only, so `.opus`/`.m4a`/`.aac`/`.flac` cards also offer Open in Default App (the #189 action
+  and host checks, extended to these extensions).
+- Implementation choices: audio data reaches the webview through the image registry (`aud-<type>-<hash>` keys next to
+  `img-…`, the same `images` message and drop/sync), and local audio is read by the thumbnail reader with the audio
+  type, so the limit, LRU cache and root checks are shared. Only an allow-list of audio types becomes a `data:` URI;
+  a type with parameters (`audio/opus; rate=48000`) plays as its base type, and an unknown type plays by a known
+  extension. The chat CSP gains `media-src data:`. `withoutImageData` also drops `audio` block data from the
+  transcript cache. Text-only consumers (`textWithFileLinks`) read `[audio]`, as audio did before it became a card.
+- Known limit: a player whose item re-renders (a streaming message, a tool call update) is rebuilt, so playback
+  stops then; audio usually arrives as a finished block, so this was left as is.
+- Tests: unit `fileCards.test.ts` (types, names, keys, limits, outside/missing/cached, `[audio]`) and
+  `images.test.ts` (data URIs, registry keys, cache stripping); integration `chatFiles.test.ts` (an ACP `audio`
+  block in `files-v1` plays inline, Save As writes its bytes, Open uses `vscode.audioPreview`; `send_file` with
+  `.mp3` and `.m4a` inside the folder plays inline, `.m4a` offers Open in Default App; an outside `.mp3` has no
+  player). `RenderedFileCard.audio` reports a player with data.
+
 ### 2026-12-16 — Video file cards (chat spec §2; #189)
 
 - Scope (user decisions, on #189): generic, wherever file cards already work (`resource_link`, embedded `resource`
