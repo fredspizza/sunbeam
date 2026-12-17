@@ -200,6 +200,8 @@ export type PresetsWebviewMessage =
   | { type: 'setReview'; ref: PresetRefMessage; on: boolean }
   | { type: 'retryProbe'; harness: string }
   | { type: 'openSettingsJson' }
+  /** #159: open Manage MCP Servers. */
+  | { type: 'manageMcpServers' }
   | { type: 'testAck'; seq: number }
   | ({ type: 'rendered' } & RenderedPresets);
 

@@ -28,6 +28,8 @@ const BUDGETS = {
   'dist/quotaPanel.js': 64 * 1024,
   // Manage Presets (#237, #240): list and editor, no CodeMirror.
   'dist/presetManager.js': 128 * 1024,
+  // Manage MCP Servers (#159): a form without CodeMirror.
+  'dist/mcpManager.js': 128 * 1024,
 };
 
 /** Files allowed in the VSIX (paths relative to the extension root). */
@@ -46,6 +48,7 @@ const ALLOWLIST = [
   /^dist\/promptLibrary\.css$/,
   /^dist\/harnessManager\.css$/,
   /^dist\/presetManager\.css$/,
+  /^dist\/mcpManager\.css$/,
   /^dist\/quotaPanel\.css$/,
   /^dist\/codicon\.ttf$/,
   // Badged prompt icons (#140): webviews and contributes.icons share this one copy.

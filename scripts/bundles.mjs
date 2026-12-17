@@ -102,6 +102,19 @@ export function shippedBundles(production) {
       assetNames: '[name]',
     },
     {
+      // Manage MCP Servers (#159 PR B): a plain form like Manage Harnesses, same sandbox rules; styles land in
+      // dist/mcpManager.css.
+      ...nodeOptions(production),
+      platform: 'browser',
+      format: 'iife',
+      target: 'es2022',
+      external: [],
+      entryPoints: ['src/chat/webview/mcpManager.ts'],
+      outfile: 'dist/mcpManager.js',
+      loader: { '.ttf': 'file', '.woff': 'file' },
+      assetNames: '[name]',
+    },
+    {
       // Manage Presets (#237): a seventh webview (a plain form, like Manage Harnesses), same sandbox rules; styles
       // land in dist/presetManager.css.
       ...nodeOptions(production),

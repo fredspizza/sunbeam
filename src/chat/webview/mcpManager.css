@@ -1,0 +1,24 @@
+/* Manage MCP Servers (#159 PR B): the Manage Harnesses layout (harnessManager.css) plus read-only server rows. */
+
+.readonly-server {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0 2px 4px;
+}
+
+.readonly-server .mono {
+  overflow-wrap: anywhere;
+}
+
+.pair-name {
+  flex: 0 0 30%;
+}
+
+.pair-value {
+  flex: 1;
+}
+
+.banner[hidden] {
+  display: none;
+}

@@ -410,6 +410,9 @@ function buildForm(harness: PresetHarness, preset: PresetRow | undefined): OpenF
     resetTo: () => defaultNames(state?.mcpServers ?? []),
     resetTitle: 'Check the servers of the default set as it is now',
     resetOnlyCustom: true,
+    manage: () => {
+      post({ type: 'manageMcpServers' });
+    },
     onChange: () => {
       changed();
     },
