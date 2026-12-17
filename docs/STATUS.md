@@ -832,7 +832,7 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
-## #159 — MCP servers: MCP marketplaces (PR C) 🚧
+## #159 — MCP servers: MCP marketplaces (PR C) ✅
 
 Branch: `feature/159-mcp-marketplaces` off `main` (after PR B, #284). Decisions: #159 comment of 2026-12-17.
 
@@ -867,7 +867,7 @@ Branch: `feature/159-mcp-marketplaces` off `main` (after PR B, #284). Decisions:
   skips names already shown and keeps the cursor after an error. Install names the detail snapshot it was shown
   from; the host keeps only that one and clears its results and links when the panel closes.
 
-## #159 — MCP servers: Manage MCP Servers tab and Session Info list (PR B) 🚧
+## #159 — MCP servers: Manage MCP Servers tab and Session Info list (PR B) ✅
 
 Branch: `feature/159-mcp-manager` off `main` (after PR A, #282). Decisions: #159 comment of 2026-12-17.
 
@@ -903,7 +903,7 @@ Branch: `feature/159-mcp-manager` off `main` (after PR A, #282). Decisions: #159
   `mcpManager.test.ts` (add managed through the form, secret refused, rename into presets, default toggle, Remove
   with confirmation, workspace `null` entry).
 
-## #159 — MCP servers: managed scope, default set, Default/Custom in presets and New Session (PR A) 🚧
+## #159 — MCP servers: managed scope, default set, Default/Custom in presets and New Session (PR A) ✅
 
 Branch: `feature/159-mcp-servers` off `main`. #159 is split into stacked PRs: **A** (this one) the server model and
 the Default/Custom selection in Manage Presets and New Session; **B** the Manage MCP Servers tab (Add Custom Server…,
