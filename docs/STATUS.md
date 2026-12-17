@@ -854,6 +854,18 @@ Branch: `feature/159-mcp-marketplaces` off `main` (after PR B, #284). Decisions:
   registry on localhost (the real ones are never called; the built-in GitHub marketplace is turned off there). The
   MCP suites now close the panel in their teardown instead of calling `dispose()`, which also dropped the shared
   manager's listeners for every later suite.
+- **Review fixes (2026-12-17, committee of three):** registry values holding `${…}` (Sunbeam's own template
+  syntax) make an option uninstallable, so an entry cannot read your environment; secret literals become
+  `${env:NAME}`, header and template defaults are used, `{VAR}` in env values is listed, an empty value counts as
+  unset; required arguments without a value are listed under "Required" in the install notes; a package without a
+  version is not installable (OCI: a tag or digest after the last `/` counts as pinned); OCI images from a non-Docker
+  Hub `registryBaseUrl` get its host (a different host is refused); npm always gets `-y`; an optional named argument
+  with no value or value hint is a flag. The client refuses a large `Content-Length` and streams the body, stopping at
+  5 MB; its cache drops expired pages and keeps at most 100. Marketplace URLs are canonical (lower-case host, no
+  default port, no `/v0` or `/v0.1`, no trailing slash; a bare `?` or `#` is refused), so a built-in written
+  differently counts as a duplicate. Load More sends the query of the results shown, is disabled while in flight,
+  skips names already shown and keeps the cursor after an error. Install names the detail snapshot it was shown
+  from; the host keeps only that one and clears its results and links when the panel closes.
 
 ## #159 — MCP servers: Manage MCP Servers tab and Session Info list (PR B) 🚧
 

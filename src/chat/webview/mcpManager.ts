@@ -263,8 +263,9 @@ interface Prefill {
 
 /** What an install needs from the user: the variables to set in the environment, and the ones left out. */
 function installNotes(prefill: Prefill): HTMLElement {
-  const toSet = prefill.notes.filter((v) => v.written?.startsWith('${env:'));
-  const left = prefill.notes.filter((v) => v.written === undefined);
+  const toSet = prefill.notes.filter((v) => v.written?.includes('${env:'));
+  const required = prefill.notes.filter((v) => v.written === undefined && v.required);
+  const left = prefill.notes.filter((v) => v.written === undefined && !v.required);
   const item = (v: McpRegistryVariableView) =>
     h(
       'li',
@@ -285,6 +286,14 @@ function installNotes(prefill: Prefill): HTMLElement {
           {},
           'Set these environment variables before a session starts (Sunbeam reads them as ${env:NAME}):',
           h('ul', {}, ...toSet.map(item)),
+        )
+      : null,
+    required.length
+      ? h(
+          'div',
+          { 'data-required': '' },
+          'Required, add these to the arguments or fields yourself:',
+          h('ul', {}, ...required.map(item)),
         )
       : null,
     left.length
@@ -469,6 +478,10 @@ const harnessList = h('div', { class: 'harness-list' });
 let searchSeq = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let groups: McpResultGroup[] = [];
+/** The query of the results shown: Load More asks for more of it, not of what is typed since. */
+let searchQuery = '';
+/** Marketplaces with a Load More in flight: their button is disabled until it answers. */
+const loadingMore = new Set<string>();
 let shownDetail: McpRegistryDetail | undefined;
 const searchInput = h('input', {
   class: 'field-input',
@@ -493,7 +506,9 @@ marketplaceError.hidden = true;
 function search(force = false): void {
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = undefined;
-  post({ type: 'search', seq: ++searchSeq, query: searchInput.value, ...(force ? { force } : {}) });
+  searchQuery = searchInput.value;
+  loadingMore.clear();
+  post({ type: 'search', seq: ++searchSeq, query: searchQuery, ...(force ? { force } : {}) });
   resultList.replaceChildren(h('div', { class: 'muted' }, 'Searching…'));
 }
 searchInput.addEventListener('input', () => {
@@ -624,24 +639,29 @@ function renderResults(): void {
                 post({ type: 'detail', id: g.id, name: sv.name });
               }),
             ),
-            h('div', { class: 'mono muted' }, `${sv.name} · ${sv.version} · ${sv.publisher}`),
+            h(
+              'div',
+              { class: 'mono muted' },
+              [sv.name, sv.version, sv.publisher].filter(Boolean).join(' · '),
+            ),
             sv.description ? h('div', {}, sv.description) : null,
           ),
         ),
-        g.nextCursor
-          ? button('Load More', `Show more servers from ${g.label}`, 'load-more', () => {
-              post({
-                type: 'loadMore',
-                seq: searchSeq,
-                id: g.id,
-                query: searchInput.value,
-                cursor: g.nextCursor ?? '',
-              });
-            })
-          : null,
+        g.nextCursor ? loadMoreButton(g) : null,
       ),
     ),
   );
+}
+
+function loadMoreButton(g: McpResultGroup): HTMLButtonElement {
+  const b = button('Load More', `Show more servers from ${g.label}`, 'load-more', () => {
+    if (loadingMore.has(g.id) || !g.nextCursor) return;
+    loadingMore.add(g.id);
+    b.disabled = true;
+    post({ type: 'loadMore', seq: searchSeq, id: g.id, query: searchQuery, cursor: g.nextCursor });
+  });
+  b.disabled = loadingMore.has(g.id);
+  return b;
 }
 
 function renderDetail(): void {
@@ -697,7 +717,7 @@ function renderDetail(): void {
                   'Open the Add form filled in from this option',
                   'install',
                   () => {
-                    post({ type: 'install', id: d.marketplace, name: d.name, option: i });
+                    post({ type: 'install', snapshot: d.snapshot, option: i });
                   },
                   i === d.options.findIndex((x) => x.installable) ? 'primary' : 'secondary',
                 )
@@ -1067,16 +1087,19 @@ window.addEventListener('message', (e: MessageEvent<McpManagerHostMessage>) => {
       if (msg.seq !== searchSeq) return;
       if (msg.append) {
         const more = msg.groups[0];
-        groups = groups.map((g) =>
-          g.id === more?.id
-            ? {
-                ...g,
-                servers: [...g.servers, ...more.servers],
-                nextCursor: more.nextCursor,
-                error: more.error,
-              }
-            : g,
-        );
+        if (more) loadingMore.delete(more.id);
+        groups = groups.map((g) => {
+          if (g.id !== more?.id) return g;
+          // A failed page keeps the cursor, so Load More can try again.
+          if (more.error) return { ...g, error: more.error };
+          const seen = new Set(g.servers.map((sv) => sv.name));
+          return {
+            ...g,
+            servers: [...g.servers, ...more.servers.filter((sv) => !seen.has(sv.name))],
+            nextCursor: more.nextCursor,
+            error: undefined,
+          };
+        });
       } else groups = msg.groups;
       renderResults();
       scheduleReport();

@@ -111,6 +111,8 @@ interface McpInstallOptionView {
 
 /** A registry server's details. */
 export interface McpRegistryDetail extends McpRegistrySummary {
+  /** Identifies this detail: Install names it, so it installs what was shown. */
+  snapshot: number;
   marketplace: string;
   marketplaceLabel: string;
   websiteUrl?: string | undefined;
@@ -185,8 +187,8 @@ export type McpManagerWebviewMessage =
   | { type: 'search'; seq: number; query: string; force?: boolean | undefined }
   | { type: 'loadMore'; seq: number; id: string; query: string; cursor: string }
   | { type: 'detail'; id: string; name: string }
-  /** `option`: the index of the install option in the detail. */
-  | { type: 'install'; id: string; name: string; option: number }
+  /** `option`: the index of the install option in the detail `snapshot` (stale snapshots are ignored). */
+  | { type: 'install'; snapshot: number; option: number }
   | { type: 'setMarketplace'; id: string; enabled: boolean }
   | { type: 'addMarketplace'; url: string }
   | { type: 'removeMarketplace'; id: string }

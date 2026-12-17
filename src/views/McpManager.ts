@@ -173,8 +173,8 @@ function parseMessage(raw: unknown): McpManagerWebviewMessage | undefined {
         ? { type: 'detail', id: m['id'], name: m['name'] }
         : undefined;
     case 'install':
-      return isString(m['id']) && isString(m['name']) && Number.isInteger(m['option'])
-        ? { type: 'install', id: m['id'], name: m['name'], option: m['option'] as number }
+      return Number.isInteger(m['snapshot']) && Number.isInteger(m['option'])
+        ? { type: 'install', snapshot: m['snapshot'] as number, option: m['option'] as number }
         : undefined;
     case 'setMarketplace':
       return isString(m['id']) && typeof m['enabled'] === 'boolean'
@@ -306,8 +306,11 @@ export class McpManager implements vscode.Disposable {
   private readonly registryClient: RegistryClient;
   /** Registry servers shown, by marketplace and name: details and installs read them, never the webview. */
   private readonly shown = new Map<string, RegistryServer>();
-  /** Links of the details shown: the only ones `openLink` opens. */
+  /** Links of the detail shown: the only ones `openLink` opens. */
   private readonly links = new Set<string>();
+  /** The detail shown: installs use this snapshot, never a server refreshed since (#159 review). */
+  private shownDetail: { snapshot: number; server: RegistryServer } | undefined;
+  private detailSeq = 0;
   /** A section to show once the panel is ready (`Manage MCP Marketplaces`). */
   private pendingFocus: 'marketplaces' | 'discover' | undefined;
 
@@ -338,7 +341,10 @@ export class McpManager implements vscode.Disposable {
   open(section?: 'marketplaces' | 'discover'): void {
     if (this.panel) {
       this.panel.reveal(undefined, false);
-      if (section) this.post({ type: 'focus', section });
+      if (section) {
+        if (this.ready) this.post({ type: 'focus', section });
+        else this.pendingFocus = section;
+      }
       return;
     }
     this.pendingFocus = section;
@@ -373,6 +379,9 @@ export class McpManager implements vscode.Disposable {
         this.panel = undefined;
         this.ready = false;
         this.lastRendered = undefined;
+        this.shown.clear();
+        this.links.clear();
+        this.shownDetail = undefined;
       }
     });
   }
@@ -506,7 +515,7 @@ export class McpManager implements vscode.Disposable {
         this.detail(msg.id, msg.name);
         return;
       case 'install':
-        this.install(msg.id, msg.name, msg.option);
+        this.install(msg.snapshot, msg.option);
         return;
       case 'setMarketplace':
         await this.setMarketplace(msg.id, msg.enabled);
@@ -845,6 +854,8 @@ export class McpManager implements vscode.Disposable {
   private async search(seq: number, query: string, force: boolean): Promise<void> {
     const enabled = this.marketplaces().filter((m) => m.enabled);
     if (force) this.registryClient.clear();
+    // A new search replaces the results; the detail shown keeps its own snapshot.
+    this.shown.clear();
     const groups = await Promise.all(
       enabled.map(async (m): Promise<McpResultGroup> => {
         try {
@@ -887,9 +898,13 @@ export class McpManager implements vscode.Disposable {
   private detail(id: string, name: string): void {
     const server = this.shown.get(`${id}\n${name}`);
     if (!server) return;
+    this.links.clear();
     for (const url of [server.websiteUrl, server.repositoryUrl]) if (url) this.links.add(url);
+    const snapshot = ++this.detailSeq;
+    this.shownDetail = { snapshot, server };
     const detail: McpRegistryDetail = {
       ...summary(server),
+      snapshot,
       marketplace: id,
       marketplaceLabel: this.marketplaces().find((m) => m.id === id)?.label ?? id,
       websiteUrl: server.websiteUrl,
@@ -908,10 +923,11 @@ export class McpManager implements vscode.Disposable {
   }
 
   /** Install: the Add form prefilled (named uniquely among the managed servers, the default scope). */
-  private install(id: string, name: string, index: number): void {
-    const server = this.shown.get(`${id}\n${name}`);
-    const option = server?.options[index];
-    if (!server || !option?.form) return;
+  private install(snapshot: number, index: number): void {
+    if (this.shownDetail?.snapshot !== snapshot) return;
+    const { server } = this.shownDetail;
+    const option = server.options[index];
+    if (!option?.form) return;
     const taken = new Set(Object.keys(this.deps.managed.all()).map((k) => k.trim()));
     this.post({
       type: 'prefill',

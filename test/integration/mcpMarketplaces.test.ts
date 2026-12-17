@@ -158,6 +158,10 @@ suite('MCP marketplaces (integration, #159)', function () {
     type('input[name="marketplace-url"]', 'http://mcp.example.test');
     click('button[data-action="add-marketplace"]');
     await until((x) => x.error.includes('https'), 'refused');
+    // The same URL as a built-in, written differently (#159 review).
+    type('input[name="marketplace-url"]', 'HTTPS://API.mcp.github.com:443/v0.1/');
+    click('button[data-action="add-marketplace"]');
+    await until((x) => x.error.includes('already in the list'), 'duplicate refused');
     type('input[name="marketplace-url"]', 'https://mcp.example.test/');
     click('button[data-action="add-marketplace"]');
     await until((x) => x.marketplaces.some((m) => m.id === 'https://mcp.example.test'), 'added');
@@ -183,9 +187,17 @@ suite('MCP marketplaces (integration, #159)', function () {
     let r = await until((x) => (group(x)?.names.length ?? 0) === 2, 'first page');
     assert.deepEqual(group(r)!.names, ['com.example/tools', 'com.example/docs']);
     assert.equal(group(r)!.more, true);
+    // A double click asks once: the button is disabled while the page loads (#159 review).
+    click(`[data-group="${registry}"] button[data-action="load-more"]`);
     click(`[data-group="${registry}"] button[data-action="load-more"]`);
     r = await until((x) => (group(x)?.names.length ?? 0) === 3, 'second page');
     assert.equal(group(r)!.more, false);
+    assert.equal(requests.filter((q) => q.includes('cursor=p2')).length, 1);
+    assert.deepEqual(group(r)!.names, [
+      'com.example/tools',
+      'com.example/docs',
+      'com.example/later',
+    ]);
 
     type('input[name="mcp-search"]', 'tools');
     await until((x) => group(x)?.names.join() === 'com.example/tools', 'searched');
