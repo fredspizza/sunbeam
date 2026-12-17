@@ -11,7 +11,13 @@ import * as vscode from 'vscode';
 import { type Logger } from '../util/logger';
 import { type Prompter } from '../views/Prompter';
 import { isAllowedPath, isWithinRoots } from '../util/roots';
-import { embeddedBytes, safeFileName, writeEmbedded, type FileSource } from './fileCards';
+import {
+  embeddedBytes,
+  opensInDefaultApp,
+  safeFileName,
+  writeEmbedded,
+  type FileSource,
+} from './fileCards';
 import { type FileCardAction } from './webview/protocol';
 
 /** Actions that open or show a local file, so a file outside the session's folders asks first. */
@@ -19,6 +25,7 @@ const OPENING: ReadonlySet<FileCardAction> = new Set([
   'preview',
   'open',
   'openSide',
+  'openDefault',
   'revealExplorer',
   'revealOs',
 ]);
@@ -89,6 +96,7 @@ function actionVerb(action: FileCardAction): string {
       return 'preview';
     case 'open':
     case 'openSide':
+    case 'openDefault':
       return 'open';
     case 'saveAs':
       return 'save';
@@ -144,7 +152,7 @@ async function fileAction(
     if (target) await vscode.workspace.fs.copy(uri, target, { overwrite: true });
     return;
   }
-  await show(uri, source.name, source.mimeType, action);
+  await show(uri, source.name, source.mimeType, action, host);
 }
 
 async function embeddedAction(
@@ -167,7 +175,7 @@ async function embeddedAction(
     return;
   }
   const file = await writeEmbedded(bytes, source.name);
-  await show(vscode.Uri.file(file), source.name, source.mimeType, action);
+  await show(vscode.Uri.file(file), source.name, source.mimeType, action, host);
 }
 
 /** Save As: VS Code's save dialog, starting in the session's folder; it confirms before replacing a file. */
@@ -180,12 +188,13 @@ async function saveTarget(host: FileActionHost, name: string): Promise<vscode.Ur
   return target === undefined ? undefined : vscode.Uri.file(target);
 }
 
-/** Preview, Open, Open to the Side and Reveal for a local file. */
+/** Preview, Open, Open to the Side, Open in Default App and Reveal for a local file. */
 async function show(
   uri: vscode.Uri,
   name: string,
   mimeType: string | undefined,
   action: FileCardAction,
+  host: FileActionHost,
 ): Promise<void> {
   switch (action) {
     case 'preview':
@@ -219,6 +228,13 @@ async function show(
       return;
     case 'revealOs':
       await vscode.commands.executeCommand('revealFileInOS', uri);
+      return;
+    case 'openDefault':
+      // The system's player for videos VS Code cannot play (#189). Checked here by the file's own extension, not the
+      // card's flag: the webview is untrusted, and the system would run anything else it is handed. Resolved first,
+      // so a `.mov` symlink to something else is refused.
+      if (opensInDefaultApp(await fs.realpath(uri.fsPath)))
+        await host.prompter.openInDefaultApp(uri.fsPath);
       return;
     case 'saveAs':
     case 'copyPath':

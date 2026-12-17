@@ -203,6 +203,57 @@ suite('Chat file cards (integration, #187)', function () {
     );
   });
 
+  test('video cards: Open plays it in VS Code, Save As copies it, .mov opens in the default app (#189)', async () => {
+    prompter.reset();
+    const mp4 = path.join(fixture, 'run.mp4');
+    const mov = path.join(fixture, 'run.mov');
+    await fs.writeFile(mp4, Buffer.from('not really a video'));
+    await fs.writeFile(mov, Buffer.from('not really a video either'));
+    const id = (await api.sessions.startSession(HARNESS, workspace)).id;
+    api.chat.open(id);
+    await waitFor(() => rendered(id)?.composerEnabled === true, 10_000, 'composer ready');
+    await api.sessions.prompt(
+      id,
+      JSON.stringify({ name: 'send_file', arguments: { paths: [mp4, mov] } }),
+    );
+    await waitFor(() => card(id, 'run.mov') !== undefined, 10_000, 'video cards');
+    // A card only: no inline player or preview; .mov adds Open in Default App.
+    assert.equal(card(id, 'run.mp4')?.preview, undefined);
+    assert.equal(card(id, 'run.mp4')?.thumbnail, false);
+    assert.equal(card(id, 'run.mp4')?.actions.includes('file-openDefault'), false);
+    assert.deepEqual(card(id, 'run.mov')?.actions.slice(0, 5), [
+      'file-preview',
+      'file-open',
+      'file-openSide',
+      'file-openDefault',
+      'file-saveAs',
+    ]);
+
+    // Open: VS Code's built-in video preview.
+    await click(id, 'run.mp4', 'open');
+    await waitFor(() => tabFor(mp4), 10_000, 'video opened');
+    const tab = vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .find((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.fsPath === mp4);
+    assert.ok(tab?.input instanceof vscode.TabInputCustom);
+    assert.equal(tab.input.viewType, 'vscode.videoPreview');
+
+    // Save As copies the file where the user chose.
+    const saved = path.join(tmp, 'saved-run.mp4');
+    prompter.saveFileValue = saved;
+    await click(id, 'run.mp4', 'saveAs');
+    await waitForAsync(
+      async () => (await fs.readFile(saved, 'utf8').catch(() => '')) === 'not really a video',
+      'video saved',
+    );
+
+    // Open in Default App hands the file to the system (recorded by the test prompter, never launched).
+    await click(id, 'run.mov', 'openDefault');
+    await waitFor(() => prompter.defaultAppFiles.length === 1, 10_000, 'default app');
+    assert.equal(await fs.realpath(prompter.defaultAppFiles[0]!), await fs.realpath(mov));
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+
   test('send_file shows images, Markdown and text inline without a click (#241)', async () => {
     prompter.reset();
     const lines = (prefix: string) =>

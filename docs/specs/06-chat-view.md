@@ -205,6 +205,11 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     `<hash>/<name>` in a private, owner-only `mkdtemp` folder `<tmpdir>/sunbeam-files-XXXXXX`, created exclusively and
     removed on shutdown) and Save As. After a reload the data is not kept: the card says so and
     has no actions.
+  - video (#189): `.mp4`, `.webm`, `.mov`, `.m4v` or a `video/*` MIME type (animated GIF and WebP stay images), as a
+    local file or embedded: a card only (video icon, its type also when only the extension tells it), no player in
+    the chat. Preview and Open play it in VS Code's built-in video preview (embedded video through the temporary copy,
+    named with its type's extension when it has none). `.mov` and `.m4v`, which that preview does not play, also offer
+    Open in Default App (the system's player), only for a file whose resolved path has one of those extensions.
   - http(s) link: Open in Browser (`vscode.env.openExternal`, only on click; never fetched) and Copy Link. Any other
     URI: Copy URI. So are network locations (#209): a `file:` URI naming a host other than `localhost`, and UNC or
     `//`-prefixed paths (also once converted); they are never stat-ed or read.
