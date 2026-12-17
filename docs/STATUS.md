@@ -74,6 +74,7 @@ above are deliberate policy, not suppressions.
   Remove asks.
 - Overview: Session Info section 5 "MCP Servers" (§6.2), the new §6.7 Manage MCP Servers, the probe's MCP
   capabilities (§8). AGENTS.md: Manage MCP Servers is an allowed webview.
+
 ### 2026-12-17 — Duplicate chat and prompt editor tabs after reload (#281)
 
 - Cause: VS Code lazily calls `WebviewPanelSerializer.deserializeWebviewPanel` only when a restored webview tab first
@@ -846,6 +847,17 @@ Branch: `feature/159-mcp-manager` off `main` (after PR A, #282). Decisions: #159
 - **Session Info:** `SessionService.mcpServersFor` returns what it sent (name, transport, source) and skipped; kept on
   `SessionLive.mcpSetup` (memory only) and shown in a collapsed "MCP Servers" section; before the first setup in this
   window the section shows the selection. Plugin-provided servers wait for #90.
+- **Review fixes (committee of 2026-12-17, 16 findings):** URLs with a user name or password are refused and shown
+  as `•••@`; `${…}` templates in URLs validate (a placeholder stands in); `url` wins over `command` in the form as in
+  the parser; rows carry the stored key (names with spaces around them) and a revision, so a form opened on an older
+  entry cannot save; writes go through `serializedSettingsWrite`; workspace rows are read-only and Remove refuses in
+  an untrusted workspace; a workspace rename changes only workspace presets; a rename onto a higher scope's name is
+  refused; a failed preset write undoes the rename; panel states are numbered (an older one is dropped) and errors
+  stay until the next action; Remove says which server takes over; values with line breaks survive an edit; a
+  skipped command shows as configured (never expanded); the checkbox and picker button layout. Tests: VS Code can
+  still bring back an older `globalState` value after a quick run of writes (#184, after `ConsistentMemento` has
+  confirmed the write), so the MCP manager suite clears managed servers until they stay empty and the Manage Presets
+  MCP test starts from none.
 - **Tests:** unit `mcpServerCatalog.test.ts`, a Session Info case in `mcpServers.test.ts`, probe tests; integration
   `mcpManager.test.ts` (add managed through the form, secret refused, rename into presets, default toggle, Remove
   with confirmation, workspace `null` entry).

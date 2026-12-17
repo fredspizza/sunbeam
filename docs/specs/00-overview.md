@@ -609,16 +609,20 @@ allowed webview, like Manage Harnesses.
   scope, transport and "Default set" / "Opt-in" badges, a summary with secret values hidden, problems, a note when a
   server of another scope replaces it or a workspace `null` entry removes a user server, and a note when an enabled
   harness's probe says it cannot take the transport (not passed to it). Actions: **Edit**, **Add to Default** /
-  **Leave Out of Default**, **Remove** (modal confirmation; removed only when the entry is unchanged meanwhile) and
-  open the scope's settings.json.
+  **Leave Out of Default**, **Remove** (modal confirmation that says which server of that name sessions get
+  afterwards, if any; removed only when the entry is unchanged meanwhile) and open the scope's settings.json. In an
+  untrusted workspace, workspace rows are read-only.
 - **Add Custom Server…** opens the form: scope (**Managed**, the default; **User**; **Workspace** only in a trusted
   workspace with a folder open; fixed once created), name, transport (stdio: command, arguments, environment with
   masked values; http/sse: URL, headers) and the default-set checkbox. Save validates (name not empty, not `sunbeam`,
-  unique in the scope; command or http(s) URL; variable and header names; secret-looking literals refused unless
-  carried over unchanged, as `${env:NAME}` templates are the rule) and writes at once; only Remove asks. Editing keeps
-  the server's place; a **rename** also renames it in every preset's Custom list (user and workspace
-  `sunbeam.harnesses`) when the renamed entry is the one sessions get; session records keep the old name, which is
-  skipped with a warning.
+  unique in the scope; command or http(s) URL, `${…}` templates allowed; no user name or password in the URL;
+  variable and header names; secret-looking literals refused unless carried over unchanged, as `${env:NAME}`
+  templates are the rule) and writes at once; only Remove asks. A form opened before the entry changed (here or
+  elsewhere) cannot save. Writes share the settings write queue of Manage Presets, New Session and the config tools.
+  Editing keeps the server's place; a **rename** also renames it in the presets' Custom lists when the renamed entry
+  is the one sessions get: user and workspace `sunbeam.harnesses`, only the workspace ones for a workspace server
+  (if a preset list cannot be written, the rename is undone). A rename to a name a higher scope uses is refused.
+  Session records keep the old name, which is skipped with a warning.
 - **Read-only:** each workspace folder's `.mcp.json` (its servers and whether it is allowed) and the enabled harnesses'
   own `mcpServers` (including `null` removals). Plugin-provided servers wait for #90. `.mcp.json` files are read again
   when the panel becomes visible and on Refresh.

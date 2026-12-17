@@ -227,6 +227,17 @@ suite('MCP servers (#66): resolution', () => {
     assert.deepEqual(r.skipped, [{ name: 'x', reason: 'command "missing" not found on PATH' }]);
   });
 
+  test('#159 review: a skipped command shows as configured, never with an ${env:…} value filled in', async () => {
+    const { d } = deps({});
+    const r = await resolveMcpServers(
+      input({ globalServers: { x: { command: '${env:TOKEN}' } } }),
+      d,
+    );
+    assert.deepEqual(r.skipped, [
+      { name: 'x', reason: 'command "${env:TOKEN}" not found on PATH' },
+    ]);
+  });
+
   test('invalid .mcp.json is warned about, not thrown', async () => {
     const { d, warnings } = deps({ '/w/.mcp.json': '{nope' });
     const r = await resolveMcpServers(input(), d);

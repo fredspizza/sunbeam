@@ -22,7 +22,11 @@ export interface McpFormView {
 /** One user, workspace or managed server. */
 export interface McpServerRow {
   scope: McpScopeView;
+  /** The key exactly as stored (it may have spaces around `name`): edits, toggles and removals name it. */
+  key: string;
   name: string;
+  /** Stands for the stored entry: a save from a form opened on an older version is refused. */
+  revision: string;
   /** Undefined for an invalid or removing entry. */
   transport?: McpTransportView | undefined;
   /** Command line or URL, with env and header names (values never shown). */
@@ -87,15 +91,18 @@ export type McpManagerWebviewMessage =
   | { type: 'ready' }
   | { type: 'refresh' }
   /**
-   * `key`: the form (`+new`, or `<scope>:<name>`); `original`: the name before the edit (absent for a new server).
+   * `key`: the form (`+new`, or `<scope>:<stored key>`); `original`: the stored key before the edit and
+   * `revision` the row's revision then (both absent for a new server).
    */
   | {
       type: 'save';
       key: string;
       scope: McpScopeView;
       original?: string | undefined;
+      revision?: string | undefined;
       form: McpFormView;
     }
+  /** `name`: the key exactly as stored (`McpServerRow.key`). */
   | { type: 'setDefault'; scope: McpScopeView; name: string; inDefault: boolean }
   | { type: 'remove'; scope: McpScopeView; name: string }
   | { type: 'openSettingsJson'; scope: 'user' | 'workspace' }

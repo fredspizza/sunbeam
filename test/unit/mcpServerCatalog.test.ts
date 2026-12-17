@@ -10,6 +10,7 @@ import {
   readOnlyServers,
   renameInPresets,
   unsupportedBy,
+  urlProblems,
   winningScope,
   type McpServerForm,
 } from '../../src/mcp/mcpServerCatalog';
@@ -230,5 +231,41 @@ suite('Manage MCP Servers (#159 PR B): forms and rows', () => {
     await approvals.approve({ file: '/w/.mcp.json', hash: 'h1', servers: [] });
     assert.equal(approvals.decision('/w/.mcp.json', 'h1'), 'approved');
     assert.equal(approvals.decision('/w/.mcp.json', 'h2'), 'undecided', 'changed content');
+  });
+
+  test('review: URL credentials refused and hidden; templated URLs pass; url wins over command; raw keys', () => {
+    assert.match(
+      urlProblems('https://demo:hunter@example.test/mcp')[0] ?? '',
+      /user name or password/,
+    );
+    assert.match(urlProblems('https://token@example.test/mcp')[0] ?? '', /user name or password/);
+    assert.deepEqual(urlProblems('https://${env:U}:${env:P}@example.test/mcp'), []);
+    assert.deepEqual(urlProblems('https://localhost:${env:PORT}/mcp'), []);
+    assert.deepEqual(urlProblems('https://${env:HOST}/mcp'), []);
+    assert.deepEqual(urlProblems('${env:MCP_URL}'), []);
+    assert.deepEqual(urlProblems('ftp://example.test'), [
+      'The URL must be a complete http or https URL.',
+    ]);
+    assert.deepEqual(
+      formProblems(form({ name: 'x', transport: 'http', url: 'https://a:b@x.test/' }), check())
+        .length,
+      1,
+    );
+    const rows = configuredServers(
+      { ' docs ': { url: 'https://demo:hunter@example.test/mcp' }, docs: { command: 'npx' } },
+      undefined,
+      undefined,
+    );
+    assert.deepEqual(
+      rows.map((r) => [r.key, r.name]),
+      [
+        [' docs ', 'docs'],
+        ['docs', 'docs'],
+      ],
+    );
+    assert.doesNotMatch(rows[0]!.summary, /hunter/);
+    assert.equal(rows[0]!.summary, 'https://•••@example.test/mcp');
+    // Both `url` and `command`, no `type`: http, as the parser decides.
+    assert.equal(formFromEntry('x', { url: 'https://x.test/', command: 'npx' }).transport, 'http');
   });
 });

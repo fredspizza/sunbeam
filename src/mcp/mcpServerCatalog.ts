@@ -71,7 +71,8 @@ export function formFromEntry(name: string, raw: unknown): McpServerForm {
   const transport: ServerTransport =
     type === 'http' || type === 'sse' || type === 'stdio'
       ? type
-      : raw['url'] !== undefined && raw['command'] === undefined
+      : // As `parseMcpServers` decides: a `url` makes it http, even next to a `command`.
+        raw['url'] !== undefined
         ? 'http'
         : 'stdio';
   return {
@@ -120,6 +121,42 @@ export interface FormCheck {
   before?: unknown;
 }
 
+/** Sunbeam's `${…}` templates (`${env:NAME}`, `${workspaceFolder}`, …), filled in at session setup. */
+const TEMPLATE = /\$\{[^}]*\}/g;
+
+/**
+ * Why a URL cannot be saved: not a complete http(s) URL once its templates are filled in (a placeholder that is valid
+ * as a host, a port and a path stands in for each), or a user name or password written into it (#159 review: secrets
+ * only as `${env:NAME}` templates, so the user info may only be templates).
+ */
+export function urlProblems(url: string): string[] {
+  if (/^\$\{[^}]*\}$/.test(url)) return [];
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(url.replace(TEMPLATE, '0'));
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:'))
+    return ['The URL must be a complete http or https URL.'];
+  if (userInfo(url).replace(TEMPLATE, '').replace(/:/g, ''))
+    return [
+      'The URL holds a user name or password. Put credentials in a header with an ${env:NAME} template instead.',
+    ];
+  return [];
+}
+
+/** The `user:password` part of a URL as written (empty when it has none). */
+function userInfo(url: string): string {
+  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)@/.exec(url)?.[1] ?? '';
+}
+
+/** A URL to show: written credentials hidden. */
+function shownUrl(url: string): string {
+  const info = userInfo(url);
+  return info ? url.replace(`${info}@`, '•••@') : url;
+}
+
 function pairProblems(label: string, rows: readonly McpPair[], valid: RegExp): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
@@ -160,15 +197,8 @@ export function formProblems(form: McpServerForm, check: FormCheck): string[] {
     );
   } else {
     const url = form.url.trim();
-    let parsed: URL | undefined;
-    try {
-      parsed = new URL(url);
-    } catch {
-      parsed = undefined;
-    }
     if (!url) problems.push(`An ${form.transport} server needs a URL.`);
-    else if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:'))
-      problems.push('The URL must be a complete http or https URL.');
+    else problems.push(...urlProblems(url));
     problems.push(...pairProblems('Headers', form.headers, HEADER_NAME));
     problems.push(
       ...textProblems(`${at} url`, url, check.before === undefined ? undefined : before.url.trim()),
@@ -245,13 +275,15 @@ function serverSummary(e: McpServerEntry): string {
     return env.length ? `${line} · env: ${env.join(', ')}` : line;
   }
   const headers = Object.keys(e.headers);
-  const url = shownValue('url', e.url);
+  const url = shownValue('url', shownUrl(e.url));
   return headers.length ? `${url} · headers: ${headers.join(', ')}` : url;
 }
 
 /** One configured user, workspace or managed server. */
 export interface ConfiguredServer {
   scope: McpScope;
+  /** The key exactly as stored (it may have spaces around the name); edits and removals use it. */
+  key: string;
   name: string;
   /** Undefined for an invalid entry or a `null` (removing) entry. */
   transport?: ServerTransport | undefined;
@@ -288,6 +320,7 @@ export function configuredServers(
       const winner = winningScope(name, user, workspace, managed);
       rows.push({
         scope,
+        key: rawName,
         name,
         transport: parsed?.transport,
         summary: parsed ? serverSummary(parsed) : value === null ? '' : 'Invalid entry',

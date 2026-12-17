@@ -731,6 +731,9 @@ suite('Manage Presets (integration, #237)', function () {
       },
       vscode.ConfigurationTarget.Global,
     );
+    // Only its own managed server: VS Code can bring back an older globalState value of an earlier suite (#184).
+    for (const name of Object.keys(api.managedMcpServers.all()))
+      await api.managedMcpServers.remove(name);
     await api.managedMcpServers.set('figma', { url: 'https://figma.test/mcp' });
     let sessionId: string | undefined;
     try {

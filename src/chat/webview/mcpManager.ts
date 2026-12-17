@@ -26,6 +26,16 @@ interface VsCodeApi {
 declare function acquireVsCodeApi(): VsCodeApi;
 const vscode = acquireVsCodeApi();
 const post = (message: McpManagerWebviewMessage) => {
+  // A new action replaces the last error; a state update does not clear it (#159 review).
+  if (
+    message.type !== 'rendered' &&
+    message.type !== 'testAck' &&
+    message.type !== 'ready' &&
+    error
+  ) {
+    error = '';
+    render();
+  }
   vscode.postMessage(message);
 };
 
@@ -96,6 +106,23 @@ function row(label: string, control: HTMLElement, hint?: string): HTMLElement {
   );
 }
 
+/**
+ * Values with line breaks, by field: a single-line input drops them when filled in, so a value left as shown reads
+ * back as the original (#159 review).
+ */
+const originals = new WeakMap<HTMLInputElement, string>();
+
+function setValue(el: HTMLInputElement, value: string): void {
+  el.value = value;
+  if (/[\r\n]/.test(value)) originals.set(el, value);
+}
+
+/** A field's value; the original one, line breaks and all, when it was not changed. */
+function valueOf(el: HTMLInputElement): string {
+  const original = originals.get(el);
+  return el.value === original?.replace(/[\r\n]/g, '') ? original : el.value;
+}
+
 function input(name: string, value: string, placeholder = ''): HTMLInputElement {
   const el = h('input', {
     class: 'field-input',
@@ -104,7 +131,7 @@ function input(name: string, value: string, placeholder = ''): HTMLInputElement 
     placeholder,
     'aria-label': name,
   });
-  el.value = value;
+  setValue(el, value);
   return el;
 }
 
@@ -135,7 +162,7 @@ function pairEditor(
       'aria-label': 'Value',
       autocomplete: 'off',
     });
-    valueInput.value = value;
+    setValue(valueInput, value);
     const reveal = iconButton('eye', 'Show the value', `reveal-${kind}`, () => {
       const masked = valueInput.type === 'password';
       valueInput.type = masked ? 'text' : 'password';
@@ -175,7 +202,7 @@ function pairEditor(
     read: () =>
       [...list.querySelectorAll('.env-row')].map((r) => ({
         name: r.querySelector<HTMLInputElement>('.pair-name')?.value ?? '',
-        value: r.querySelector<HTMLInputElement>('.pair-value')?.value ?? '',
+        value: ((el) => (el ? valueOf(el) : ''))(r.querySelector<HTMLInputElement>('.pair-value')),
       })),
   };
 }
@@ -204,7 +231,7 @@ function argsEditor(initial: readonly string[]): { root: HTMLElement; read(): st
   });
   return {
     root: h('span', { class: 'stack' }, list, h('span', {}, add)),
-    read: () => [...list.querySelectorAll<HTMLInputElement>('.arg-value')].map((i) => i.value),
+    read: () => [...list.querySelectorAll<HTMLInputElement>('.arg-value')].map(valueOf),
   };
 }
 
@@ -223,7 +250,7 @@ let openForm: OpenForm | undefined;
 
 function buildForm(server: McpServerRow | undefined): OpenForm {
   const creating = server === undefined;
-  const key = creating ? CREATING : keyOf(server.scope, server.name);
+  const key = creating ? CREATING : keyOf(server.scope, server.key);
   const form = server?.form ?? EMPTY_FORM;
   const scopes: McpScopeView[] = creating
     ? ['managed', 'user', ...(state?.canWriteWorkspace ? (['workspace'] as const) : [])]
@@ -297,10 +324,10 @@ function buildForm(server: McpServerRow | undefined): OpenForm {
   const read = (): McpFormView => ({
     name: name.value,
     transport: transport.value as McpFormView['transport'],
-    command: command.value,
+    command: valueOf(command),
     args: args.read(),
     env: env.read(),
-    url: url.value,
+    url: valueOf(url),
     headers: headers.read(),
     inDefault: inDefault.checked,
   });
@@ -326,9 +353,8 @@ function buildForm(server: McpServerRow | undefined): OpenForm {
       h('span', { class: 'form-label' }, 'Default set'),
       h(
         'span',
-        { class: 'form-control check' },
-        inDefault,
-        ' Sessions using the default set get this server',
+        { class: 'form-control' },
+        h('span', { class: 'check' }, inDefault, ' Sessions using the default set get this server'),
       ),
     ),
     h(
@@ -351,7 +377,7 @@ function buildForm(server: McpServerRow | undefined): OpenForm {
             key,
             scope: scope.value as McpScopeView,
             form: read(),
-            ...(server ? { original: server.name } : {}),
+            ...(server ? { original: server.key, revision: server.revision } : {}),
           });
         },
         'primary',
@@ -463,7 +489,7 @@ function serverRow(server: McpServerRow): HTMLElement {
           post({
             type: 'setDefault',
             scope: server.scope,
-            name: server.name,
+            name: server.key,
             inDefault: !server.inDefault,
           });
         },
@@ -471,7 +497,7 @@ function serverRow(server: McpServerRow): HTMLElement {
     );
   actions.push(
     button('Remove', `Remove ${server.name}`, 'remove', () => {
-      post({ type: 'remove', scope: server.scope, name: server.name });
+      post({ type: 'remove', scope: server.scope, name: server.key });
     }),
   );
   if (server.scope !== 'managed')
@@ -481,6 +507,16 @@ function serverRow(server: McpServerRow): HTMLElement {
       }),
     );
   const notes: string[] = [];
+  // Workspace servers change only in a trusted workspace with a folder open (#159 review).
+  const readOnly = server.scope === 'workspace' && state?.canWriteWorkspace !== true;
+  if (readOnly) {
+    for (const b of actions)
+      if (b instanceof HTMLButtonElement && b.dataset['action'] !== 'open-scope-settings') {
+        b.disabled = true;
+        b.title = `${b.title} (needs a trusted workspace with a folder open)`;
+      }
+    notes.push('Read-only here: workspace servers change only in a trusted workspace.');
+  }
   if (server.removes) notes.push('Removes the user server of this name in this workspace.');
   if (server.replacedBy)
     notes.push(`Not used: the ${server.replacedBy} server of the same name replaces it.`);
@@ -492,7 +528,7 @@ function serverRow(server: McpServerRow): HTMLElement {
     'div',
     {
       class: `harness${server.replacedBy || server.problems.length ? ' disabled' : ''}`,
-      'data-server': keyOf(server.scope, server.name),
+      'data-server': keyOf(server.scope, server.key),
     },
     h(
       'div',
@@ -613,10 +649,10 @@ function report(): void {
   const rendered: RenderedMcpManager = {
     servers: [...serverList.querySelectorAll<HTMLElement>('[data-server]')].map((el) => {
       const [scope = '', ...rest] = (el.dataset['server'] ?? '').split(':');
-      const row = state?.servers.find((s) => keyOf(s.scope, s.name) === el.dataset['server']);
+      const row = state?.servers.find((s) => keyOf(s.scope, s.key) === el.dataset['server']);
       return {
         scope,
-        name: rest.join(':'),
+        name: row?.name ?? rest.join(':'),
         inDefault: el.querySelector<HTMLElement>('[data-default]')?.dataset['default'] === 'true',
         replacedBy: row?.replacedBy ?? '',
         problems: [...el.querySelectorAll('.problem')].map((p) => p.textContent),
@@ -669,7 +705,6 @@ window.addEventListener('message', (e: MessageEvent<McpManagerHostMessage>) => {
     case 'state':
       testMode = msg.testMode;
       state = msg.state;
-      error = '';
       render();
       return;
     case 'error':
