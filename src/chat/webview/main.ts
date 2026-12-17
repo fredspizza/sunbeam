@@ -128,6 +128,11 @@ const groupLines = new Map<string, HTMLElement>();
  * when the setting changes.
  */
 const revealedTools = new Set<string>();
+/**
+ * Walkthroughs shown while walkthroughs are hidden (#114): the Session Info "Last turn" row scrolls to one. Forgotten
+ * when the setting changes.
+ */
+const revealedWalkthroughs = new Set<string>();
 
 // Follow new content while the view is at the bottom (#30). The observer catches every growth, including
 // growth after an update: `content-visibility: auto` items getting their real height, details being opened,
@@ -569,7 +574,11 @@ function applyToolVisibility(): void {
   toolsShown = shown;
   // Hidden walkthroughs and plan cards (#120, #122) leave no trace, so they do not split a run either.
   const groups = shown
-    ? toolGroups(order.flatMap((id) => rows.get(id) ?? []).filter((r) => !cardHidden(r.kind)))
+    ? toolGroups(
+        order
+          .flatMap((id) => rows.get(id) ?? [])
+          .filter((r) => !cardHidden(r.kind) || revealedWalkthroughs.has(r.id)),
+      )
     : [];
   const keep = new Set<string>();
   for (const g of groups) {
@@ -679,10 +688,11 @@ function applyCardVisibility(): void {
   for (const kind of ['walkthrough', 'plan'] as const) {
     const shown = !cardHidden(kind);
     const shownAgain = shown && cardsShown.get(kind) === false;
+    if (kind === 'walkthrough' && cardsShown.get(kind) !== shown) revealedWalkthroughs.clear();
     cardsShown.set(kind, shown);
     for (const el of elements.values()) {
       if (el.dataset['kind'] !== kind) continue;
-      el.hidden = !shown;
+      el.hidden = !shown && !revealedWalkthroughs.has(el.dataset['id'] ?? '');
       if (!shownAgain) continue;
       ctx.open.set(`${el.dataset['id'] ?? ''}/${kind}`, false);
       const details = el.querySelector<HTMLDetailsElement>(':scope > .card > details');
@@ -1768,6 +1778,20 @@ function scrollToItem(itemId: string): void {
     }
     applyToolVisibility();
   }
+  // A walkthrough (#114: the Session Info "Last turn" row) shows even while walkthroughs are hidden, until the
+  // setting changes, and opens.
+  if (el.dataset['kind'] === 'walkthrough' && el.dataset['id']) {
+    if (el.hidden) {
+      revealedWalkthroughs.add(el.dataset['id']);
+      applyCardVisibility();
+      applyToolVisibility();
+    }
+    const details = el.querySelector<HTMLDetailsElement>(':scope > .card.walkthrough > details');
+    if (details && !details.open) {
+      ctx.open.set(`${el.dataset['id']}/walkthrough`, true);
+      details.open = true;
+    }
+  }
   // A collapsed generated prompt (#231) opens, so the text searched for shows.
   const fold = el.querySelector<HTMLDetailsElement>(':scope > .message.user > .prompt-fold');
   if (fold && !fold.open && el.dataset['id']) {
@@ -1786,6 +1810,9 @@ function scrollToItem(itemId: string): void {
 function scrollToElement(el: HTMLElement): void {
   pin.unpin(); // the scroll event re-pins if the item is at the bottom
   el.scrollIntoView({ block: 'center' });
+  // One highlight at a time: a scroll within 1.5 s of the last one moves it.
+  for (const other of list.querySelectorAll('.item.highlight'))
+    if (other !== el) other.classList.remove('highlight');
   el.classList.add('highlight');
   reportRendered();
   setTimeout(() => {

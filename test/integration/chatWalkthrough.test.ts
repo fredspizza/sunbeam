@@ -151,6 +151,43 @@ suite('Chat view, turn walkthrough (integration, #73)', function () {
     assert.equal(walkthrough()?.expanded, false, 'shown again collapsed (#122)');
   });
 
+  test('the Session Info "Last turn" row opens the walkthrough, also while walkthroughs are hidden (#114)', async () => {
+    const card = walkthrough();
+    assert.ok(card);
+    assert.equal(card.expanded, false, 'left collapsed by the previous test');
+    await vscode.commands.executeCommand('sunbeam.info.openLastTurn', sessionId);
+    await waitFor(
+      () => rendered()?.scroll.highlighted?.id === card.id && walkthrough()?.expanded === true,
+      5000,
+      'highlighted and opened',
+    );
+
+    await config().update('chat.showWalkthroughs', false, vscode.ConfigurationTarget.Global);
+    await waitFor(() => walkthrough()?.hidden === true, 5000, 'walkthroughs hidden');
+    await vscode.commands.executeCommand('sunbeam.info.openLastTurn', sessionId);
+    await waitFor(
+      () =>
+        walkthrough()?.hidden === false &&
+        rendered()?.scroll.highlighted?.id === card.id &&
+        rendered()?.scroll.highlighted?.inView === true,
+      5000,
+      'this walkthrough shown and in view while the others stay hidden',
+    );
+
+    // A change of the setting forgets it.
+    // The revealed card looks the same either way: wait for the webview to have the setting.
+    await config().update('chat.showWalkthroughs', true, vscode.ConfigurationTarget.Global);
+    await waitFor(() => rendered()?.walkthroughToggle?.pressed === true, 5000, 'shown');
+    await config().update('chat.showWalkthroughs', false, vscode.ConfigurationTarget.Global);
+    await waitFor(
+      () => rendered()?.walkthroughToggle?.pressed === false && walkthrough()?.hidden === true,
+      5000,
+      'hidden again',
+    );
+    await config().update('chat.showWalkthroughs', true, vscode.ConfigurationTarget.Global);
+    await waitFor(() => walkthrough()?.hidden === false, 5000, 'shown for the next test');
+  });
+
   test('buttons keep their element and tooltip while a turn streams; walkthroughs stay hidden (#120)', async () => {
     await click('[data-action="toggle-walkthroughs"]');
     await waitFor(() => walkthrough()?.hidden === true, 5000, 'hidden');

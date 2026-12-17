@@ -555,6 +555,16 @@ suite('Last turn row (#114)', () => {
       undefined,
       'a /clear starts over',
     );
+    assert.ok(
+      lastTurnRow(
+        nodeWith(
+          { kind: 'message', role: 'user', text: '/clear' },
+          { kind: 'turnEnd', summary: work },
+        ).node,
+        '/repo',
+      ),
+      'a turn after the /clear shows',
+    );
   });
 
   test('a running turn keeps the previous turn until it ends', () => {

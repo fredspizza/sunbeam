@@ -71,10 +71,11 @@ export type TurnEndItem = Extract<TranscriptItem, { kind: 'turnEnd' }>;
  * count until it ends.
  */
 export function lastTurnEnd(transcript: readonly TranscriptItem[]): TurnEndItem | undefined {
-  const from = clearedFrom(transcript);
-  for (let i = transcript.length - 1; i >= from; i--) {
+  // Backwards to the last turn end only (Session Info asks on every refresh): a `/clear` after it hides it.
+  for (let i = transcript.length - 1; i >= 0; i--) {
     const t = transcript[i];
     if (t?.kind === 'turnEnd') return t.summary ? t : undefined;
+    if (t?.kind === 'message' && t.role === 'user' && isClearCommand(t.text)) return undefined;
   }
   return undefined;
 }
