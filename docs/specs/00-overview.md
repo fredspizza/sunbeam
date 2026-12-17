@@ -325,8 +325,8 @@ the last `/clear` on; picking a match opens its chat scrolled to it.
 Shows the selected session — or, after drill-in, a subagent. Subagents themselves are listed in the Sessions Panel
 (§6.1, #103); selecting one there drills in. Sections (collapsible root nodes, expanded):
 
-1. **Environment** (#203; was Branch) — shown whenever the node has a working directory (inherited for subagents)
-   or a Context row:
+1. **Environment** (#203; was Branch) — shown whenever the node has a working directory (inherited for subagents),
+   a Context row or a Last turn row:
    - Branch row `⎇ feature/x  (base: main)`, only when the folder exists and is in a git repository. The base is the
      ref the merge-base is computed against
      (§7: the recorded base, its upstream while on the base branch, or the default branch once the base is gone);
@@ -338,7 +338,12 @@ Shows the selected session — or, after drill-in, a subagent. Subagents themsel
    - One row per additional directory (`folder` + path, description `additional`), with the same actions.
    - A missing folder shows on its own row: `warning` icon, description `not found` (this replaced the warning row
      above the sections).
-   - Last, the `Context` row of §6.1 (#216; was in Settings), once usage is reported.
+   - Then the `Context` row of §6.1 (#216; was in Settings), once usage is reported.
+   - Last, the `Last turn` row (#114, `checklist` icon): the walkthrough (§6.3, #73) of the node's latest finished
+     turn since the last `/clear`. The description shows the walkthrough headline (files changed, commands with the
+     failed count, steps done) and then the cost difference (`—` when unknown). The tooltip lists the files,
+     commands and steps. Hidden when that turn did no work; a running turn keeps the previous row until it ends.
+     Click → the chat, scrolled to that turn's walkthrough card.
 2. **Settings** (#203; was the Sessions Panel's Config node) — the Settings rows of §6.1. Hidden when the agent
    reports none. Read-only (description `read-only`) for subagents, delegate and temporary sessions.
 3. **Plan** — the current plans: the plan document and the checklist the agent sent or changed last, live
