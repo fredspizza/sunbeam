@@ -33,7 +33,7 @@ export async function snapshotTree(cli: GitCli, repo: string): Promise<string> {
   try {
     const tmpIndex = path.join(tmp, 'index');
     // The real index's stat cache makes `add` hash only what changed.
-    await fs.copyFile(indexPath, tmpIndex).catch(() => undefined);
+    await copyIndex(indexPath, tmpIndex);
     const env = { GIT_INDEX_FILE: tmpIndex };
     await cli.run(repo, ['add', '--all', '--ignore-errors', '--', '.'], 60_000, env).catch(
       // `--ignore-errors` still exits non-zero for unreadable files; the tree has the rest.
@@ -42,6 +42,23 @@ export async function snapshotTree(cli: GitCli, repo: string): Promise<string> {
     return (await cli.run(repo, ['write-tree'], 30_000, env)).trim();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Copies the index keeping its mtime (#250). Git trusts an entry's stat data only when the entry is older than
+ * the index file; entries as new as the index ("racy clean") are re-hashed by content. A copy with a fresh mtime
+ * makes every entry look older, so a same-size rewrite in the same timestamp tick as the entry would be
+ * recorded with its stale content. No index (new repository): `add` hashes everything.
+ */
+async function copyIndex(from: string, to: string): Promise<void> {
+  try {
+    const { atime, mtime } = await fs.stat(from);
+    await fs.copyFile(from, to);
+    // `Date` truncates to milliseconds: never newer than the original, so no entry loses its racy status.
+    await fs.utimes(to, atime, mtime);
+  } catch {
+    await fs.rm(to, { force: true });
   }
 }
 
