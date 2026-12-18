@@ -83,6 +83,7 @@ sunbeam
 svgfont
 svgicons
 systempreferences
+trustctime
 ultracode
 ultrafast
 ultrareview

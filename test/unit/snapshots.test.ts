@@ -62,6 +62,23 @@ suite('shell change snapshots (#112)', () => {
     assert.equal(await textAt(cli, repo, before, path.join(repo, 'new.py')), '');
   });
 
+  test('records a same-size rewrite that the index stat cache would miss (#250)', async () => {
+    // Force git's "racy clean" case deterministically: an index entry whose stat data matches the
+    // rewritten file (same size and mtime; ctime ignored) and an index file no newer than that entry. Git
+    // re-hashes such entries by content; a snapshot must too, or it records the committed text.
+    git('config', 'core.trustctime', 'false');
+    const file = path.join(repo, 'a.txt');
+    const past = new Date(Date.now() - 60_000);
+    await fs.utimes(file, past, past);
+    git('add', 'a.txt');
+    git('commit', '-q', '--allow-empty', '-m', 'stat entry in the past');
+    await fs.writeFile(file, 'two\n');
+    await fs.utimes(file, past, past);
+    await fs.utimes(path.join(repo, '.git', 'index'), past, past);
+    const tree = await snapshotTree(cli, repo);
+    assert.equal(await textAt(cli, repo, tree, file), 'two\n');
+  });
+
   test('leaves the index, HEAD and stash untouched', async () => {
     await fs.writeFile(path.join(repo, 'a.txt'), 'changed\n');
     await fs.writeFile(path.join(repo, 'untracked.txt'), 'u\n');

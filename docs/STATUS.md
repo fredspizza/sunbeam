@@ -838,6 +838,25 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #250 — Shell change snapshots: same-size rewrites ✅
+
+Branch: `feature/250-snapshot-racy-clean`.
+
+- **Cause (confirmed)**: `snapshotTree` copied the real index into a temporary one with `fs.copyFile`, which gives
+  the copy a fresh mtime. Git trusts an entry's stat data when the entry is older than the index file; entries as new
+  as the index ("racy clean") are re-hashed by content. With the fresh mtime every entry looked older, so a file
+  rewritten to the same size within the timestamp tick of its index entry was recorded with its committed content.
+  This affected real snapshots too, not only the test (e.g. a same-size `sed -i` right after a commit). Shown with
+  `git diff-files` against both copies: the real index and a copy that keeps the mtime report the file, a
+  fresh-mtime copy does not.
+- **Fix** (`snapshots.ts` `copyIndex`): the copy keeps the original's atime and mtime (`fs.utimes`; `Date`
+  truncation to milliseconds only makes the copy older, so no entry loses its racy status). If the copy or the
+  timestamp fails, the temporary index is removed and `add` hashes everything (slower, correct).
+- **Tests**: a deterministic unit test forces the racy case (`core.trustctime=false`, the file and the index
+  backdated to the same mtime) and failed before the fix with the issue's `'one\n' !== 'two\n'`. The snapshot suite
+  passed 50 runs in a row. The old flake could not be reproduced in 30 runs before the fix (it needs a second
+  boundary between the rewrite and the copy).
+
 ## #114 — Session Info: "Last turn" row ✅
 
 Branch: `feature/114-last-turn-row`. Decisions (user, recorded in #114): the row is the last one under Environment.
