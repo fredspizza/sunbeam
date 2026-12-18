@@ -18,6 +18,8 @@ export default defineConfig(
     'node_modules/',
     '**/*.vsix',
     'src/git/vendor/',
+    // The project website (#289): a standalone Astro project with its own tooling.
+    'site/',
   ]),
   {
     linterOptions: { reportUnusedDisableDirectives: 'error' },
