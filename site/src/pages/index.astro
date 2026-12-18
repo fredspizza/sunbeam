@@ -68,13 +68,15 @@ const features: { title: string; icon: IconName; text: string }[] = [
 ];
 
 // From the README's "Harness setup" table.
+// `command` is shown in code type; `detail` is prose.
 const agents = [
-  { name: 'Claude Agent', detail: 'npx @agentclientprotocol/claude-agent-acp', tag: 'Built in' },
-  { name: 'Codex', detail: 'npx @agentclientprotocol/codex-acp', tag: 'Built in' },
-  { name: 'Antigravity', detail: 'Registry binary (antigravity-acp)', tag: 'Built in' },
+  { name: 'Claude Agent', command: 'npx @agentclientprotocol/claude-agent-acp', tag: 'Built in' },
+  { name: 'Codex', command: 'npx @agentclientprotocol/codex-acp', tag: 'Built in' },
+  { name: 'Antigravity', detail: 'Registry binary', command: 'antigravity-acp', tag: 'Built in' },
   {
     name: 'Any ACP agent',
-    detail: 'Add one from the ACP Registry in Manage Harnesses, or any command with sunbeam.harnesses.',
+    detail: 'Add one from the ACP Registry in Manage Harnesses, or any command with',
+    command: 'sunbeam.harnesses',
     tag: 'Custom',
   },
 ];
@@ -132,7 +134,8 @@ const install = 'code --install-extension soliscode.sunbeam';
       {
         agents.map((agent) => (
           <FeatureCard title={agent.name}>
-            <code class="agent-detail">{agent.detail}</code>
+            {agent.detail && `${agent.detail} `}
+            <code class="agent-detail">{agent.command}</code>
             <Fragment slot="meta">
               <Tag tone={agent.tag === 'Built in' ? 'brand' : 'neutral'}>{agent.tag}</Tag>
             </Fragment>

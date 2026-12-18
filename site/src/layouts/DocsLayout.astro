@@ -111,4 +111,9 @@ const sections = [
     color: var(--color-text-primary);
   }
   .prose :global(th) { font-weight: 600; color: var(--color-heading-strong); }
+  /* Tables keep a readable width and scroll sideways on a phone. Setting IDs (row headers) stay on one line;
+     other code wraps only between words. */
+  .prose :global(table) { min-width: 560px; }
+  .prose :global(th code) { white-space: nowrap; }
+  .prose :global(td code) { overflow-wrap: normal; }
 </style>

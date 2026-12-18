@@ -20,7 +20,8 @@ const builtIn = [
   {
     name: 'Antigravity',
     id: 'antigravity',
-    distribution: 'Registry binary (antigravity-acp)',
+    distribution: 'antigravity-acp',
+    prefix: 'Registry binary',
     signIn: 'Over ACP; an existing Antigravity login is reused',
   },
 ];
@@ -57,7 +58,7 @@ const customHarness = `"sunbeam.harnesses": [
             <tr>
               <th scope="row">{h.name}</th>
               <td><code>{h.id}</code></td>
-              <td><code>{h.distribution}</code></td>
+              <td>{h.prefix && `${h.prefix} (`}<code>{h.distribution}</code>{h.prefix && ')'}</td>
               <td>{h.signIn}</td>
             </tr>
           ))

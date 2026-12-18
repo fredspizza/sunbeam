@@ -1,10 +1,10 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 
-// From the README's "Settings" table.
+// From the README's "Settings" table. `plain` defaults are prose, the rest are values shown as code.
 const settings = [
   { id: 'sunbeam.harnesses', def: '[]', what: 'Override built-in harnesses or add custom command harnesses' },
-  { id: 'sunbeam.registryUrl', def: 'ACP Registry v1', what: 'Registry JSON used to resolve the built-in harnesses' },
+  { id: 'sunbeam.registryUrl', def: 'ACP Registry v1', plain: true, what: 'Registry JSON used to resolve the built-in harnesses' },
   { id: 'sunbeam.experimental.protocolV2', def: 'false', what: 'Request ACP v2 (preview); falls back to v1' },
   {
     id: 'sunbeam.reconnectOnStartup',
@@ -62,7 +62,7 @@ const settings = [
           settings.map((s) => (
             <tr>
               <th scope="row"><code>{s.id}</code></th>
-              <td><code>{s.def}</code></td>
+              <td>{s.plain ? s.def : <code>{s.def}</code>}</td>
               <td>{s.what}</td>
             </tr>
           ))
