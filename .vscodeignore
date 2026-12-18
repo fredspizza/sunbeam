@@ -19,3 +19,6 @@
 # Badged prompt icons (#140): the webviews' @font-face and contributes.icons both use this one copy.
 !dist/sunbeam-icons.woff
 !media/**
+# The project website (#289) is a separate Astro project; never package it. Already excluded by `**` above, listed so
+# the intent is explicit.
+site/**

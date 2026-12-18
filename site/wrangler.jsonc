@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "soliscode-sunbeam",
+  "compatibility_date": "2026-12-18",
+  // A static site: Cloudflare serves the built files directly, no Worker code.
+  // Astro builds into dist/sunbeam/ (see astro.config.mjs), so a request for /sunbeam/docs/ finds
+  // dist/sunbeam/docs/index.html. A miss gets the nearest 404.html, which is dist/sunbeam/404.html.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+  },
+  // The homepage Worker owns soliscode.com as a custom domain; these routes take precedence for /sunbeam.
+  "routes": [
+    { "pattern": "soliscode.com/sunbeam", "zone_name": "soliscode.com" },
+    { "pattern": "soliscode.com/sunbeam/*", "zone_name": "soliscode.com" },
+  ],
+}

@@ -1,0 +1,24 @@
+---
+import BaseLayout from '@soliscode/webkit/layouts/BaseLayout.astro';
+import Hero from '@soliscode/webkit/components/Hero.astro';
+import Button from '@soliscode/webkit/components/Button.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { url } from '../data/links';
+---
+<BaseLayout title="Page not found · Sunbeam">
+  <SiteHeader />
+  <main id="main">
+    <Hero
+      eyebrow="404"
+      title="We couldn't find that Sunbeam page."
+      lead="It may have moved, or the address may have a typo. The docs list every page."
+    >
+      <Fragment slot="actions">
+        <Button size="lg" arrow href={url()}>Go to the Sunbeam overview</Button>
+        <Button size="lg" variant="secondary" href={url('docs/')}>Open the docs</Button>
+      </Fragment>
+    </Hero>
+  </main>
+  <SiteFooter />
+</BaseLayout>

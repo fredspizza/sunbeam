@@ -1,0 +1,73 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+
+// From the README's "Settings" table. `plain` defaults are prose, the rest are values shown as code.
+const settings = [
+  { id: 'sunbeam.harnesses', def: '[]', what: 'Override built-in harnesses or add custom command harnesses' },
+  { id: 'sunbeam.registryUrl', def: 'ACP Registry v1', plain: true, what: 'Registry JSON used to resolve the built-in harnesses' },
+  { id: 'sunbeam.experimental.protocolV2', def: 'false', what: 'Request ACP v2 (preview); falls back to v1' },
+  {
+    id: 'sunbeam.reconnectOnStartup',
+    def: 'true',
+    what: 'Reconnect non-archived sessions when the window opens; otherwise on first Open Chat',
+  },
+  {
+    id: 'sunbeam.reconnectConcurrency',
+    def: '3',
+    what: 'Agent processes launched at the same time while reconnecting',
+  },
+  {
+    id: 'sunbeam.transcript.cacheItems',
+    def: '500',
+    what: 'Chat items cached per session for agents that cannot replay history (0 = off)',
+  },
+  {
+    id: 'sunbeam.transcript.maxTerminalOutput',
+    def: '1048576',
+    what: 'Terminal output kept per tool call, in characters; the start is dropped',
+  },
+  { id: 'sunbeam.log.level', def: 'info', what: 'Protocol log detail: off, info or trace' },
+  { id: 'sunbeam.doubleClickMs', def: '400', what: 'Double-click interval in the panels' },
+  {
+    id: 'sunbeam.modifiedFiles.defaultView',
+    def: 'agent',
+    what: "Modified Files shows the agent's files or all branch changes",
+  },
+  {
+    id: 'sunbeam.worktrees.location',
+    def: '${repoParent}/${repoName}.worktrees',
+    what: 'Where New Session creates worktrees',
+  },
+  {
+    id: 'sunbeam.notifications',
+    def: 'whenUnfocused',
+    what: 'When to notify that a session needs you: always, whenUnfocused, never',
+  },
+  {
+    id: 'sunbeam.notifyOnTurnEnd',
+    def: 'false',
+    what: 'Also notify when a turn ends while its chat is not visible',
+  },
+];
+---
+<DocsLayout title="Settings" description="Every Sunbeam setting, with its default and what it does." slug="docs/settings/">
+  <p>Change these in VS Code's Settings editor (search for "sunbeam") or in your <code>settings.json</code>.</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr>
+      </thead>
+      <tbody>
+        {
+          settings.map((s) => (
+            <tr>
+              <th scope="row"><code>{s.id}</code></th>
+              <td>{s.plain ? s.def : <code>{s.def}</code>}</td>
+              <td>{s.what}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+</DocsLayout>

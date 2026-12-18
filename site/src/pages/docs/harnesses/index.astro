@@ -1,0 +1,108 @@
+---
+import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
+import TextLink from '@soliscode/webkit/components/TextLink.astro';
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import { ACP, url } from '../../../data/links';
+
+const builtIn = [
+  {
+    name: 'Claude Agent',
+    id: 'claude-agent',
+    distribution: 'npx @agentclientprotocol/claude-agent-acp',
+    signIn: 'Login methods offered by the agent run in a VS Code terminal',
+  },
+  {
+    name: 'Codex',
+    id: 'codex',
+    distribution: 'npx @agentclientprotocol/codex-acp',
+    signIn: 'Login methods offered by the agent, handled over ACP',
+  },
+  {
+    name: 'Antigravity',
+    id: 'antigravity',
+    distribution: 'antigravity-acp',
+    prefix: 'Registry binary',
+    signIn: 'Over ACP; an existing Antigravity login is reused',
+  },
+];
+
+const customHarness = `"sunbeam.harnesses": [
+  {
+    "id": "my-agent",
+    "displayName": "My Agent",
+    "command": "/usr/local/bin/my-agent",
+    "args": ["--acp"],
+    "env": { "MY_AGENT_TOKEN": "\${env:MY_AGENT_TOKEN}" }
+  }
+]`;
+---
+<DocsLayout
+  title="Harnesses"
+  description="Set up the built-in agents, add agents from the ACP Registry, or run any ACP agent as a custom harness."
+  slug="docs/harnesses/"
+>
+  <h2>Built-in harnesses</h2>
+  <p>
+    The built-in harnesses are resolved from the <TextLink href={ACP}>ACP Registry</TextLink>. The extension downloads
+    or launches the registry's distribution (<code>npx</code> package or a checksum-verified binary) the first time you
+    use it. Each agent authenticates in its own way. The first session shows a picker with the agent's login methods.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Harness</th><th scope="col">ID</th><th scope="col">Distribution</th><th scope="col">Sign-in</th></tr>
+      </thead>
+      <tbody>
+        {
+          builtIn.map((h) => (
+            <tr>
+              <th scope="row">{h.name}</th>
+              <td><code>{h.id}</code></td>
+              <td>{h.prefix && `${h.prefix} (`}<code>{h.distribution}</code>{h.prefix && ')'}</td>
+              <td>{h.signIn}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <p>
+    <code>npx</code> harnesses need Node.js on your <code>PATH</code>. Run <strong>Sunbeam: Show Harnesses</strong> to
+    see what each harness resolves to.
+  </p>
+
+  <h2>Manage Harnesses</h2>
+  <p>
+    <strong>Sunbeam: Manage Harnesses</strong> (also in the AI Sessions <code>…</code> menu, and the gear next to the
+    Harness selector in <strong>New Session</strong>) opens a tab with two sections:
+  </p>
+  <ul>
+    <li>
+      <strong>Configured Harnesses:</strong> each harness with its source, version and launch. Edit its name, command,
+      arguments, environment (values hidden until you reveal them), working folder, agent instructions, presets and MCP
+      servers (JSON); disable it (it leaves New Session; its sessions still reconnect); reset a built-in or remove an
+      added one; or add a custom command harness.
+    </li>
+    <li>
+      <strong>ACP Registry:</strong> every agent in the registry, with Popular ones first. <strong>Add</strong> puts it
+      in your harnesses and in New Session at once. Legacy agents and agents without a build for your computer are
+      listed last.
+    </li>
+  </ul>
+  <p>
+    Changes go to <code>sunbeam.harnesses</code> in your user settings. An added registry agent is an entry like
+    <code>{'{ "id": "opencode", "registryId": "opencode" }'}</code>.
+  </p>
+
+  <h2>Custom and local-model harnesses</h2>
+  <p>Add any ACP agent, or override a built-in one, with <code>sunbeam.harnesses</code>:</p>
+  <CodeBlock code={customHarness} language="jsonc" filename="settings.json" />
+  <p>
+    Commands run without a shell. <code>args</code> and <code>env</code> support <code>{'${env:NAME}'}</code>,
+    <code>{'${userHome}'}</code>, <code>{'${workspaceFolder}'}</code> and <code>{'${cwd}'}</code>.
+  </p>
+  <p>
+    To set what a harness's new sessions start with, see
+    <TextLink href={url('docs/presets/')}>Presets and start options</TextLink>.
+  </p>
+</DocsLayout>

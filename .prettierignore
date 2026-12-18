@@ -3,6 +3,9 @@ dist/
 out/
 .vscode-test/
 node_modules/
+# Astro's generated types and Wrangler's local state in site/ (#289)
+.astro/
+.wrangler/
 *.vsix
 package-lock.json
 

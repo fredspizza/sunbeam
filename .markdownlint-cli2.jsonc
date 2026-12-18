@@ -3,6 +3,10 @@
   "globs": ["**/*.md"],
   "ignores": [
     "node_modules/**",
+    // The project website (#289) has its own node_modules and build output.
+    "site/node_modules/**",
+    "site/dist/**",
+    "site/.astro/**",
     "dist/**",
     "out/**",
     ".vscode-test/**",

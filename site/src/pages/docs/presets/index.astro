@@ -1,0 +1,75 @@
+---
+import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+
+const startOptions = `"sunbeam.harnesses": [
+  {
+    "id": "claude-agent",
+    "startOptions": { "configOptions": { "mode": "default" } },
+    "presets": [
+      {
+        "id": "plan-sonnet",
+        "label": "Plan with Sonnet",
+        "configOptions": { "mode": "plan", "model": "sonnet" },
+        "startupCommands": ["/context"]
+      }
+    ]
+  }
+]`;
+---
+<DocsLayout
+  title="Presets and start options"
+  description="Save how new sessions start: model, effort, mode, startup commands and Remote Control."
+  slug="docs/presets/"
+>
+  <h2>Manage Presets</h2>
+  <p>
+    <strong>Sunbeam: Manage Presets</strong> (also in the AI Sessions <code>…</code> menu, below Manage Harnesses) lists
+    each harness's start presets on the left; select one to edit it on the right (name, description, model, effort,
+    mode and other settings, startup commands, Remote Control). Drag your own presets to change their order in New
+    Session. <strong>Start Session</strong> opens New Session filled in with the preset. At the top you choose:
+  </p>
+  <ul>
+    <li>
+      <strong>The default preset</strong>: New Session opens with it filled in (<code>sunbeam.defaultPreset</code>).
+      Sunbeam will also use it when it starts a session for you.
+    </li>
+    <li>
+      <strong>Code reviews run on</strong>: <strong>Run With…</strong> on the Review button lists these presets first,
+      and runs on it straight away when there is only one (<code>sunbeam.reviewPresets</code>).
+    </li>
+  </ul>
+  <p>
+    Each harness also has a <strong>When picked in New Session</strong> choice: the preset selected whenever you pick
+    that harness (<code>sunbeam.harnessDefaultPresets</code>). Model, effort and mode can be edited once Sunbeam has
+    loaded the agent's settings. Presets go to <code>sunbeam.harnesses</code> in your user settings.
+  </p>
+
+  <h2>Session start options</h2>
+  <p>
+    Each harness entry can set what its new sessions start with, and named presets to pick in
+    <strong>New Session</strong> (field "Start options"):
+  </p>
+  <CodeBlock code={startOptions} language="jsonc" filename="settings.json" />
+  <ul>
+    <li>
+      <code>configOptions</code>: initial config options by ID (mode, model, effort, …), in order. Sent with
+      <code>session/new</code> when the agent supports it, else set right after the session starts. Options the agent
+      does not have are skipped.
+    </li>
+    <li>
+      <code>meta</code>: agent-specific <code>_meta</code> for <code>session/new</code>, <code>session/load</code> and
+      <code>session/resume</code>, passed through unchanged (Claude Agent:
+      <code>{'{ "claudeCode": { "options": { … } } }'}</code>).
+    </li>
+    <li>
+      <code>startupCommands</code>: prompts or slash commands sent before the initial prompt. With
+      <code>{'{ "text": "…", "rerunOnReconnect": true }'}</code> a command is sent again after the session reconnects.
+    </li>
+  </ul>
+  <p>
+    A preset adds to <code>startOptions</code>: its options and <code>meta</code> win, its commands run after the
+    defaults'. Claude Agent has a built-in <strong>Remote Control</strong> preset (<code>/remote-control</code>, sent
+    again after a reconnect); a preset with the id <code>remote-control</code> replaces it.
+  </p>
+</DocsLayout>

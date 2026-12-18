@@ -1,0 +1,33 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+<DocsLayout
+  title="Privacy"
+  description="Sunbeam has no telemetry. What it talks to, what it stores and how it handles permissions."
+  slug="docs/privacy/"
+>
+  <ul>
+    <li><strong>No telemetry.</strong> The extension collects and sends nothing.</li>
+    <li>
+      It talks only to the agent processes you start. It also fetches the public ACP Registry JSON, at most once a day,
+      and the harness downloads that registry lists. What an agent sends to its own service is up to that agent.
+    </li>
+    <li>Session records and a bounded transcript cache stay in VS Code's workspace storage on your machine.</li>
+    <li>The protocol log redacts environment values and secret-looking fields.</li>
+    <li>
+      Permission requests are never approved automatically. File requests from agents are limited to the session's
+      working directories.
+    </li>
+  </ul>
+
+  <h2>Dictation</h2>
+  <p>
+    The mic button in the chat and the prompt editor starts your operating system's dictation (macOS Dictation,
+    Windows voice typing), which types into the prompt. Audio goes wherever your system's dictation sends it (on the
+    device for many languages on current macOS and Windows; see your system's settings). Sunbeam never sees the audio.
+  </p>
+  <p>
+    On macOS the mic button needs VS Code to be allowed under Privacy &amp; Security → Accessibility; without it, start
+    Dictation with its shortcut (by default, press Fn or 🌐 twice). Linux has no built-in dictation.
+  </p>
+</DocsLayout>

@@ -1,0 +1,91 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import ScreenshotPlaceholder from '../../../components/ScreenshotPlaceholder.astro';
+---
+<DocsLayout
+  title="Features"
+  description="The Sessions and Session Info panels, chat tabs, Review, the Prompt Library and more."
+  slug="docs/features/"
+>
+  <p>
+    Other ACP extensions start from the chat. Sunbeam starts from supervision: a dashboard of every session and its
+    subagents, with what each is doing and what it changed. Every row links into VS Code's own views (Git graph, diff
+    and multi-diff editors, Explorer, Source Control) instead of copying them.
+  </p>
+
+  <h2>Sessions panel</h2>
+  <p>
+    In the primary side bar: every session with its state (running, needs you, new result, stopped, disconnected),
+    harness, model, mode and usage. Click a session to select it, double-click to open its chat. You can pin, archive,
+    group, filter and rename sessions.
+  </p>
+  <ScreenshotPlaceholder shows="Sessions panel with groups and status icons." />
+
+  <h2>Session Info panel</h2>
+  <p>
+    In the secondary side bar: the selected session's branch and base, plans, modified files and subagents. Click a
+    file for its diff against the merge-base. You can drill into a subagent that works in its own worktree.
+  </p>
+  <ScreenshotPlaceholder shows="Session Info panel with a plan and modified files." />
+
+  <h2>A chat tab per session</h2>
+  <p>
+    A rendered transcript with tool calls, diffs, terminal output, plans and messages between subagents. It has a
+    prompt box with slash commands and <code>@</code> file attachments, and permission and question cards. Subagent
+    tabs are read-only.
+  </p>
+  <p>
+    <strong>Review</strong> asks the agent to review the uncommitted changes, the branch against its base, one commit
+    or a file, and shows the findings as cards with file links and a fix button on each. Tick several and
+    <strong>Fix Selected</strong>, or <strong>Fix All</strong> in one prompt.
+  </p>
+  <ScreenshotPlaceholder shows="Prompting a session and answering a permission card (GIF)." />
+
+  <h2>Prompt Library</h2>
+  <p>
+    Type <code>//</code> at the start of the prompt box to pick a saved prompt; Enter sends it, Tab puts it in the box.
+    Prompts can differ per agent (Claude, Codex, Antigravity …) and use variables such as <code>{'{{branch}}'}</code>,
+    <code>{'{{commit}}'}</code> and <code>{'{{file}}'}</code>.
+  </p>
+  <p>
+    Sunbeam ships review prompts (used by the Review actions) and prompts for common slash commands
+    (<code>/debug</code>, <code>/grill-me</code>, <code>/security-review</code> …) that you can edit. A
+    <code>/command</code> the agent does not offer sends the prompt of the same name instead (setting
+    <code>sunbeam.prompts.slashCommandFallback</code>). Manage them in the <strong>Prompt Library</strong> view; your
+    prompts sync with Settings Sync, and a repository can share its own in <code>.sunbeam/prompts/</code>.
+  </p>
+
+  <h2>From anywhere in VS Code</h2>
+  <p>
+    <strong>Fix with Sunbeam</strong> on errors and warnings (the lightbulb), <strong>Add to Chat</strong> on changed
+    files in Source Control (their diff), <strong>Resolve Merge Conflicts with Sunbeam</strong> and
+    <strong>Fix Test with Sunbeam</strong> attach the context to a session's chat and draft the prompt; you press Send.
+  </p>
+
+  <h2>New Session</h2>
+  <p>
+    A form with every option on one page: harness, start options, folder, optionally a <strong>new git worktree</strong>
+    on its own branch, a title (default: the folder name; the agent never changes it) and a first prompt.
+  </p>
+  <p>
+    <strong>New Session from This One…</strong> on a closed session opens the form prefilled and replaces it (the old
+    one is archived). <strong>Clean Up Worktrees</strong> removes only the worktrees this extension created, and asks
+    before touching uncommitted changes.
+  </p>
+
+  <h2>Attention signals</h2>
+  <p>
+    A badge on the Sessions view, a status bar summary (<code>3 running · 1 needs you</code>) and notifications when a
+    session needs your input.
+  </p>
+
+  <h2>Survives a window reload</h2>
+  <p>
+    Sessions reconnect through ACP <code>session/resume</code> or <code>session/load</code>. Agents that cannot do
+    either keep a read-only transcript from a local cache. <strong>Import Sessions from Harness…</strong> adopts
+    sessions you started elsewhere, for example in a terminal.
+  </p>
+
+  <h2>Protocol log</h2>
+  <p>A protocol log per agent process, with secrets redacted.</p>
+</DocsLayout>

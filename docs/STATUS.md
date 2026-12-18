@@ -838,6 +838,39 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #289 — Project website at soliscode.com/sunbeam 🚧
+
+Branch: `sunbeam-site`. Built and checked locally; **not deployed**. Decisions (user, recorded in #289): the primary
+button links to the Marketplace listing, so `npm run deploy` waits until `soliscode.sunbeam` is published (the
+listing 404s today); the quick start is `code --install-extension` plus first steps; the docs are several pages.
+
+- **Site** (`site/`, standalone Astro 7.5.2 project with web kit v1.0.0 and wrangler 4.176, Node ≥ 22.23.4, the
+  Astro minimum): landing page (hero with `media/icon.svg`, features, supported agents, quick start, requirements,
+  MIT note), six docs pages (Getting started, Features, Harnesses, Presets and start options, Settings, Privacy) and
+  a 404. All text comes from the README and `package.json`. Screenshots are dashed `ScreenshotPlaceholder` boxes
+  that say what each should show. `site/README.md` has the commands and the deploy notes.
+- **Serving under /sunbeam**: `base: '/sunbeam'` and `outDir: './dist/sunbeam'`; `wrangler.jsonc` serves `./dist`
+  with routes `soliscode.com/sunbeam` and `soliscode.com/sunbeam/*` (no custom domain). Cloudflare looks up assets
+  by full path, so this gives the trailing-slash redirect and the nearest `404.html` without `assets.base_path`,
+  whose redirect behavior under a base path the docs do not state. Checked with `wrangler dev`: `/sunbeam` →
+  307 `/sunbeam/`, deep links 200, misses at any depth 404 with the Sunbeam 404 page. `wrangler deploy --dry-run`
+  accepts the config and warns that the routes serve assets on a configured path (that is this mapping).
+- **Kept out of the extension**: `site/` is in `.vscodeignore` (already covered by its `**` allowlist;
+  `package:check` lists no `site/` files), ignored by ESLint, and its `node_modules`, `dist` and generated
+  `.astro/` are ignored by Prettier, markdownlint and cspell. Its own sources (config, `links.ts`, `README.md`)
+  still go through Prettier, markdownlint and cspell. The root `tsconfig.json` and Knip only cover `src/`, `test/`
+  and `scripts/`.
+- **Small choices**: shared URLs, the pitch and the base-path `url()` helper live in `site/src/data/links.ts`;
+  docs pages are `.astro` (no MDX integration and no syntax-highlighting colors), styled by a scoped `.prose` block in
+  `DocsLayout.astro` that uses only kit tokens; the hero imports the extension icon from `../media`, allowed in the
+  dev server through `vite.server.fs.allow`.
+- **Checks**: `npm run build` in `site/` has no warnings; every internal link and asset under `/sunbeam` returns
+  200 in `astro preview`; click-through in VS Code's browser in light and dark themes at 390 px and desktop
+  widths (mobile menu, theme toggle, docs sidebar, tables scroll sideways on a phone), no console errors other than
+  the expected 404 status on the 404 page. `npm run check` and `npm run package:check` pass.
+- **After merge**: once the Marketplace listing is live, run `npm run deploy` in `site/` and check `/sunbeam`,
+  `/sunbeam/`, a docs page, a missing page and that `https://soliscode.com/` is still the homepage.
+
 ## #250 — Shell change snapshots: same-size rewrites ✅
 
 Branch: `feature/250-snapshot-racy-clean`.

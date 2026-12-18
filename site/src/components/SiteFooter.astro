@@ -1,0 +1,30 @@
+---
+import Footer from '@soliscode/webkit/components/Footer.astro';
+import { GITHUB, HOMEPAGE, LICENSE, MARKETPLACE, PITCH, url } from '../data/links';
+
+const columns = [
+  {
+    title: 'Sunbeam',
+    links: [
+      { label: 'Overview', href: url() },
+      { label: 'Docs', href: url('docs/') },
+      { label: 'VS Code Marketplace', href: MARKETPLACE },
+    ],
+  },
+  {
+    title: 'SolisCode',
+    links: [
+      { label: 'Homepage', href: HOMEPAGE },
+      { label: 'Projects', href: `${HOMEPAGE}#projects` },
+    ],
+  },
+  {
+    title: 'Open source',
+    links: [
+      { label: 'GitHub', href: GITHUB },
+      { label: 'MIT License', href: LICENSE },
+    ],
+  },
+];
+---
+<Footer columns={columns} tagline={PITCH} homeHref={HOMEPAGE} />

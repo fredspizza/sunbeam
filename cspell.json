@@ -20,6 +20,11 @@
   ],
   "ignorePaths": [
     "node_modules/**",
+    "site/node_modules/**",
+    "site/dist/**",
+    "site/package-lock.json",
+    "**/.astro/**",
+    "**/.wrangler/**",
     "dist/**",
     "out/**",
     ".vscode-test/**",

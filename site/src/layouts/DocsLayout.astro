@@ -1,0 +1,119 @@
+---
+/**
+ * Shell for the documentation pages: site header, DocsNav sidebar, the page's content and the footer.
+ * Pass the page's slug from docsPages (src/data/links.ts) so the sidebar marks it.
+ */
+import BaseLayout from '@soliscode/webkit/layouts/BaseLayout.astro';
+import DocsNav from '@soliscode/webkit/components/DocsNav.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { docsPages, url } from '../data/links';
+
+interface Props {
+  title: string;
+  description: string;
+  slug: (typeof docsPages)[number]['slug'];
+}
+
+const { title, description, slug } = Astro.props;
+
+const sections = [
+  {
+    title: 'Sunbeam docs',
+    items: docsPages.map((page) => ({ label: page.label, href: url(page.slug), active: page.slug === slug })),
+  },
+];
+---
+<BaseLayout title={`${title} · Sunbeam`} description={description}>
+  <SiteHeader current="docs" />
+  <div class="sc-container docs">
+    <aside class="docs__nav">
+      <DocsNav sections={sections} />
+    </aside>
+    <main id="main" class="docs__main">
+      <p class="sc-eyebrow">Docs</p>
+      <h1 class="docs__title">{title}</h1>
+      <div class="prose">
+        <slot />
+      </div>
+    </main>
+  </div>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .docs {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: var(--space-12);
+    padding-top: var(--space-12);
+    padding-bottom: var(--space-24);
+  }
+  .docs__nav { position: sticky; top: var(--space-24); align-self: start; }
+  .docs__main { max-width: var(--container-prose); min-width: 0; }
+  .docs__title {
+    margin: 0 0 var(--space-8);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 40px;
+    line-height: 48px;
+    letter-spacing: -0.01em;
+    color: var(--color-heading-strong);
+  }
+  @media (max-width: 900px) {
+    .docs { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); padding-top: var(--space-8); }
+    .docs__nav { position: static; }
+    .docs__title { font-size: 32px; line-height: 40px; }
+  }
+
+  /* Body text written in plain HTML on each docs page. */
+  .prose :global(h2) {
+    margin: var(--space-12) 0 var(--space-4);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 26px;
+    line-height: 34px;
+    color: var(--color-heading-strong);
+  }
+  .prose :global(h3) {
+    margin: var(--space-8) 0 var(--space-3);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 20px;
+    line-height: 28px;
+    color: var(--color-heading-strong);
+  }
+  .prose :global(p),
+  .prose :global(li) { font-size: 17px; line-height: 28px; color: var(--color-text-primary); }
+  .prose :global(p) { margin: 0 0 var(--space-4); }
+  .prose :global(ul),
+  .prose :global(ol) { margin: 0 0 var(--space-4); padding-left: var(--space-6); }
+  .prose :global(li + li) { margin-top: var(--space-2); }
+  .prose :global(:not(pre) > code) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--color-highlight);
+    overflow-wrap: anywhere;
+  }
+  .prose :global(.sc-code),
+  .prose :global(.sc-callout),
+  .prose :global([data-screenshot-placeholder]) { margin: var(--space-6) 0; }
+  .prose :global(.table-wrap) { overflow-x: auto; margin: var(--space-6) 0; }
+  .prose :global(table) { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 22px; }
+  .prose :global(th),
+  .prose :global(td) {
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+    text-align: left;
+    vertical-align: top;
+    color: var(--color-text-primary);
+  }
+  .prose :global(th) { font-weight: 600; color: var(--color-heading-strong); }
+  /* Tables keep a readable width and scroll sideways on a phone. Setting IDs (row headers) stay on one line;
+     other code wraps only between words. */
+  .prose :global(table) { min-width: 560px; }
+  .prose :global(th code) { white-space: nowrap; }
+  .prose :global(td code) { overflow-wrap: normal; }
+</style>

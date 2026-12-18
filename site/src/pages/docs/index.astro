@@ -1,0 +1,74 @@
+---
+import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
+import Callout from '@soliscode/webkit/components/Callout.astro';
+import TextLink from '@soliscode/webkit/components/TextLink.astro';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import ScreenshotPlaceholder from '../../components/ScreenshotPlaceholder.astro';
+import { ACP, MARKETPLACE, url } from '../../data/links';
+---
+<DocsLayout
+  title="Getting started"
+  description="Install Sunbeam, start your first AI coding session and find your way around."
+  slug="docs/"
+>
+  <p>
+    Sunbeam runs and supervises several AI coding sessions at once (Claude Agent, Codex, Antigravity, or any agent
+    that speaks the <TextLink href={ACP}>Agent Client Protocol</TextLink>) from VS Code.
+  </p>
+
+  <h2>Requirements</h2>
+  <ul>
+    <li>VS Code 1.106 or later.</li>
+    <li>
+      A <strong>trusted workspace</strong>. The extension launches agent processes, so it does nothing in Restricted
+      Mode.
+    </li>
+    <li><code>npx</code> harnesses (Claude Agent, Codex) need Node.js on your <code>PATH</code>.</li>
+  </ul>
+
+  <h2>Install</h2>
+  <p>
+    Install Sunbeam from the <TextLink href={MARKETPLACE}>VS Code Marketplace</TextLink> (publisher
+    <code>soliscode</code>), or from a terminal:
+  </p>
+  <CodeBlock code="code --install-extension soliscode.sunbeam" language="shell" />
+
+  <h2>Start your first session</h2>
+  <ol>
+    <li>Open a trusted folder in VS Code.</li>
+    <li>Open <strong>AI Sessions</strong> in the activity bar and run <strong>Sunbeam: New Session</strong>.</li>
+    <li>
+      The New Session form has every option on one page: harness, start options, folder, optionally a
+      <strong>new git worktree</strong> on its own branch, a title (default: the folder name; the agent never
+      changes it) and a first prompt.
+    </li>
+    <li>
+      The first time you use a built-in harness, Sunbeam downloads or launches the ACP Registry's distribution
+      (<code>npx</code> package or a checksum-verified binary). Each agent authenticates in its own way: the first
+      session shows a picker with the agent's login methods.
+    </li>
+  </ol>
+  <ScreenshotPlaceholder shows="The New Session form with a harness, a folder and a new git worktree selected." />
+
+  <h2>Find your way around</h2>
+  <ul>
+    <li>
+      <strong>Sessions panel</strong> (primary side bar): click a session to select it, double-click to open its chat.
+    </li>
+    <li>
+      <strong>Session Info panel</strong> (secondary side bar): the selected session's branch and base, plans, modified
+      files and subagents.
+    </li>
+    <li>
+      <strong>Chat tab</strong>: the transcript, the prompt box, and permission and question cards. Permission requests
+      are never approved automatically.
+    </li>
+  </ul>
+  <p>Each one is described in <TextLink href={url('docs/features/')}>Features</TextLink>.</p>
+
+  <Callout title="Next steps">
+    Set up or add agents in <TextLink href={url('docs/harnesses/')}>Harnesses</TextLink>, save start options as
+    <TextLink href={url('docs/presets/')}>presets</TextLink>, and tune behavior in
+    <TextLink href={url('docs/settings/')}>Settings</TextLink>.
+  </Callout>
+</DocsLayout>

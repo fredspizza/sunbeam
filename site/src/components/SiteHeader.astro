@@ -1,0 +1,22 @@
+---
+import Header from '@soliscode/webkit/components/Header.astro';
+import Button from '@soliscode/webkit/components/Button.astro';
+import { GITHUB, HOMEPAGE, url } from '../data/links';
+
+interface Props {
+  /** Which nav link is the current page. */
+  current?: 'overview' | 'docs';
+}
+
+const { current } = Astro.props;
+
+const links = [
+  { label: 'Overview', href: url(), active: current === 'overview' },
+  { label: 'Features', href: url('#features') },
+  { label: 'Docs', href: url('docs/'), active: current === 'docs' },
+  { label: 'SolisCode', href: HOMEPAGE },
+];
+---
+<Header links={links} homeHref={HOMEPAGE}>
+  <Button slot="actions" size="sm" href={GITHUB}>GitHub</Button>
+</Header>
