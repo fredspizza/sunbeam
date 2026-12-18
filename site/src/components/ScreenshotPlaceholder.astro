@@ -1,0 +1,42 @@
+---
+/**
+ * A clearly marked spot for a screenshot that hasn't been supplied yet.
+ * Replace each one with an <img> (put the file in src/assets/) once the screenshot exists.
+ */
+interface Props {
+  /** What the screenshot should show, e.g. "Sessions panel with groups and status icons". */
+  shows: string;
+}
+
+const { shows } = Astro.props;
+---
+<figure class="placeholder" data-screenshot-placeholder>
+  <p class="placeholder__label">Screenshot placeholder</p>
+  <p class="placeholder__shows">{shows}</p>
+</figure>
+
+<style>
+  .placeholder {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: 200px;
+    padding: var(--space-6);
+    border: 2px dashed var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    text-align: center;
+  }
+  .placeholder__label {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+  }
+  .placeholder__shows { margin: 0; color: var(--color-text-primary); }
+</style>

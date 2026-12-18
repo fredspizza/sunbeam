@@ -1,0 +1,238 @@
+---
+import BaseLayout from '@soliscode/webkit/layouts/BaseLayout.astro';
+import Hero from '@soliscode/webkit/components/Hero.astro';
+import Section from '@soliscode/webkit/components/Section.astro';
+import FeatureCard from '@soliscode/webkit/components/FeatureCard.astro';
+import Button from '@soliscode/webkit/components/Button.astro';
+import Icon from '@soliscode/webkit/components/Icon.astro';
+import Tag from '@soliscode/webkit/components/Tag.astro';
+import TextLink from '@soliscode/webkit/components/TextLink.astro';
+import Callout from '@soliscode/webkit/components/Callout.astro';
+import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import ScreenshotPlaceholder from '../components/ScreenshotPlaceholder.astro';
+import { ACP, GITHUB, LICENSE, MARKETPLACE, PITCH, url } from '../data/links';
+// The extension's own Marketplace icon, imported so the site never drifts from it.
+import sunbeamIcon from '../../../media/icon.svg';
+
+type IconName = 'sun' | 'info' | 'code' | 'copy' | 'arrow' | 'alert' | 'check' | 'menu';
+
+// Every card is a feature from the README's "Features" list, in the README's order.
+const features: { title: string; icon: IconName; text: string }[] = [
+  {
+    title: 'Sessions panel',
+    icon: 'menu',
+    text: 'Every session with its state (running, needs you, new result, stopped, disconnected), harness, model, mode and usage. Pin, archive, group, filter and rename sessions.',
+  },
+  {
+    title: 'Session Info panel',
+    icon: 'info',
+    text: "The selected session's branch and base, plans, modified files and subagents. Click a file for its diff against the merge-base.",
+  },
+  {
+    title: 'A chat tab per session',
+    icon: 'code',
+    text: 'A rendered transcript with tool calls, diffs, terminal output and plans, a prompt box with slash commands and @ file attachments, and Review with a fix button on each finding.',
+  },
+  {
+    title: 'Prompt Library',
+    icon: 'copy',
+    text: 'Type // in the prompt box to pick a saved prompt. Prompts can differ per agent and use variables such as {{branch}}, {{commit}} and {{file}}.',
+  },
+  {
+    title: 'From anywhere in VS Code',
+    icon: 'arrow',
+    text: 'Fix with Sunbeam on errors and warnings, Add to Chat on changed files, Resolve Merge Conflicts and Fix Test attach the context and draft the prompt. You press Send.',
+  },
+  {
+    title: 'New Session, with worktrees',
+    icon: 'sun',
+    text: 'One form with every option: harness, start options, folder, optionally a new git worktree on its own branch, a title and a first prompt.',
+  },
+  {
+    title: 'Attention signals',
+    icon: 'alert',
+    text: 'A badge on the Sessions view, a status bar summary and notifications when a session needs your input.',
+  },
+  {
+    title: 'Survives a window reload',
+    icon: 'check',
+    text: 'Sessions reconnect through ACP session/resume or session/load. Import Sessions from Harness adopts sessions you started elsewhere.',
+  },
+  {
+    title: 'Protocol log',
+    icon: 'code',
+    text: 'A protocol log per agent process, with secrets redacted.',
+  },
+];
+
+// From the README's "Harness setup" table.
+const agents = [
+  { name: 'Claude Agent', detail: 'npx @agentclientprotocol/claude-agent-acp', tag: 'Built in' },
+  { name: 'Codex', detail: 'npx @agentclientprotocol/codex-acp', tag: 'Built in' },
+  { name: 'Antigravity', detail: 'Registry binary (antigravity-acp)', tag: 'Built in' },
+  {
+    name: 'Any ACP agent',
+    detail: 'Add one from the ACP Registry in Manage Harnesses, or any command with sunbeam.harnesses.',
+    tag: 'Custom',
+  },
+];
+
+const install = 'code --install-extension soliscode.sunbeam';
+---
+<BaseLayout title="Sunbeam" description={PITCH}>
+  <SiteHeader current="overview" />
+
+  <main id="main">
+    <Hero
+      eyebrow="Sunbeam · VS Code extension"
+      title="Run and supervise several AI coding sessions at once, from VS Code."
+      lead={PITCH}
+    >
+      <Fragment slot="actions">
+        <Button size="lg" arrow href={MARKETPLACE}>Install from the Marketplace</Button>
+        <Button size="lg" variant="secondary" href={GITHUB}>Sunbeam on GitHub</Button>
+      </Fragment>
+      <img
+        slot="aside"
+        class="hero-icon"
+        src={sunbeamIcon.src}
+        alt="Sunbeam icon: a gold sun"
+        width="200"
+        height="200"
+      />
+    </Hero>
+
+    <Section
+      id="overview"
+      title="Supervision first."
+      intro="Other ACP extensions start from the chat. This one starts from supervision: a dashboard of every session and its subagents, with what each is doing and what it changed. Every row links into VS Code's own views (Git graph, diff and multi-diff editors, Explorer, Source Control) instead of copying them."
+    >
+      <ScreenshotPlaceholder shows="The Sessions panel (left), a chat tab and the Session Info panel (right)." />
+    </Section>
+
+    <Section id="features" tone="surface" eyebrow="Features" title="What Sunbeam does" columns={3}>
+      {
+        features.map((feature) => (
+          <FeatureCard title={feature.title}>
+            <Icon slot="icon" name={feature.icon} />
+            {feature.text}
+          </FeatureCard>
+        ))
+      }
+    </Section>
+
+    <Section
+      id="agents"
+      eyebrow="Supported agents"
+      title="Claude Agent, Codex, Antigravity, or any ACP agent."
+      columns={4}
+    >
+      {
+        agents.map((agent) => (
+          <FeatureCard title={agent.name}>
+            <code class="agent-detail">{agent.detail}</code>
+            <Fragment slot="meta">
+              <Tag tone={agent.tag === 'Built in' ? 'brand' : 'neutral'}>{agent.tag}</Tag>
+            </Fragment>
+          </FeatureCard>
+        ))
+      }
+    </Section>
+    <div class="sc-container agents-note">
+      <p>
+        Sunbeam talks to agents through the <TextLink href={ACP}>Agent Client Protocol</TextLink>. The built-in
+        harnesses are resolved from the ACP Registry. See <TextLink href={url('docs/harnesses/')}>Harnesses</TextLink>
+        for sign-in and custom agents.
+      </p>
+    </div>
+
+    <Section id="quick-start" tone="surface" eyebrow="Quick start" title="Up and running in a few steps." columns={2}>
+      <div class="quick-start">
+        <CodeBlock code={install} language="shell" />
+        <ol class="steps">
+          <li>Open a trusted folder in VS Code.</li>
+          <li>Open <strong>AI Sessions</strong> in the activity bar and run <strong>Sunbeam: New Session</strong>.</li>
+          <li>Pick a harness, a folder and, if you like, a new git worktree, then type a first prompt.</li>
+          <li>Each agent signs in its own way: the first session shows a picker with the agent's login methods.</li>
+        </ol>
+        <p class="more">
+          <TextLink href={url('docs/')}>Read the getting started guide</TextLink>
+        </p>
+      </div>
+      <div class="requirements">
+        <h3>Requirements</h3>
+        <ul>
+          <li><strong>VS Code 1.106 or later.</strong></li>
+          <li>
+            A <strong>trusted workspace</strong>. The extension launches agent processes, so it does nothing in
+            Restricted Mode.
+          </li>
+          <li>Node.js on your <code>PATH</code> for the <code>npx</code> harnesses (Claude Agent, Codex).</li>
+        </ul>
+        <Callout title="No telemetry">
+          The extension collects and sends nothing. <TextLink href={url('docs/privacy/')}>Privacy</TextLink>
+        </Callout>
+      </div>
+    </Section>
+
+    <Section id="open-source" eyebrow="Open source" title="MIT licensed, built in the open.">
+      <div class="open-source">
+        <p>
+          Sunbeam is open source under the <TextLink href={LICENSE}>MIT License</TextLink>, © 2026 the Sunbeam
+          contributors. The code, issues and pull requests are on GitHub.
+        </p>
+        <Button arrow href={GITHUB}>Go to GitHub</Button>
+      </div>
+    </Section>
+  </main>
+
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .hero-icon {
+    display: block;
+    width: min(200px, 50vw);
+    height: auto;
+    margin-inline: auto;
+  }
+  .agent-detail {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+  .agents-note { margin-top: calc(-1 * var(--space-8)); padding-bottom: var(--space-16); }
+  .agents-note p { margin: 0; max-width: var(--container-prose); font-size: 17px; line-height: 28px; color: var(--color-text-secondary); }
+  .quick-start, .requirements { min-width: 0; }
+  .steps { margin: var(--space-6) 0 0; padding-left: var(--space-6); }
+  .steps li, .requirements li { font-size: 17px; line-height: 28px; color: var(--color-text-primary); }
+  .steps li + li, .requirements li + li { margin-top: var(--space-2); }
+  .more { margin: var(--space-4) 0 0; }
+  .requirements h3 {
+    margin: 0 0 var(--space-4);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 22px;
+    line-height: 30px;
+    color: var(--color-heading-strong);
+  }
+  .requirements ul { margin: 0 0 var(--space-6); padding-left: var(--space-6); }
+  .requirements code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--color-highlight);
+  }
+  .open-source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-6);
+  }
+  .open-source p { margin: 0; max-width: var(--container-prose); font-size: 18px; line-height: 30px; color: var(--color-text-secondary); }
+</style>
