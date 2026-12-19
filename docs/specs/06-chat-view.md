@@ -128,11 +128,14 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   so a change made in either, or reported by the agent (`config_option_update`,
   `current_mode_update`), shows in both. A boolean option (Claude Agent's `fast`) flips with one click instead of
   the On/Off QuickPick (#88).
-- Prompt suggestions (#88): chips (codicon `sparkle` + the text, cut off with an ellipsis; full text in the
-  tooltip) above the attachments, while the input is empty and the session is idle and connected. A click puts the
-  text into the input for editing. Hidden while typing, after Send until the agent's next list, for subagents,
-  temporary and delegate sessions, and when `sunbeam.chat.promptSuggestions` is off. At most the agent's first 6
-  show, in rows at most a quarter of the view high (they scroll past that).
+- Prompt suggestions (#88, #291): grey text in the input (its placeholder, in place of the usual one), the caret at
+  the start, while the input is empty and the session is idle and connected, as in other harnesses' chat inputs.
+  Tab puts the text into the input with the caret at its end, for editing (not sent); any other input replaces the
+  grey text, and Enter on the empty input sends nothing. The agent's first suggestion shows; Alt+] / Alt+[ (by key
+  position, so Option works on macOS) show the next / previous of its first 6, wrapping around. Long ones wrap and
+  the input grows to fit (capped like typed text). It shows again when the input is emptied; hidden after Send
+  until the agent's next list (which starts at its first), for subagents, temporary and delegate sessions, and when
+  `sunbeam.chat.promptSuggestions` is off.
 
 ### 3. Links out (webview → `postMessage` → extension → `LinkService`)
 

@@ -112,8 +112,8 @@ interface ChatComposer {
   /** #248: the Review Branch Committee button. */
   committee: CommitteeButton;
   /**
-   * #88: follow-up prompts the agent suggests, most likely first, as chips above the input: only while idle and
-   * connected, and when `sunbeam.chat.promptSuggestions` is on. Clicking one fills the input.
+   * #88: follow-up prompts the agent suggests, most likely first: only while idle and connected, and when
+   * `sunbeam.chat.promptSuggestions` is on. The empty input shows one as grey text; Tab takes it (#291).
    */
   promptSuggestions: string[];
   /** #88: changes with every suggestion update the agent sends (also a list identical to the last). */
@@ -762,6 +762,10 @@ export type HostMessage =
       shift?: boolean | undefined;
       /** Cmd (macOS) / Ctrl held. */
       mod?: boolean | undefined;
+      /** Alt / Option held (#291). */
+      alt?: boolean | undefined;
+      /** The physical key (`KeyboardEvent.code`), e.g. `BracketRight` (#291). */
+      code?: string | undefined;
     }
   | { type: 'testHover'; seq: number; selector: string }
   | { type: 'testWidth'; seq: number; width?: number | undefined }
@@ -889,8 +893,8 @@ export type WebviewMessage =
       composerEnabled: boolean;
       /** Text of the queued prompts, oldest first. */
       queued: string[];
-      /** #88: the prompt suggestion chips on screen. */
-      promptSuggestions: string[];
+      /** #291: the agent's suggestion shown as grey text in the empty input; '' when none. */
+      promptSuggestion: string;
       banner: string;
       scroll: RenderedScroll;
       /** Header settings as `Label: value` (#37). */
@@ -913,6 +917,8 @@ export type WebviewMessage =
       input: string;
       /** The composer's input has the focus (#128: the OS dictation types into it). */
       inputFocused: boolean;
+      /** The caret's offset in the input (#291). */
+      inputCaret: number;
       inputHint: string;
       attachments: string[];
       /** The notice under the composer (#59; empty when none). */

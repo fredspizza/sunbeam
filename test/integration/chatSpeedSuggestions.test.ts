@@ -11,7 +11,7 @@ const SUGGESTIONS = ['Run the tests', 'Review the diff'];
 
 /**
  * #88: the Speed header button (a boolean flips with one click) and the Sessions row tag; follow-up prompt
- * suggestions as chips above the composer, on ACP v1 and v2, and nothing when `chat.promptSuggestions` is off.
+ * suggestions as grey text in the empty composer (#291), on ACP v1 and v2, and nothing when `chat.promptSuggestions` is off.
  */
 suite('Speed and prompt suggestions (integration)', function () {
   this.timeout(60_000);
@@ -102,32 +102,48 @@ suite('Speed and prompt suggestions (integration)', function () {
   });
 
   for (const version of [1, 2] as const) {
-    test(`suggestions (v${version}): chips after a turn, a click fills the input, hidden while typing`, async () => {
+    test(`suggestions (v${version}): grey text in the empty input, Tab takes it, Alt+] / Alt+[ cycle`, async () => {
       if (version === 2)
         await config().update('experimental.protocolV2', true, vscode.ConfigurationTarget.Global);
       const id = await start();
       assert.equal(api.store.getSession(id)?.protocolVersion, version);
-      assert.deepEqual(rendered(id)?.promptSuggestions, [], 'none before the first turn');
+      assert.equal(rendered(id)?.promptSuggestion, '', 'none before the first turn');
       await turn(id);
-      await waitFor(
-        () => rendered(id)?.promptSuggestions.join('|') === SUGGESTIONS.join('|'),
-        10_000,
-        'chips',
-      );
-      api.chat.testClick(id, '.prompt-suggestion:nth-child(2)');
-      await waitFor(() => rendered(id)?.input === 'Review the diff', 10_000, 'filled');
-      assert.deepEqual(rendered(id)?.promptSuggestions, [], 'hidden once the input has text');
+      const shows = (text: string, what: string) =>
+        waitFor(() => rendered(id)?.promptSuggestion === text, 10_000, what);
+      await shows(SUGGESTIONS[0]!, 'the first suggestion');
+      assert.equal(rendered(id)?.input, '', 'grey text only: the input stays empty');
+      // #291: Alt+] / Alt+[ (by key position) cycle, wrapping around.
+      api.chat.testKey(id, ']', { alt: true, code: 'BracketRight' });
+      await shows(SUGGESTIONS[1]!, 'the next one');
+      api.chat.testKey(id, ']', { alt: true, code: 'BracketRight' });
+      await shows(SUGGESTIONS[0]!, 'wraps around');
+      api.chat.testKey(id, '[', { alt: true, code: 'BracketLeft' });
+      await shows(SUGGESTIONS[1]!, 'the previous one');
+      // Enter on the empty input sends nothing: only Tab takes it.
+      const items = api.store.getSession(id)!.transcript.length;
+      api.chat.testKey(id, 'Enter');
+      api.chat.testKey(id, 'Tab');
+      await waitFor(() => rendered(id)?.input === SUGGESTIONS[1], 10_000, 'Tab filled the input');
+      assert.equal(rendered(id)?.inputCaret, SUGGESTIONS[1]!.length, 'the caret at the end');
+      assert.equal(rendered(id)?.promptSuggestion, '', 'no grey text once the input has text');
       assert.equal(api.store.getSession(id)?.promptInFlight, false, 'not sent');
+      assert.equal(api.store.getSession(id)?.transcript.length, items, 'Enter sent nothing');
+      // Emptied again, it shows again (still current); typing replaces it.
+      api.chat.testInput(id, '');
+      await shows(SUGGESTIONS[1]!, 'back when emptied');
+      api.chat.testInput(id, 'x');
+      await shows('', 'typing replaces it');
       // Sending answers them: hidden at once (also through the attachments reset that follows Send), and the
-      // agent's next list shows again even when it is the same (#88 review).
-      const turns = api.store.getSession(id)!.promptSuggestionsSeq;
+      // agent's next list shows again, from its first, even when it is the same (#88 review).
+      const seq = api.store.getSession(id)!.promptSuggestionsSeq;
       api.chat.testClick(id, '.send');
       await waitFor(() => rendered(id)?.input === '', 10_000, 'sent');
-      assert.deepEqual(rendered(id)?.promptSuggestions, [], 'hidden after Send');
+      assert.equal(rendered(id)?.promptSuggestion, '', 'hidden after Send');
       await waitFor(
         () =>
-          (api.store.getSession(id)?.promptSuggestionsSeq ?? 0) > (turns ?? 0) &&
-          rendered(id)?.promptSuggestions.join('|') === SUGGESTIONS.join('|'),
+          (api.store.getSession(id)?.promptSuggestionsSeq ?? 0) > (seq ?? 0) &&
+          rendered(id)?.promptSuggestion === SUGGESTIONS[0],
         10_000,
         'the next list shows',
       );
@@ -140,6 +156,6 @@ suite('Speed and prompt suggestions (integration)', function () {
     await turn(id);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(api.store.getSession(id)?.promptSuggestions, undefined, 'nothing received');
-    assert.deepEqual(rendered(id)?.promptSuggestions, []);
+    assert.equal(rendered(id)?.promptSuggestion, '');
   });
 });

@@ -832,13 +832,6 @@ function setReviewContext(sessionId: string): void {
 }
 const chips = h('div', { class: 'attachments' });
 const queue = h('ul', { class: 'queue', 'aria-label': 'Queued prompts', hidden: true });
-/** #88: the agent's follow-up prompt suggestions; a click fills the input. */
-const promptChips = h('div', {
-  class: 'prompt-suggestions',
-  role: 'group',
-  'aria-label': 'Suggested prompts',
-  hidden: true,
-});
 const reason = h('div', { class: 'reason muted' });
 /** Short notices (#59), e.g. why a pasted image was not attached; hidden again after a while. */
 const notice = h('div', { class: 'composer-notice', role: 'status', hidden: true });
@@ -855,7 +848,6 @@ const history = new PromptHistory();
 composer.append(
   queue,
   suggestions,
-  promptChips,
   chips,
   inputWrap,
   h(
@@ -898,7 +890,7 @@ function lockComposer(): void {
     button.disabled = true;
   if (!stopMode()) sendButton.disabled = true;
   renderQueue(view?.composer.queued ?? [], false);
-  promptChips.hidden = true;
+  renderPromptSuggestions();
 }
 
 /**
@@ -956,36 +948,60 @@ function setInput(text: string, onlyIfEmpty: boolean): void {
 }
 
 /**
- * #88: the suggestion update (`promptSuggestionsSeq`) a sent prompt answered. Its chips stay hidden until the agent
- * sends another update: views that arrive meanwhile (the attachments reset, a slash-command fallback) still carry it.
+ * #88: the suggestion update (`promptSuggestionsSeq`) a sent prompt answered. Its suggestion stays hidden until the
+ * agent sends another update: views that arrive meanwhile (the attachments reset, a slash-command fallback) still
+ * carry it.
  */
 let sentSuggestions: number | undefined;
+/** #291: which of the agent's suggestions the grey text shows (Alt+] / Alt+[ cycle), and for which update. */
+let suggestionShown = 0;
+let suggestionShownSeq = 0;
+/** #291: the suggestion the empty input shows as grey text; '' when none. */
+let promptSuggestionText = '';
 
-/** #88: suggestion chips, shown while the input is empty; picking one fills it, the user edits or sends it. */
+/** The input's usual placeholder: what Enter does now. */
+function composerPlaceholder(): string {
+  const c = view?.composer;
+  return c?.canSteer ? STEER_PLACEHOLDER : c?.running ? RUNNING_PLACEHOLDER : IDLE_PLACEHOLDER;
+}
+
+/**
+ * #291: the agent's suggestion as grey text in the empty input (its placeholder), the caret at the start. Typing
+ * replaces it, Tab takes it (`acceptPromptSuggestion`); it shows again whenever the input is emptied, until a prompt
+ * is sent or the agent sends a new list.
+ */
 function renderPromptSuggestions(): void {
   const list = view?.composer.promptSuggestions ?? [];
   const seq = view?.composer.promptSuggestionsSeq ?? 0;
   if (sentSuggestions !== undefined && sentSuggestions !== seq) sentSuggestions = undefined;
-  promptChips.hidden =
-    list.length === 0 || seq === sentSuggestions || input.disabled || input.value.trim() !== '';
-  renderKeyed(promptChips, JSON.stringify(list), () =>
-    list.map((text) => {
-      const b = h(
-        'button',
-        { class: 'prompt-suggestion', title: text, 'aria-label': `Use suggested prompt: ${text}` },
-        icon('sparkle'),
-        h('span', { class: 'prompt-suggestion-text' }, text),
-      );
-      b.addEventListener('click', () => {
-        // A locked composer (#180 reset) takes no text.
-        if (input.disabled) return;
-        setInput(text, false);
-        input.focus();
-        input.setSelectionRange(text.length, text.length);
-      });
-      return b;
-    }),
-  );
+  if (seq !== suggestionShownSeq) {
+    suggestionShownSeq = seq;
+    suggestionShown = 0;
+  }
+  const show = list.length > 0 && seq !== sentSuggestions && !input.disabled && input.value === '';
+  const text = show ? (list[suggestionShown % list.length] ?? '') : '';
+  input.placeholder = text || composerPlaceholder();
+  if (text === promptSuggestionText) return;
+  promptSuggestionText = text;
+  // A long suggestion wraps: the input grows to show all of it, as if typed.
+  autosize();
+}
+
+/** #291: Tab in the empty input: the suggestion becomes its text, the caret at the end (not sent). */
+function acceptPromptSuggestion(): void {
+  const text = promptSuggestionText;
+  setInput(text, true);
+  input.focus();
+  input.setSelectionRange(text.length, text.length);
+}
+
+/** #291: Alt+] / Alt+[ show the agent's next / previous suggestion. */
+function cyclePromptSuggestion(step: 1 | -1): void {
+  const n = view?.composer.promptSuggestions.length ?? 0;
+  if (n < 2) return;
+  suggestionShown = (suggestionShown + step + n) % n;
+  renderPromptSuggestions();
+  reportRendered();
 }
 
 function renderChips(): void {
@@ -1010,7 +1026,14 @@ function renderChips(): void {
 
 function autosize(): void {
   input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight, 240)}px`;
+  let height = input.scrollHeight;
+  // The grey suggestion (#291) is the placeholder, which takes no height of its own: measured as if typed.
+  if (promptSuggestionText && input.value === '') {
+    input.value = promptSuggestionText;
+    height = input.scrollHeight;
+    input.value = '';
+  }
+  input.style.height = `${Math.min(height, 240)}px`;
   saveDraft();
 }
 
@@ -1457,6 +1480,20 @@ function onKey(e: KeyboardEvent): void {
       return;
     }
   }
+  // #291: Tab takes the grey suggestion; Alt+] / Alt+[ (by key position: on macOS Option changes the character)
+  // show the next / previous one. Any other input replaces it.
+  if (promptSuggestionText && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      acceptPromptSuggestion();
+      return;
+    }
+    if (e.altKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      e.preventDefault();
+      cyclePromptSuggestion(e.code === 'BracketRight' ? 1 : -1);
+      return;
+    }
+  }
   // Cmd/Ctrl+Enter steers while the agent can take it (#84); otherwise it sends like Enter.
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -1700,7 +1737,7 @@ function stopMode(): boolean {
   );
 }
 
-/** Follows the input's text (empty or not) and the turn: also renders the prompt suggestions (#88). */
+/** Follows the input's text (empty or not) and the turn: also renders the prompt suggestion (#88, #291). */
 function renderSendButton(): void {
   renderPromptSuggestions();
   const c = view?.composer;
@@ -1743,12 +1780,8 @@ function renderComposer(v: ChatView): void {
     committeeButton.setAttribute('aria-label', c.committee.title);
   }
   // While a turn runs, Enter queues the prompt; it is sent when the turn ends.
+  // Also sets the placeholder: the agent's suggestion (#291) or what Enter does.
   renderSendButton();
-  input.placeholder = c.canSteer
-    ? STEER_PLACEHOLDER
-    : c.running
-      ? RUNNING_PLACEHOLDER
-      : IDLE_PLACEHOLDER;
   renderQueue(c.queued, c.enabled);
   history.setEntries(c.history);
   // Commands and current values can change while completing, and may arrive after `/` was typed.
@@ -1953,7 +1986,7 @@ function renderedComposer(): RenderedComposer {
     endAtRight: lastTool ? sendBox.left > lastTool.right && sendBox.right >= box.right - 1 : false,
     // Buttons beside the input, outside the row, the queue and the attachment chips.
     others: [...composer.querySelectorAll('button')].filter(
-      (b) => !b.closest('.button-row, .queue, .attachments, .suggest, .prompt-suggestions'),
+      (b) => !b.closest('.button-row, .queue, .attachments, .suggest'),
     ).length,
   };
 }
@@ -2128,9 +2161,7 @@ function reportRendered(): void {
     composerVisible: !composer.hidden,
     composerEnabled: !input.disabled,
     queued: view.composer.queued.map((q) => q.text),
-    promptSuggestions: promptChips.hidden
-      ? []
-      : [...promptChips.querySelectorAll('.prompt-suggestion-text')].map((el) => el.textContent),
+    promptSuggestion: promptSuggestionText,
     banner: banner.hidden ? '' : banner.textContent,
     // Full label and value, as the Sessions panel shows them (the row shows the short label).
     settings: [...header.querySelectorAll<HTMLElement>('.setting')].map(
@@ -2147,6 +2178,7 @@ function reportRendered(): void {
     suggestions: renderedSuggestions(),
     input: input.value,
     inputFocused: document.activeElement === input,
+    inputCaret: input.selectionStart,
     inputHint: ghost.hidden ? '' : (ghost.lastElementChild?.textContent ?? ''),
     attachments: attachments.map((a) => a.label),
     composerNotice: notice.hidden ? '' : notice.textContent,
@@ -2270,7 +2302,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       input.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: msg.key,
+          ...(msg.code ? { code: msg.code } : {}),
           shiftKey: msg.shift === true,
+          altKey: msg.alt === true,
           // The platform's modifier only, as a real keyboard sends it (#145: Shift+Cmd/Ctrl+V tells them apart).
           metaKey: msg.mod === true && MAC,
           ctrlKey: msg.mod === true && !MAC,
