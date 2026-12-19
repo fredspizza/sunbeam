@@ -44,6 +44,7 @@ import {
   type RenderedComposer,
   type RenderedFileCard,
   type RenderedHeaderToggle,
+  type RenderedUsage,
   type RenderedTooltip,
   type RenderedComposerButton,
   type RenderedItem,
@@ -1999,6 +2000,20 @@ function renderedComposer(): RenderedComposer {
   };
 }
 
+/** Test mode: the header's context usage bar as drawn. */
+function renderedUsage(): RenderedUsage | undefined {
+  const bar = headerUsage.querySelector<HTMLElement>('.usage-bar');
+  const fill = bar?.querySelector<HTMLElement>('.usage-fill');
+  if (headerUsage.hidden || !bar || !fill) return undefined;
+  const trackWidth = bar.getBoundingClientRect().width;
+  return {
+    text: headerUsage.textContent,
+    fillPercent: trackWidth > 0 ? (fill.getBoundingClientRect().width / trackWidth) * 100 : 0,
+    trackColor: getComputedStyle(bar).backgroundColor,
+    fillColor: getComputedStyle(fill).backgroundColor,
+  };
+}
+
 /** Test mode: a header toggle (#81, #120). */
 function renderedToggle(action: string): RenderedHeaderToggle | undefined {
   const b = header.querySelector<HTMLElement>(`[data-action="${action}"]`);
@@ -2188,6 +2203,7 @@ function reportRendered(): void {
     settings: [...header.querySelectorAll<HTMLElement>('.setting')].map(
       (el) => `${el.dataset['setting'] ?? ''}: ${el.dataset['value'] ?? ''}`,
     ),
+    usage: renderedUsage(),
     theme: renderedTheme(),
     toolGroups: renderedToolGroups(),
     toolToggle: renderedToggle('toggle-tool-calls'),

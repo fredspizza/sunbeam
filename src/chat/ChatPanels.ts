@@ -75,6 +75,7 @@ import {
   type RenderedSuggestions,
   type RenderedTheme,
   type RenderedToolGroup,
+  type RenderedUsage,
   type RenderedButton,
   type TestFile,
   type RenderedHeaderToggle,
@@ -308,6 +309,8 @@ export interface RenderedChat {
   attachments: string[];
   /** The notice under the composer (#59; empty when none). */
   composerNotice?: string | undefined;
+  /** The header's context usage bar; undefined when hidden. */
+  usage?: RenderedUsage | undefined;
   /** Inline images and placeholders (#59). */
   images?: RenderedImages | undefined;
   /** File cards (#187), in transcript order. */

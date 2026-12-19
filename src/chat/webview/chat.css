@@ -135,13 +135,14 @@ code {
   gap: 6px;
 }
 
+/* A neutral track like the Quota panel's: an opacity on the track would fade the same-colored fill with it, so the
+   bar looked the same at every usage. */
 .usage-bar {
   display: inline-block;
   width: 80px;
   height: 4px;
   border-radius: 2px;
-  background: var(--vscode-progressBar-background);
-  opacity: 0.35;
+  background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
   overflow: hidden;
   position: relative;
 }

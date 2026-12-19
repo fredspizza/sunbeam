@@ -9,6 +9,7 @@ import {
   type RenderedSuggestions,
   type RenderedTheme,
   type RenderedToolGroup,
+  type RenderedUsage,
   type RenderedButton,
   type FileCardAction,
   type RenderedHeaderToggle,
@@ -226,6 +227,11 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
             banner: String(m['banner']),
             scroll: parseScroll(m['scroll']),
             settings: Array.isArray(m['settings']) ? m['settings'].map(String) : [],
+            // Test mode only, recorded as is (like `items`).
+            usage:
+              typeof m['usage'] === 'object' && m['usage'] !== null
+                ? (m['usage'] as RenderedUsage)
+                : undefined,
             theme: parseTheme(m['theme']),
             toolGroups: Array.isArray(m['toolGroups'])
               ? (m['toolGroups'] as RenderedToolGroup[])
