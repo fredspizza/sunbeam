@@ -654,6 +654,16 @@ export interface RenderedComposer {
 }
 
 /** A header toggle: tool calls (#81), walkthroughs (#120) (integration tests). */
+/** The header's context usage bar as drawn (integration tests). */
+export interface RenderedUsage {
+  text: string;
+  /** The fill's drawn width, as a percentage of the track's. */
+  fillPercent: number;
+  /** Computed background colors: the fill must differ from the track to be seen. */
+  trackColor: string;
+  fillColor: string;
+}
+
 export interface RenderedHeaderToggle {
   pressed: boolean;
   title: string;
@@ -908,6 +918,8 @@ export type WebviewMessage =
       scroll: RenderedScroll;
       /** Header settings as `Label: value` (#37). */
       settings: string[];
+      /** The header's context usage bar; undefined when hidden. */
+      usage?: RenderedUsage | undefined;
       theme: RenderedTheme;
       toolGroups: RenderedToolGroup[];
       toolToggle?: RenderedHeaderToggle | undefined;

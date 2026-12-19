@@ -80,6 +80,14 @@
       },
       {
         "update": {
+          "sessionUpdate": "usage_update",
+          "used": 50000,
+          "size": 200000,
+          "cost": { "amount": 0.05, "currency": "USD" }
+        }
+      },
+      {
+        "update": {
           "sessionUpdate": "agent_message_chunk",
           "messageId": "m1",
           "content": { "type": "text", "text": "Switched." }

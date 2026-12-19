@@ -95,6 +95,15 @@ suite('Chat header settings (integration)', function () {
     await both(['Model: Sonnet', 'Thought Level: Low', 'Mode: Plan'], 'config_option_update');
   });
 
+  test("the header's context bar shows the usage the agent reported", async () => {
+    // The turn above reported 50k of 200k.
+    await waitFor(() => rendered()?.usage?.text.startsWith('50k / 200k') === true, 10_000, 'usage');
+    const usage = rendered()!.usage!;
+    assert.ok(Math.abs(usage.fillPercent - 25) < 2, `fill at 25%, got ${usage.fillPercent}`);
+    // The fill was once the track's color under the track's opacity, so the bar looked the same at every usage.
+    assert.notEqual(usage.fillColor, usage.trackColor, 'the fill stands out from the track');
+  });
+
   test('read-only while disconnected', async () => {
     await api.sessions.close(sessionId);
     await waitFor(() => rendered()?.composerEnabled === false, 10_000, 'disconnected');
