@@ -39,7 +39,11 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   - Agent message (markdown → sanitized HTML, code blocks with copy button; #69: fenced code with a
     known language tag is syntax-highlighted, LaTeX renders as MathML, Mermaid fences render as diagrams, each
     with the source on copy);
-    thought (collapsed "Thinking…" block).
+    thought (collapsed block, like Claude.ai's; #293): while the agent thinks (the thought is the latest item of a
+    running turn) its line shows the latest finished sentence so far (markdown dropped, one line; "Thinking…" before
+    any text), and the lightbulb rotates around its vertical axis (not with reduced motion). Once done the line
+    reads `Thought for 12s` (`1m 5s`; from its first to its latest chunk), or `Thought` when the timing is not known
+    (replayed history). The bulb uses the theme's `editorLightBulb.foreground` (yellow). Click to expand the text.
   - Tool call card: kind icon, title, status (pending/in progress/completed/failed/cancelled),
     collapsible body, **collapsed by default** (#30), with content blocks: text/markdown, **diff**
     (compact inline unified diff + "Open diff" link), **terminal output** (monospace, ANSI colors,

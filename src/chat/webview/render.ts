@@ -413,6 +413,19 @@ function collapsible(
   return details;
 }
 
+/** One turn of the thinking bulb (#293); the same in `chat.css`. */
+const THOUGHT_SPIN_MS = 1600;
+
+/**
+ * #293: the yellow bulb, rotating while the agent thinks. Every chunk rebuilds the item, so the animation is
+ * phased to the page's clock: a new bulb carries on where the one it replaces was, rather than starting over.
+ */
+function thoughtBulb(spinning: boolean): HTMLElement {
+  const bulb = icon('lightbulb', spinning ? 'thought-bulb thinking' : 'thought-bulb');
+  if (spinning) bulb.style.animationDelay = `-${Math.round(performance.now() % THOUGHT_SPIN_MS)}ms`;
+  return bulb;
+}
+
 function md(ctx: RenderContext, text: string): HTMLElement {
   return renderMarkdown(text, (code) => {
     ctx.post({ type: 'copy', text: code });
@@ -1372,7 +1385,11 @@ export function renderItem(ctx: RenderContext, item: ChatItem): HTMLElement {
         ctx,
         `${item.id}/thought`,
         false,
-        [icon('lightbulb'), ' Thinking…'],
+        // #293: like Claude.ai: the latest sentence while thinking (the bulb rotates), then "Thought for 12s".
+        [
+          thoughtBulb(item.streaming),
+          h('span', { class: 'thought-label', title: item.label }, item.label),
+        ],
         [...textWithFiles(ctx, item.id, item.text, item.files), imageRow(ctx, item.images)].filter(
           (n): n is HTMLElement => n !== null,
         ),

@@ -113,6 +113,35 @@ suite('SessionStore', () => {
     assert.equal(s().promptSuggestions, undefined, 'not part of history');
   });
 
+  test('thought timing (#293): first and latest chunk of a live thought; none while replaying', () => {
+    const { store } = newStore();
+    store.addSession(record('root'), { connected: true });
+    const chunk = (text: string, messageId = 't1'): InternalEvent => ({
+      type: 'MessageChunk',
+      role: 'thought',
+      messageId,
+      text,
+    });
+    const item = (messageId: string) =>
+      store
+        .getSession('root')!
+        .transcript.find((t) => t.kind === 'message' && t.messageId === messageId);
+    store.apply('root', [chunk('a'), chunk('b'), chunk('c')]);
+    const live = item('t1');
+    assert.ok(live?.kind === 'message');
+    // The test clock ticks a second per read.
+    assert.equal(Date.parse(live.endedAt!) - Date.parse(live.startedAt!), 2000);
+    store.apply('root', [{ type: 'MessageChunk', role: 'agent', messageId: 'a1', text: 'x' }]);
+    const answer = item('a1');
+    assert.ok(answer?.kind === 'message');
+    assert.equal(answer.startedAt, undefined, 'only thoughts are timed');
+    store.beginReconnect('root', 'replay');
+    store.apply('root', [chunk('old', 't2')]);
+    const replayed = item('t2');
+    assert.ok(replayed?.kind === 'message');
+    assert.equal(replayed.startedAt, undefined, 'replayed: no timing');
+  });
+
   test('subagents: nesting, patch semantics, separate inheritance of roots', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true });

@@ -441,6 +441,27 @@ suite('chat view model', () => {
     );
   });
 
+  test('thoughts (#293): live while the latest drawn item of a running turn, then done', () => {
+    const { store, ctx } = setup();
+    const thought = () => {
+      const item = chatItems(ctx, store.get('s')!).find((i) => i.kind === 'thought');
+      return item?.kind === 'thought'
+        ? { label: item.label, streaming: item.streaming }
+        : undefined;
+    };
+    store.setPromptInFlight('s', true);
+    store.apply('s', [
+      { type: 'MessageChunk', role: 'thought', messageId: 't', text: 'First. Second' },
+    ]);
+    assert.deepEqual(thought(), { label: 'First.', streaming: true });
+    // An unrecognized update is drawn as nothing: the thought goes on (#293 review).
+    store.apply('s', [{ type: 'Unknown', variant: '_vendor_update', raw: {} }]);
+    assert.equal(thought()?.streaming, true, 'not ended by an unknown update');
+    store.apply('s', [{ type: 'MessageChunk', role: 'agent', messageId: 'a', text: 'Answer' }]);
+    assert.equal(thought()?.streaming, false, 'ended by the answer');
+    assert.match(thought()?.label ?? '', /^Thought for \d+s$/);
+  });
+
   test('prompt suggestions (#88): idle and connected top-level sessions only', () => {
     const { store, ctx } = setup();
     const chips = (id = 's') => chatView(ctx, store.get(id)!).composer.promptSuggestions;

@@ -492,6 +492,46 @@ code {
   font-style: italic;
 }
 
+/* #293: one line, the latest sentence while thinking; the summary row does not wrap for it. */
+.thought > summary {
+  flex-wrap: nowrap;
+}
+
+.thought-label {
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* #293: the editor's own lightbulb color (yellow by default, follows the theme). */
+.thought-bulb {
+  display: inline-block;
+  flex: none;
+  color: var(--vscode-editorLightBulb-foreground, #ddb100);
+}
+
+/* #293: turns around its vertical axis, like a coin, while the agent thinks. */
+.thought-bulb.thinking {
+  animation: thought-spin 1.6s linear infinite;
+}
+
+@keyframes thought-spin {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thought-bulb.thinking {
+    animation: none;
+  }
+}
+
 .tool-title {
   font-weight: 600;
   white-space: pre-wrap;
@@ -1196,6 +1236,19 @@ summary:focus-visible {
   white-space: pre;
   pointer-events: none;
   color: var(--vscode-input-placeholderForeground, var(--vscode-descriptionForeground));
+}
+
+.input-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .ghost-typed {
