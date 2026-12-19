@@ -350,6 +350,10 @@ export type ChatItem = { id: string } &
     | {
         kind: 'thought';
         text: string;
+        /** #293: the collapsed line: the latest sentence while thinking, then `Thought for 12s` (or `Thought`). */
+        label: string;
+        /** #293: the turn's latest item while the turn runs: the lightbulb rotates. */
+        streaming: boolean;
         images?: ImageView[] | undefined;
         files?: MessageFile[] | undefined;
       }
@@ -518,6 +522,11 @@ export interface RenderedItem {
    * setting (#231). Walkthroughs and plans: hidden by their setting (#120, #122).
    */
   hidden?: boolean | undefined;
+  /**
+   * Thoughts (#293): the collapsed line, whether the bulb is set to rotate (reduced motion may still stop it), and
+   * the computed colors of the bulb and the line.
+   */
+  thought?: { label: string; spinning: boolean; bulbColor: string; labelColor: string } | undefined;
   /**
    * Review answers (#164): fix buttons on the cards, selection checkboxes, the selected finding indices, the
    * Fix All / Fix Selected label (absent without one), whether it waits for the host (absent when not) and how many

@@ -722,7 +722,12 @@ const input = h('textarea', {
 });
 /** The agent's argument hint, greyed out after `/<name> ` (#80); the typed text is invisible, for alignment. */
 const ghost = h('div', { class: 'input-ghost', 'aria-hidden': 'true', hidden: true });
-const inputWrap = h('div', { class: 'input-wrap' }, input, ghost);
+/**
+ * #291: measures the grey suggestion (the placeholder, which takes no height) as if typed: laid out like the input's
+ * text, never shown. Writing it into the input instead would reset the input's undo history.
+ */
+const measure = h('div', { class: 'input-measure', 'aria-hidden': 'true' });
+const inputWrap = h('div', { class: 'input-wrap' }, input, ghost, measure);
 // The button row under the input (#91): tools on the left, Send (or Stop) at the right end.
 const sendButton = h('button', { class: 'button primary send', 'data-action': 'send' });
 /** Sends the prompt into the running turn (#84), left of Send / Stop; shown while a turn runs and the agent can steer. */
@@ -1029,9 +1034,12 @@ function autosize(): void {
   let height = input.scrollHeight;
   // The grey suggestion (#291) is the placeholder, which takes no height of its own: measured as if typed.
   if (promptSuggestionText && input.value === '') {
-    input.value = promptSuggestionText;
-    height = input.scrollHeight;
-    input.value = '';
+    // A final line break still counts as a line, as in the input.
+    measure.textContent = promptSuggestionText.endsWith('\n')
+      ? `${promptSuggestionText}\u200b`
+      : promptSuggestionText;
+    height = Math.max(height, measure.scrollHeight);
+    measure.textContent = '';
   }
   input.style.height = `${Math.min(height, 240)}px`;
   saveDraft();
@@ -2111,6 +2119,18 @@ function previewContained(host: Element | null): boolean {
   );
 }
 
+/** Test mode (#293): a thought's collapsed line and bulb. */
+function renderedThought(el: HTMLElement): RenderedItem['thought'] {
+  const bulb = el.querySelector<HTMLElement>('.thought-bulb');
+  return {
+    label: el.querySelector('.thought-label')?.textContent ?? '',
+    // The class, not the computed animation: reduced motion turns that off (#293 review).
+    spinning: bulb?.classList.contains('thinking') ?? false,
+    bulbColor: bulb ? getComputedStyle(bulb).color : '',
+    labelColor: getComputedStyle(el.querySelector('.thought-label') ?? el).color,
+  };
+}
+
 /** Test mode: tell the host what is on screen. */
 function reportRendered(): void {
   if (!view?.testMode) return;
@@ -2147,6 +2167,7 @@ function reportRendered(): void {
               cardStyle: cardStyle(el),
               permissionFit: el.dataset['kind'] === 'permission' ? permissionFit(el) : undefined,
               findings: renderedFindings(el),
+              thought: el.dataset['kind'] === 'thought' ? renderedThought(el) : undefined,
               hidden:
                 el.dataset['kind'] === 'tool' || el.dataset['kind'] === 'permission'
                   ? el.classList.contains('tool-hidden')

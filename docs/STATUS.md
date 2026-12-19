@@ -67,6 +67,18 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-19 — Thinking blocks like Claude.ai's (chat spec §2; #293)
+
+- User decisions on #293 (2026-12-19): while thinking, the collapsed line shows the latest sentence; once done,
+  `Thought for 12s` (`Thought` without timing); a yellow bulb in the theme's `editorLightBulb.foreground`, rotating
+  only while thinking.
+- Implementation choices: ACP sends only the thought text (no summaries), so the live line is the last *finished*
+  sentence (the one being written would change with every token); `src/chat/thinking.ts`. The duration runs from the
+  thought's first to its latest chunk (`startedAt` / `endedAt` on the transcript item, not set while history
+  replays). The rotation is phased to the page clock (negative `animation-delay`) because every chunk rebuilds the
+  item, which would otherwise restart it. "While thinking" means the latest item the chat draws: an unrecognized
+  update (`unknown` item) mid-thought does not end it (review).
+
 ### 2026-12-19 — Prompt suggestions as grey text in the composer (overview §3.3, §6.3; chat spec §2; #291)
 
 - User decisions on #291 (2026-12-19): the chips above the composer are gone; the agent's suggestion shows as grey
@@ -74,8 +86,9 @@ above are deliberate policy, not suppressions.
   replaces it, Enter on the empty input sends nothing. Several: the first shows and a key cycles them. It comes back
   when the input is emptied while still current. Long ones wrap and the input grows.
 - Implementation choices: the grey text is the textarea's own placeholder (native wrapping, caret and screen-reader
-  reading); `autosize` measures it as if typed, because a placeholder takes no height. The cycle keys are Alt+] /
-  Alt+[ (VS Code's own inline-suggestion keys), matched by `KeyboardEvent.code` since Option changes the character on
+  reading); `autosize` measures it as if typed, because a placeholder takes no height, in a hidden mirror element
+  (#293 review: writing it into the textarea reset its undo history). The cycle keys are Alt+] / Alt+[ (VS Code's
+  own inline-suggestion keys), matched by `KeyboardEvent.code` since Option changes the character on
   macOS. The test state reports `promptSuggestion` (the grey text) instead of the chip list, and `inputCaret`.
 
 ### 2026-12-17 — Session Info "Last turn" row (overview §6.2; #114)

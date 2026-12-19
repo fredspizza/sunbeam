@@ -56,6 +56,7 @@ import { type ImageRegistry } from './imageRegistry';
 import { unifiedDiff } from './lineDiff';
 import { commandSegments, shellCommand, shellDescription, shellTitle } from './shellCommand';
 import { isReviewPrompt } from './reviewCommands';
+import { thoughtLabel } from './thinking';
 import { findingFingerprint, parseReview, type ReviewFinding } from './reviewFindings';
 import {
   type ChatItem,
@@ -937,6 +938,9 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
     if (t.kind === 'subagent') childIds.add(t.childId);
     else if (t.kind === 'turnEnd') for (const c of t.summary?.subagents ?? []) childIds.add(c);
   }
+  // #293: a thought is still being written while it is the latest item of a running turn that the chat draws: an
+  // unrecognized update arriving mid-thought (an `unknown` item, drawn as nothing) does not end it.
+  const latest = turnActive(node) ? transcript.findLast((t) => t.kind !== 'unknown') : undefined;
   for (const t of transcript) {
     const id = idOf(t);
     switch (t.kind) {
@@ -971,6 +975,8 @@ export function chatItems(ctx: ChatContext, node: SessionNode): ChatItem[] {
             id,
             kind: 'thought',
             text: t.text,
+            label: thoughtLabel(t.text, t === latest, t.startedAt, t.endedAt),
+            streaming: t === latest,
             ...(images ? { images } : {}),
             ...(files ? { files } : {}),
           });

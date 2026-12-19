@@ -496,6 +496,9 @@ export type TranscriptItem =
        * it collapsed under this name. Not known for a message the agent replays.
        */
       title?: string | undefined;
+      /** #293: a live thought's first and latest chunk (ISO), for "Thought for 12s"; replayed ones have none. */
+      startedAt?: string | undefined;
+      endedAt?: string | undefined;
     }
   | { kind: 'toolCall'; toolCallId: string }
   | { kind: 'plan'; planId: string; removed?: boolean | undefined }

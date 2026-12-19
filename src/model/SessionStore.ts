@@ -871,6 +871,7 @@ export class SessionStore {
               ...shiftFileOffsets(e.attachments, target.text.length),
             ];
           target.text += e.text;
+          this.timeThought(id, target);
           this.checkProvisionalTitle(id, target);
         } else {
           const item: MessageItem = {
@@ -881,6 +882,7 @@ export class SessionStore {
             ...(e.attachments ? { attachments: e.attachments } : {}),
             ...(this.takeSteered(id, e.role, e.messageId) ? { steered: true } : {}),
           };
+          this.timeThought(id, item);
           this.nameNewMessage(id, item, false);
           this.pushTranscript(node, item);
         }
@@ -894,6 +896,7 @@ export class SessionStore {
           target.text = e.text;
           target.attachments = e.attachments;
           if (steered) target.steered = true;
+          this.timeThought(id, target);
           if (e.title) target.title = e.title;
           else this.checkProvisionalTitle(id, target);
         } else {
@@ -906,6 +909,7 @@ export class SessionStore {
             ...(steered ? { steered: true } : {}),
             ...(e.title ? { title: e.title } : {}),
           };
+          this.timeThought(id, item);
           if (!e.title) this.nameNewMessage(id, item, true);
           this.pushTranscript(node, item);
         }
@@ -1431,6 +1435,14 @@ export class SessionStore {
       this.trackers.set(id, t);
     }
     return t;
+  }
+
+  /** #293: a live thought's timing, for "Thought for 12s": not while history replays (its chunks come at once). */
+  private timeThought(id: string, item: MessageItem): void {
+    if (item.role !== 'thought' || this.isReplayingTree(id)) return;
+    const at = this.now().toISOString();
+    item.startedAt ??= at;
+    item.endedAt = at;
   }
 
   private findMessage(
