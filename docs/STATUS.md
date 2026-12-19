@@ -67,6 +67,17 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-19 — Prompt suggestions as grey text in the composer (overview §3.3, §6.3; chat spec §2; #291)
+
+- User decisions on #291 (2026-12-19): the chips above the composer are gone; the agent's suggestion shows as grey
+  text in the empty input with the caret at the start. Tab takes it (caret at the end, not sent), any other input
+  replaces it, Enter on the empty input sends nothing. Several: the first shows and a key cycles them. It comes back
+  when the input is emptied while still current. Long ones wrap and the input grows.
+- Implementation choices: the grey text is the textarea's own placeholder (native wrapping, caret and screen-reader
+  reading); `autosize` measures it as if typed, because a placeholder takes no height. The cycle keys are Alt+] /
+  Alt+[ (VS Code's own inline-suggestion keys), matched by `KeyboardEvent.code` since Option changes the character on
+  macOS. The test state reports `promptSuggestion` (the grey text) instead of the chip list, and `inputCaret`.
+
 ### 2026-12-17 — Session Info "Last turn" row (overview §6.2; #114)
 
 - User decisions on #114 (2026-12-17): the row is the last row under Environment, after Context. It summarizes the

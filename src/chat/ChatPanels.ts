@@ -275,8 +275,8 @@ export interface RenderedChat {
   composerEnabled: boolean;
   /** Text of the queued prompts, oldest first. */
   queued: string[];
-  /** #88: the prompt suggestion chips on screen. */
-  promptSuggestions: string[];
+  /** #291: the agent's suggestion shown as grey text in the empty input; '' when none. */
+  promptSuggestion: string;
   banner: string;
   scroll: RenderedScroll;
   /** Header settings as `Label: value` (#37). */
@@ -301,6 +301,8 @@ export interface RenderedChat {
   input: string;
   /** The composer's input has the focus (#128). */
   inputFocused: boolean;
+  /** The caret's offset in the input (#291). */
+  inputCaret: number;
   inputHint: string;
   /** Attachment chip labels (#62). */
   attachments: string[];
@@ -442,6 +444,8 @@ class ChatPanel implements vscode.Disposable {
           key: string;
           shift?: boolean | undefined;
           mod?: boolean | undefined;
+          alt?: boolean | undefined;
+          code?: string | undefined;
         }
       | { type: 'testHover'; selector: string }
       | { type: 'testWidth'; width?: number | undefined }
@@ -1712,10 +1716,19 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
   }
 
   /** Test mode (#80): press a key in the composer, move the mouse over an element, narrow the composer. */
-  testKey(sessionId: string, key: string, options: { shift?: boolean; mod?: boolean } = {}): void {
-    this.panels
-      .get(sessionId)
-      ?.sendTest({ type: 'testKey', key, shift: options.shift, mod: options.mod });
+  testKey(
+    sessionId: string,
+    key: string,
+    options: { shift?: boolean; mod?: boolean; alt?: boolean; code?: string } = {},
+  ): void {
+    this.panels.get(sessionId)?.sendTest({
+      type: 'testKey',
+      key,
+      shift: options.shift,
+      mod: options.mod,
+      alt: options.alt,
+      code: options.code,
+    });
   }
 
   testHover(sessionId: string, selector: string): void {

@@ -221,9 +221,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
             composerVisible: m['composerVisible'] === true,
             composerEnabled: m['composerEnabled'] === true,
             queued: Array.isArray(m['queued']) ? m['queued'].map(String) : [],
-            promptSuggestions: Array.isArray(m['promptSuggestions'])
-              ? m['promptSuggestions'].map(String)
-              : [],
+            promptSuggestion:
+              typeof m['promptSuggestion'] === 'string' ? m['promptSuggestion'] : '',
             banner: String(m['banner']),
             scroll: parseScroll(m['scroll']),
             settings: Array.isArray(m['settings']) ? m['settings'].map(String) : [],
@@ -245,6 +244,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
             suggestions: parseSuggestions(m['suggestions']),
             input: typeof m['input'] === 'string' ? m['input'] : '',
             inputFocused: m['inputFocused'] === true,
+            inputCaret: typeof m['inputCaret'] === 'number' ? m['inputCaret'] : 0,
             inputHint: typeof m['inputHint'] === 'string' ? m['inputHint'] : '',
             attachments: Array.isArray(m['attachments']) ? m['attachments'].filter(isString) : [],
             composerNotice: isString(m['composerNotice']) ? m['composerNotice'] : '',

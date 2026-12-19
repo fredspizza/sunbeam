@@ -77,7 +77,7 @@ to the transports the agent advertises (v1: stdio baseline, `mcpCapabilities.htt
 | `subagent_update` (`sessionId`, `title`, `description`, `cwd`, `additionalDirectories`, `state`, `capabilities.cancel`) | Subagents |
 | `session_message`, `session_message_chunk` | Parent↔child messages in transcript |
 | `compaction_update`, `notice` | Transcript notices |
-| `prompt_suggestions_update` (draft; `suggestions[].prompt` content blocks; replaces the list, `[]` withdraws) | Suggestion chips above the composer (#88) |
+| `prompt_suggestions_update` (draft; `suggestions[].prompt` content blocks; replaces the list, `[]` withdraws) | Grey text in the empty composer; Tab takes it (#88, #291) |
 | v2 only: `state_update` (`running` / `idle` / `requires_action`, stop reason, error) | Running state |
 
 PlanEntry: `content`, `priority` (`high|medium|low`), `status` (`pending|in_progress|completed`).
@@ -416,9 +416,12 @@ action.
 - Header: Model, Thought Level, Mode and Speed (#88) as buttons that open the same QuickPick as the Sessions panel
   rows (#37); a boolean option (Claude Agent's Fast mode) flips with one click. Read-only for subagents and while
   disconnected.
-- Prompt suggestions (#88): the agent's `prompt_suggestions_update` list shows as chips above the input of an idle,
-  connected top-level session while the input is empty; a click fills the input (not sent). A new turn clears them;
-  replayed ones are ignored. `sunbeam.chat.promptSuggestions` (default on) hides them.
+- Prompt suggestions (#88, #291): the agent's `prompt_suggestions_update` list shows in the input of an idle,
+  connected top-level session while the input is empty: the first one as grey text (the placeholder), the caret at the
+  start. Tab takes it (the text fills the input, the caret at its end; not sent); any other input replaces it, and
+  Enter on the empty input sends nothing. Alt+] / Alt+[ show the next / previous one. It shows again when the input
+  is emptied, until a prompt is sent or the agent sends a new list. Long ones wrap; the input grows to fit. A new turn
+  clears them; replayed ones are ignored. `sunbeam.chat.promptSuggestions` (default on) hides them.
 - Top-level sessions: prompt box (multi-line, Enter to send, Shift+Enter newline), slash-command
   completion from `available_commands_update` (matches anywhere in the name, a details pane beside the list, and
   the values of settings commands; #80), Cancel button while running, inline permission
