@@ -2,15 +2,31 @@
   "name": "sunbeam",
   "displayName": "Sunbeam",
   "description": "Supervise multiple AI coding sessions in VS Code through the Agent Client Protocol.",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "publisher": "soliscode",
   "icon": "media/icon.png",
   "license": "MIT",
   "private": true,
+  "homepage": "https://soliscode.com/sunbeam",
+  "bugs": {
+    "url": "https://github.com/soliscode/sunbeam/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/soliscode/sunbeam.git"
   },
+  "keywords": [
+    "acp",
+    "agent client protocol",
+    "ai",
+    "agents",
+    "coding agent",
+    "claude",
+    "codex",
+    "antigravity",
+    "git",
+    "worktree"
+  ],
   "engines": {
     "vscode": "^1.106.0"
   },
