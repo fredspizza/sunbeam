@@ -862,7 +862,7 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
-## #297 — Release 1.0.0 on the VS Code Marketplace 🚧
+## #297 — Release 1.0.0 on the VS Code Marketplace ✅
 
 Branch: `release-1.0.0`. Decisions (user, recorded in #297): the 1.0.0 VSIX is uploaded by hand on the Marketplace
 manage page (publisher `soliscode`, created 2026-12-20), as a normal release, not a pre-release; Open VSX is
@@ -881,15 +881,18 @@ are retired on 2027-01-27, so later releases publish from GitHub Actions with `v
 - **Checks**: `npm run check:full` passes (including `package:smoke`, which installs the VSIX into a clean VS Code);
   the VSIX also installs as `soliscode.sunbeam@1.0.0` into a throwaway profile of VS Code 1.151.1. `vsce package`
   prints no warnings.
-- **After merge**: build the VSIX from `main` (`npm run package`), upload it on marketplace.visualstudio.com/manage,
-  tag `v1.0.0` and create a GitHub release with the VSIX, check the listing and `code --install-extension
-  soliscode.sunbeam`, then deploy the website (#289).
+- **Published 2026-12-20**: merged in #300 (197f343). The VSIX built from `main` (SHA-256 `c3b4ba55…bbb3`) was
+  uploaded by hand on the manage page and passed Marketplace verification. The gallery API lists `soliscode.sunbeam`
+  1.0.0 under publisher SolisCode, and `code --install-extension soliscode.sunbeam` installs v1.0.0 into a clean
+  profile. Tag `v1.0.0` (annotated, on 197f343) and the GitHub release "Sunbeam 1.0.0" carry the same VSIX, with the
+  changelog entry as notes. Release steps for the next version: #298 (GitHub Actions, `--oidc`), #299 (Open VSX).
 
-## #289 — Project website at soliscode.com/sunbeam 🚧
+## #289 — Project website at soliscode.com/sunbeam ✅
 
-Branch: `sunbeam-site`. Built and checked locally; **not deployed**. Decisions (user, recorded in #289): the primary
-button links to the Marketplace listing, so `npm run deploy` waits until `soliscode.sunbeam` is published (the
-listing 404s today); the quick start is `code --install-extension` plus first steps; the docs are several pages.
+Branch: `sunbeam-site`, merged in #290; deployed 2026-12-20 after the Marketplace listing went live (#297).
+Decisions (user, recorded in #289): the primary button links to the Marketplace listing, so `npm run deploy` waited
+until `soliscode.sunbeam` was published; the quick start is `code --install-extension` plus first steps; the docs are
+several pages.
 
 - **Site** (`site/`, standalone Astro 7.5.2 project with web kit v1.0.0 and wrangler 4.176, Node ≥ 22.23.4, the
   Astro minimum): landing page (hero with `media/icon.svg`, features, supported agents, quick start, requirements,
@@ -915,8 +918,11 @@ listing 404s today); the quick start is `code --install-extension` plus first st
   200 in `astro preview`; click-through in VS Code's browser in light and dark themes at 390 px and desktop
   widths (mobile menu, theme toggle, docs sidebar, tables scroll sideways on a phone), no console errors other than
   the expected 404 status on the 404 page. `npm run check` and `npm run package:check` pass.
-- **After merge**: once the Marketplace listing is live, run `npm run deploy` in `site/` and check `/sunbeam`,
-  `/sunbeam/`, a docs page, a missing page and that `https://soliscode.com/` is still the homepage.
+- **Deployed 2026-12-20** with `npm run deploy` in `site/` (Worker `soliscode-sunbeam`, version
+  `73bf8ab6-315a-4b95-a6fa-a4b64c214313`, routes `soliscode.com/sunbeam` and `soliscode.com/sunbeam/*`). Live checks:
+  `/sunbeam` → 307 `/sunbeam/`; `/sunbeam/` 200 "Sunbeam · SolisCode", with the install button linking to the live
+  listing; `/sunbeam/docs/harnesses/` 200; `/sunbeam/docs/nope` 404 "Page not found · Sunbeam · SolisCode";
+  `https://soliscode.com/` 200 "SolisCode" (still the homepage).
 
 ## #250 — Shell change snapshots: same-size rewrites ✅
 
