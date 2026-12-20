@@ -1,6 +1,11 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import ScreenshotPlaceholder from '../../../components/ScreenshotPlaceholder.astro';
+import ThemedScreenshot from '../../../components/ThemedScreenshot.astro';
+import sessionsPanelLight from '../../../assets/sessions-panel-light.png';
+import sessionsPanelDark from '../../../assets/sessions-panel-dark.png';
+import sessionInfoLight from '../../../assets/session-info-light.png';
+import sessionInfoDark from '../../../assets/session-info-dark.png';
 ---
 <DocsLayout
   title="Features"
@@ -19,14 +24,26 @@ import ScreenshotPlaceholder from '../../../components/ScreenshotPlaceholder.ast
     harness, model, mode and usage. Click a session to select it, double-click to open its chat. You can archive, group,
     filter and rename sessions.
   </p>
-  <ScreenshotPlaceholder shows="Sessions panel with groups and status icons." />
+  <ThemedScreenshot
+    light={sessionsPanelLight}
+    dark={sessionsPanelDark}
+    natural
+    framed
+    alt="The Sessions panel: sessions with their harness and model, one of them expanded to show three review delegates, and the Temporary group."
+  />
 
   <h2>Session Info panel</h2>
   <p>
     In the secondary side bar: the selected session's branch and base, plans, modified files and subagents. Click a
     file for its diff against the merge-base. You can drill into a subagent that works in its own worktree.
   </p>
-  <ScreenshotPlaceholder shows="Session Info panel with a plan and modified files." />
+  <ThemedScreenshot
+    light={sessionInfoLight}
+    dark={sessionInfoDark}
+    natural
+    framed
+    alt="The Session Info panel: environment (branch and base, folder, context and cost, last turn), settings, MCP servers, a completed plan and the files the agent modified."
+  />
 
   <h2>A chat tab per session</h2>
   <p>

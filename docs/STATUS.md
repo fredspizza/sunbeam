@@ -862,6 +862,24 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## Website: docs screenshots, light and dark
+
+Branch: `site-docs-screenshots`. Three more placeholders are filled with the user's light and dark captures, copied to
+`site/src/assets/`: the New Session form on Getting started (`new-session-*`), the Sessions panel (`sessions-panel-*`)
+and the Session Info panel (`session-info-*`) on Features. The Features GIF placeholder (prompting and a permission
+card) stays.
+
+- **`ThemedScreenshot`** gets two options for 2× panel crops: `natural` caps the figure at half the narrower image's
+  pixel width (srcset 1× and 2×), so a narrow panel is not blown up to the column width; `framed` adds a 1px border
+  and rounded corners, because these crops have opaque backgrounds. The landing page's hero is unchanged.
+- **Alt text** describes what the captures show, which differs a little from the old placeholder notes: the New Session
+  capture has Current branch selected, not a new worktree, and the Sessions panel capture shows delegates and the
+  Temporary group, not custom groups.
+- Each pair differs by a few pixels (12–24 px), so toggling the theme moves the content below by up to 25 px.
+- **Checked** with `astro preview` in VS Code's browser: each page shows the version for its theme and switches with
+  the toggle; the Sessions panel renders at 274 px, Session Info at 370 px, the New Session form up to 821 px.
+- Not deployed yet.
+
 ## Website: landing page screenshot, light and dark
 
 Branch: `site-hero-screenshot`. The landing page's overview placeholder ("The Sessions panel (left), a chat tab and the
@@ -875,7 +893,9 @@ window shadow), copied to `site/src/assets/sunbeam-screenshot-{light,dark}.png`.
   browser, lazy loading does not skip the hidden one.
 - **Checked** with `astro preview` in VS Code's browser: dark theme shows the dark capture, light the light one, and
   toggling switches it. The site is excluded from the VSIX (`site/**` in `.vscodeignore`).
-- Not deployed yet.
+- **Deployed 2026-12-20** after merging #305: `npm run deploy` in `site/` (Worker `soliscode-sunbeam`, version
+  `82d59704-a4d1-47a2-849e-99e1f38bcde8`). Live checks: `/sunbeam` → 307, `/sunbeam/` 200 with both images in the
+  page, the dark WebP served (200, `image/webp`), docs 200, a missing page 404, `soliscode.com/` 200.
 
 ## #302 — Archiving a session while it reconnects ✅
 

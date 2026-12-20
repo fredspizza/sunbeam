@@ -54,6 +54,10 @@ matching the page's theme and switches with the theme toggle. Both versions shou
 page's overview uses it with `src/assets/sunbeam-screenshot-light.png` and `sunbeam-screenshot-dark.png` (2× window
 captures; Astro builds WebP sizes from them).
 
+For a 2× crop of one panel or form, add `natural` (shown at most at its real size, half its pixel width, instead of
+filling the column) and `framed` (a thin border, for crops with an opaque background). Getting started uses
+`new-session-*.png`; Features uses `sessions-panel-*.png` and `session-info-*.png`.
+
 ## How deploying works
 
 `npm run deploy` builds the site and runs `wrangler deploy`, which uploads `dist/` as the static assets of the Worker
