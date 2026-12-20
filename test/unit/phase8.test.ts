@@ -998,4 +998,112 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
       'each session waits once (skipReadyWait prevents a second wait inside connect)',
     );
   });
+
+  test('archived while it waits for a launch slot: nothing is launched, the session stays closed (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const scenarios: VariantScenarios = {
+      'reg-slow': { local: 'reconnect-resume', registry: 'reconnect-resume' },
+    };
+    const before = open(kv, 3, undefined, scenarios);
+    const s = await before.service.startSession('reg-slow', dir);
+    await before.service.prompt(s.id, 'hello');
+    await closeWindow(before);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const after = open(kv, 3, undefined, scenarios, () => gate);
+    await after.service.restore();
+    const reconnect = after.service.reconnect(s.id);
+    await waitFor(
+      () => after.store.getSession(s.id)?.issue?.kind === 'reconnecting',
+      5000,
+      'reconnecting',
+    );
+    await after.service.setArchived(s.id, true);
+    release();
+    assert.equal(await reconnect, 'archived');
+    assert.equal(after.launches, 0, 'no agent launched');
+    const node = after.store.getSession(s.id)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, false);
+    assert.equal(node.issue, undefined, 'no "Reconnecting…" left behind');
+  });
+
+  test('archived during session/load: the agent stops, the replayed history stays, no startup runs (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-load-slow', dir);
+    await before.service.prompt(s.id, 'hello');
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    const reconnect = after.service.reconnect(s.id);
+    // The load is answered after the agent's replay delay; archive while it waits.
+    await waitFor(() => after.store.isReplaying(s.id), 5000, 'loading');
+    await after.service.setArchived(s.id, true);
+    assert.equal(await reconnect, 'archived');
+    const node = after.store.getSession(s.id)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, false, 'not left running out of sight');
+    assert.equal(node.issue, undefined);
+    assert.equal(after.connections.length, 1);
+    assert.equal(after.connections[0]!.isConnected, false, 'agent process stopped');
+    assert.deepEqual(
+      texts(after.store, s.id).filter((t) => !t.startsWith('—')),
+      ['user:earlier prompt', 'agent:earlier answer'],
+      'replayed history kept, nothing sent',
+    );
+    assert.equal(
+      texts(after.store, s.id).some((t) => t.includes('reconnected')),
+      false,
+      'no reconnected divider',
+    );
+  });
+
+  test('a session archived before its reconnect began is still reconnected on purpose (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-load', dir);
+    await before.service.prompt(s.id, 'hello');
+    await before.service.setArchived(s.id, true);
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(await after.service.reconnect(s.id), 'loaded');
+    const node = after.store.getSession(s.id)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, true);
+  });
+
+  test('a never-prompted session archived while started fresh ends archived and closed (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const empty = await before.service.startSession('reconnect-no-rollout', dir);
+    assert.equal(empty.record.neverPrompted, true);
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    const replaced: { oldId: string; newId: string }[] = [];
+    after.service.onDidReplaceSession((e) => replaced.push(e));
+    // The user archives it while the new session in its place is being created.
+    const internals = after.service as unknown as {
+      createSession: (...args: unknown[]) => Promise<SessionLive>;
+    };
+    const create = internals.createSession.bind(after.service);
+    internals.createSession = async (...args: unknown[]) => {
+      await after.service.setArchived(empty.id, true);
+      return create(...args);
+    };
+    assert.equal(await after.service.reconnect(empty.id), 'startedFresh');
+    assert.equal(replaced.length, 1);
+    const fresh = after.store.getSession(replaced[0]!.newId)!;
+    assert.equal(fresh.record.archived, true, 'the archive carried over');
+    assert.equal(fresh.connected, false, 'closed, not left running out of sight');
+    assert.equal(after.connections.at(-1)!.isConnected, false, 'agent process stopped');
+  });
 });

@@ -425,7 +425,10 @@ export class DelegateSessions {
         this.turns.set(fresh, turn);
         turn.delegateId = id = fresh;
         startup = true;
-      } else if (!RESUMED.includes(outcome))
+      } else if (outcome === 'archived')
+        // #302: archived while it reconnected; the reconnect was abandoned, so nothing runs.
+        return this.finish(turn, result({ state: 'cancelled' }));
+      else if (!RESUMED.includes(outcome))
         return result({
           state: 'failed',
           error: `The delegate could not be resumed (${outcome}).`,
