@@ -862,6 +862,55 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #302 — Archiving a session while it reconnects ✅
+
+Branch: `fix-302-archive-during-reconnect`. Bug: `setArchived` closes only a connected session, so a session archived
+while it reconnected was only marked archived. The reconnect then finished, marked it connected and ran its startup
+commands. The result was an archived session hidden from the Sessions panel with its agent still running. Decisions
+(user, recorded on #302): abort the reconnect instead of waiting and closing; cover the start-fresh path (#152) too;
+keep archiving a reconnecting session without the "still working" confirmation.
+
+- **SessionService**: each reconnect in flight has an attempt record (`attempts`). Archiving the session (the
+  record's `archived` going from false to true, seen by the store's record listener) abandons the attempt. A session
+  already archived when its reconnect began is reconnected on purpose (the chat's Reconnect on an archived session),
+  until it is unarchived and archived again. `doReconnect` checks before launching (after the registry wait and the
+  launch slot), after the agent starts and after `session/load`/`session/resume`. An abandoned attempt shuts the new
+  connection down, clears the "Reconnecting…" issue and returns the new outcome `archived`. No startup commands run
+  and no "Reconnected" divider is added.
+- **Review fixes** (committee review of PR #304):
+  - An agent that is loading or resuming when the session is archived is shut down at once, so a load that never
+    answers can't keep the agent or a reconnect slot. The failed request then ends as `archived` and the cached chat
+    is shown again.
+  - Every failure path (outer catch, connect, load/resume, start fresh) returns `archived` for an abandoned attempt.
+    It no longer shows a failure, saves `reconnectFailed` or triggers the "could not be reconnected" warning.
+  - Callers share one promise per reconnect, which reconnects again after an abandoned attempt if the session was
+    unarchived meanwhile. A Reconnect asked for while the session is archived does not join the abandoned attempt:
+    it reconnects on purpose once that attempt ends.
+  - Import Sessions does not count `archived` as a failed import. A delegate whose turn was cancelled while it
+    reconnected ends as cancelled whatever the reconnect's outcome.
+  - Known limit: during start fresh (#152), `session/new` is not interrupted on archive. That keeps the decided
+    "replacement takes its place, archived and closed" behavior; an agent that never answers `session/new` stays
+    until the window closes.
+- **Start fresh** (#152): if the old session was archived while its replacement was created, the new session takes
+  its place archived. It is closed before the old cache is removed and before chat tabs follow it
+  (`onDidReplaceSession`), and no startup commands run. It keeps the `startedFresh` outcome, so delegate runners
+  still follow the replacement.
+- **Delegates**: the `archived` outcome ends a delegate's turn as cancelled, as before (#236).
+- **Tests**: unit tests in `test/unit/phase8.test.ts` run against the mock agent, with an optional
+  `rerunOnReconnect` startup command in the rig:
+  - archived while waiting for the registry: nothing launched
+  - archived while `session/load` hangs (new scenario `reconnect-load-hangs`): agent stopped at once, no failure
+    remembered, cached chat shown, no startup command
+  - archived then unarchived during a slow load (new scenario `reconnect-load-slow`): reconnects after all, and the
+    startup command is sent, as the control for the other checks
+  - archived before the reconnect began: still reconnected
+  - archived on purpose, unarchived and archived again: abandoned
+  - a Reconnect after archiving during the automatic one: reconnected on purpose, launched once
+  - a never-prompted session archived while started fresh: closed before the replace event, no startup command
+
+  The Import Sessions change has no automated test (it is covered only by the VS Code integration suite, which
+  doesn't archive during an import).
+
 ## #297 — Release 1.0.0 on the VS Code Marketplace ✅
 
 Branch: `release-1.0.0`. Decisions (user, recorded in #297): the 1.0.0 VSIX is uploaded by hand on the Marketplace

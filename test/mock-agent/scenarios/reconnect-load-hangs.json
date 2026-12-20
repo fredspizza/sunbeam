@@ -1,0 +1,48 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": {
+    "name": "mock-load-hangs",
+    "title": "Mock Load Hangs",
+    "version": "1.0.0"
+  },
+  "agentCapabilities": {
+    "loadSession": true,
+    "sessionCapabilities": {
+      "list": {},
+      "close": {}
+    }
+  },
+  "replayDelayMs": 600000,
+  "replay": {
+    "v1": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "earlier prompt"
+        }
+      },
+      {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "earlier answer"
+        }
+      }
+    ]
+  },
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "m-live",
+          "content": {
+            "type": "text",
+            "text": "live answer"
+          }
+        }
+      }
+    ]
+  }
+}
