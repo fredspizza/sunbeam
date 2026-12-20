@@ -247,7 +247,9 @@
           "kind": "message",
           "role": "thought",
           "messageId": "th-1",
-          "text": "planning"
+          "text": "planning",
+          "startedAt": "<time>",
+          "endedAt": "<time>"
         },
         {
           "kind": "toolCall",
