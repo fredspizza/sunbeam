@@ -862,6 +862,21 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## Website: landing page screenshot, light and dark
+
+Branch: `site-hero-screenshot`. The landing page's overview placeholder ("The Sessions panel (left), a chat tab and the
+Session Info panel (right)") is filled with the user's two window captures (3696×2242, transparent margins with the
+window shadow), copied to `site/src/assets/sunbeam-screenshot-{light,dark}.png`.
+
+- **`ThemedScreenshot`** (`site/src/components/`): renders both through Astro's `<Image>` (WebP, srcset 640–2560 px,
+  about 30–480 KB each instead of 1.7 MB) and shows the one matching `data-theme` on `<html>`, with the same CSS
+  approach as the web kit's logo. The theme toggle and the OS preference switch it at once. The hidden one is
+  `display: none`, so the accessibility tree has the image once. Both versions are downloaded: checked in the
+  browser, lazy loading does not skip the hidden one.
+- **Checked** with `astro preview` in VS Code's browser: dark theme shows the dark capture, light the light one, and
+  toggling switches it. The site is excluded from the VSIX (`site/**` in `.vscodeignore`).
+- Not deployed yet.
+
 ## #302 — Archiving a session while it reconnects ✅
 
 Branch: `fix-302-archive-during-reconnect`. Bug: `setArchived` closes only a connected session, so a session archived

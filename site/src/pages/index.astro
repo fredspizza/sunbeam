@@ -11,7 +11,9 @@ import Callout from '@soliscode/webkit/components/Callout.astro';
 import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
-import ScreenshotPlaceholder from '../components/ScreenshotPlaceholder.astro';
+import ThemedScreenshot from '../components/ThemedScreenshot.astro';
+import screenshotLight from '../assets/sunbeam-screenshot-light.png';
+import screenshotDark from '../assets/sunbeam-screenshot-dark.png';
 import { ACP, GITHUB, LICENSE, MARKETPLACE, PITCH, url } from '../data/links';
 // The extension's own Marketplace icon, imported so the site never drifts from it.
 import sunbeamIcon from '../../../media/icon.svg';
@@ -111,7 +113,11 @@ const install = 'code --install-extension soliscode.sunbeam';
       title="Supervision first."
       intro="Other ACP extensions start from the chat. This one starts from supervision: a dashboard of every session and its subagents, with what each is doing and what it changed. Every row links into VS Code's own views (Git graph, diff and multi-diff editors, Explorer, Source Control) instead of copying them."
     >
-      <ScreenshotPlaceholder shows="The Sessions panel (left), a chat tab and the Session Info panel (right)." />
+      <ThemedScreenshot
+        light={screenshotLight}
+        dark={screenshotDark}
+        alt="Sunbeam in VS Code: the Sessions panel lists sessions with their delegate reviewers and the quota, a session's chat shows review findings, and the Session Info panel shows the session's environment, settings, plan and modified files."
+      />
     </Section>
 
     <Section id="features" tone="surface" eyebrow="Features" title="What Sunbeam does" columns={3}>
