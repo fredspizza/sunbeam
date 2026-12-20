@@ -1,0 +1,40 @@
+---
+/**
+ * A screenshot with a light and a dark version: shows the one matching the page's theme (`data-theme` on <html>, set
+ * by the theme toggle or the OS preference), like the web kit's logo, so toggling switches it at once. Both versions
+ * are downloaded (lazily, once near the viewport); the srcset keeps each to the visitor's screen size. The hidden one
+ * is `display: none`, so screen readers read the alt text once.
+ */
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  /** Describes what the screenshot shows (both versions show the same). */
+  alt: string;
+  /** Rendered widths for the srcset; the source images are 2× screenshots. */
+  widths?: number[];
+  sizes?: string;
+}
+
+const {
+  light,
+  dark,
+  alt,
+  widths = [640, 960, 1280, 1920, 2560],
+  sizes = '(min-width: 1280px) 1200px, 100vw',
+} = Astro.props;
+---
+<figure class="themed-screenshot">
+  <Image class="themed-screenshot__img themed-screenshot__img--light" src={light} {alt} {widths} {sizes} />
+  <Image class="themed-screenshot__img themed-screenshot__img--dark" src={dark} {alt} {widths} {sizes} />
+</figure>
+
+<style>
+  .themed-screenshot { margin: 0; }
+  .themed-screenshot__img { display: block; width: 100%; height: auto; }
+  .themed-screenshot__img--dark { display: none; }
+  :global([data-theme='dark']) .themed-screenshot__img--light { display: none; }
+  :global([data-theme='dark']) .themed-screenshot__img--dark { display: block; }
+</style>

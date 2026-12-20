@@ -33,7 +33,7 @@ redirects, the 404 page), so it is the closest local check of the deployed site.
 - `src/pages/docs/`: the documentation pages; the list and order is `docsPages` in `src/data/links.ts`
 - `src/pages/404.astro`: the not-found page
 - `src/layouts/DocsLayout.astro`: header, docs sidebar (`DocsNav`) and footer around each docs page
-- `src/components/`: site header, footer and the screenshot placeholder
+- `src/components/`: site header, footer, the screenshot placeholder and `ThemedScreenshot`
 - `src/data/links.ts`: shared URLs, the one-line pitch and `url()`, which adds the `/sunbeam` base to internal links
 - `astro.config.mjs`: `site`, `base: '/sunbeam'` and `outDir: './dist/sunbeam'`
 - `wrangler.jsonc`: the Cloudflare Worker `soliscode-sunbeam` and its routes
@@ -48,6 +48,11 @@ update the matching page here.
 Each spot that needs a screenshot shows a dashed **Screenshot placeholder** box (`ScreenshotPlaceholder.astro`) that
 says what it should show. To fill one, put the image in `src/assets/`, import it in the page and replace the
 placeholder with an `<img>` (or Astro's `<Image>`).
+
+For a screenshot with a light and a dark version, use `ThemedScreenshot` (`light`, `dark`, `alt`): it shows the one
+matching the page's theme and switches with the theme toggle. Both versions should have the same size. The landing
+page's overview uses it with `src/assets/sunbeam-screenshot-light.png` and `sunbeam-screenshot-dark.png` (2× window
+captures; Astro builds WebP sizes from them).
 
 ## How deploying works
 
