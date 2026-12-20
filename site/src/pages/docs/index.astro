@@ -3,7 +3,9 @@ import CodeBlock from '@soliscode/webkit/components/CodeBlock.astro';
 import Callout from '@soliscode/webkit/components/Callout.astro';
 import TextLink from '@soliscode/webkit/components/TextLink.astro';
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import ScreenshotPlaceholder from '../../components/ScreenshotPlaceholder.astro';
+import ThemedScreenshot from '../../components/ThemedScreenshot.astro';
+import newSessionLight from '../../assets/new-session-light.png';
+import newSessionDark from '../../assets/new-session-dark.png';
 import { ACP, MARKETPLACE, url } from '../../data/links';
 ---
 <DocsLayout
@@ -48,7 +50,13 @@ import { ACP, MARKETPLACE, url } from '../../data/links';
       session shows a picker with the agent's login methods.
     </li>
   </ol>
-  <ScreenshotPlaceholder shows="The New Session form with a harness, a folder and a new git worktree selected." />
+  <ThemedScreenshot
+    light={newSessionLight}
+    dark={newSessionDark}
+    natural
+    framed
+    alt="The New Session form: harness, start options, model, effort, mode, fast mode, Ultracode, Remote Control, MCP servers, folder, isolation (current branch or a new worktree), title and an initial prompt."
+  />
 
   <h2>Find your way around</h2>
   <ul>
