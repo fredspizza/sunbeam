@@ -73,7 +73,10 @@ export async function importSessions(deps: ImportSessionsDeps): Promise<ImportRe
         outcome: await deps.sessions.importSession(harnessId, s),
       })),
   );
-  const failed = results.filter((r) => r.outcome !== 'resumed' && r.outcome !== 'loaded');
+  // #302: an import archived while it reconnected is closed on purpose, not a failure.
+  const failed = results.filter(
+    (r) => r.outcome !== 'resumed' && r.outcome !== 'loaded' && r.outcome !== 'archived',
+  );
   if (failed.length)
     void vscode.window.showWarningMessage(
       `${failed.length} of ${results.length} imported session(s) could not be reconnected; they are shown as disconnected.`,

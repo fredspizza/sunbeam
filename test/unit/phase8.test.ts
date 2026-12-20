@@ -450,6 +450,8 @@ function window(
   log?: { sinks: SessionLogSinks; level: TrafficLevel },
   variantScenarios: VariantScenarios = {},
   ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
+  /** Startup commands marked `rerunOnReconnect` (#302: none may run after an abandoned reconnect). */
+  rerun: string[] = [],
 ): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -472,6 +474,14 @@ function window(
     store,
     logger,
     reconnectConcurrency: () => concurrency,
+    ...(rerun.length
+      ? {
+          startOptions: () => ({
+            configOptions: [],
+            startupCommands: rerun.map((text) => ({ text, rerunOnReconnect: true })),
+          }),
+        }
+      : {}),
     records: new RecordPersistence(
       {
         get: (k) => kv.get(k),
@@ -564,8 +574,9 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     log?: { sinks: SessionLogSinks; level: TrafficLevel },
     variantScenarios?: VariantScenarios,
     ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
+    rerun?: string[],
   ) => {
-    const r = window(kv, cacheDir, concurrency, log, variantScenarios, ensureHarnessReady);
+    const r = window(kv, cacheDir, concurrency, log, variantScenarios, ensureHarnessReady, rerun);
     rigs.push(r);
     return r;
   };
@@ -1031,52 +1042,129 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.equal(node.issue, undefined, 'no "Reconnecting…" left behind');
   });
 
-  test('archived during session/load: the agent stops, the replayed history stays, no startup runs (#302)', async () => {
-    const kv = new Map<string, unknown>();
+  /** #302: a session that ran one prompt in an earlier window, restored into a new one. */
+  const restoredSession = async (
+    kv: Map<string, unknown>,
+    harnessId: string,
+    archived = false,
+  ): Promise<string> => {
     const before = open(kv);
-    const s = await before.service.startSession('reconnect-load-slow', dir);
+    const s = await before.service.startSession(harnessId, dir);
     await before.service.prompt(s.id, 'hello');
+    if (archived) await before.service.setArchived(s.id, true);
     await closeWindow(before);
+    return s.id;
+  };
 
-    const after = open(kv);
+  test('archived while session/load hangs: the agent stops at once, no failure, no startup runs (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const id = await restoredSession(kv, 'reconnect-load-hangs');
+    const after = open(kv, 3, undefined, undefined, undefined, ['/remote-control']);
     await after.service.restore();
-    const reconnect = after.service.reconnect(s.id);
-    // The load is answered after the agent's replay delay; archive while it waits.
-    await waitFor(() => after.store.isReplaying(s.id), 5000, 'loading');
-    await after.service.setArchived(s.id, true);
+    const reconnect = after.service.reconnect(id);
+    // The agent never answers the load (10 min replay delay): archiving must still stop it.
+    await waitFor(() => after.store.isReplaying(id), 5000, 'loading');
+    await after.service.setArchived(id, true);
     assert.equal(await reconnect, 'archived');
-    const node = after.store.getSession(s.id)!;
+    const node = after.store.getSession(id)!;
     assert.equal(node.record.archived, true);
     assert.equal(node.connected, false, 'not left running out of sight');
-    assert.equal(node.issue, undefined);
+    assert.equal(node.issue, undefined, 'no failure shown');
+    assert.equal(node.record.reconnectFailed, undefined, 'no failure remembered');
     assert.equal(after.connections.length, 1);
     assert.equal(after.connections[0]!.isConnected, false, 'agent process stopped');
-    assert.deepEqual(
-      texts(after.store, s.id).filter((t) => !t.startsWith('—')),
-      ['user:earlier prompt', 'agent:earlier answer'],
-      'replayed history kept, nothing sent',
-    );
+    const shown = texts(after.store, id);
+    assert.ok(shown.includes('user:hello'), 'the cached chat is shown again');
+    assert.equal(shown.includes('user:/remote-control'), false, 'no startup command sent');
     assert.equal(
-      texts(after.store, s.id).some((t) => t.includes('reconnected')),
+      shown.some((t) => t.includes('reconnected')),
       false,
       'no reconnected divider',
     );
   });
 
+  test('archived, then unarchived while it loads: it reconnects after all (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const id = await restoredSession(kv, 'reconnect-load-slow');
+    const after = open(kv, 3, undefined, undefined, undefined, ['/remote-control']);
+    await after.service.restore();
+    const reconnect = after.service.reconnect(id);
+    await waitFor(() => after.store.isReplaying(id), 5000, 'loading');
+    await after.service.setArchived(id, true);
+    await after.service.setArchived(id, false);
+    assert.equal(await reconnect, 'loaded');
+    const node = after.store.getSession(id)!;
+    assert.equal(node.record.archived, false);
+    assert.equal(node.connected, true);
+    // The control for the "no startup command sent" checks: a reconnect that goes through sends it.
+    await waitFor(
+      () => texts(after.store, id).includes('user:/remote-control'),
+      5000,
+      'startup command sent',
+    );
+  });
+
   test('a session archived before its reconnect began is still reconnected on purpose (#302)', async () => {
     const kv = new Map<string, unknown>();
-    const before = open(kv);
-    const s = await before.service.startSession('reconnect-load', dir);
-    await before.service.prompt(s.id, 'hello');
-    await before.service.setArchived(s.id, true);
-    await closeWindow(before);
-
+    const id = await restoredSession(kv, 'reconnect-load', true);
     const after = open(kv);
     await after.service.restore();
-    assert.equal(await after.service.reconnect(s.id), 'loaded');
-    const node = after.store.getSession(s.id)!;
+    assert.equal(await after.service.reconnect(id), 'loaded');
+    const node = after.store.getSession(id)!;
     assert.equal(node.record.archived, true);
     assert.equal(node.connected, true);
+  });
+
+  test('archived on purpose, unarchived and archived again while it loads: abandoned (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const id = await restoredSession(kv, 'reconnect-load-hangs', true);
+    const after = open(kv);
+    await after.service.restore();
+    const reconnect = after.service.reconnect(id);
+    await waitFor(() => after.store.isReplaying(id), 5000, 'loading');
+    await after.service.setArchived(id, false);
+    await after.service.setArchived(id, true);
+    assert.equal(await reconnect, 'archived');
+    const node = after.store.getSession(id)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, false, 'not left running out of sight');
+    assert.equal(after.connections[0]!.isConnected, false, 'agent process stopped');
+  });
+
+  test('a Reconnect asked for after archiving does not join the abandoned attempt (#302)', async () => {
+    const kv = new Map<string, unknown>();
+    const scenarios: VariantScenarios = {
+      'reg-slow': { local: 'reconnect-resume', registry: 'reconnect-resume' },
+    };
+    const id = await (async () => {
+      const before = open(kv, 3, undefined, scenarios);
+      const s = await before.service.startSession('reg-slow', dir);
+      await before.service.prompt(s.id, 'hello');
+      await closeWindow(before);
+      return s.id;
+    })();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const after = open(kv, 3, undefined, scenarios, () => gate);
+    await after.service.restore();
+    // The automatic reconnect waits for the registry; the user archives the session, then asks for Reconnect.
+    const automatic = after.service.reconnect(id);
+    await waitFor(
+      () => after.store.getSession(id)?.issue?.kind === 'reconnecting',
+      5000,
+      'reconnecting',
+    );
+    await after.service.setArchived(id, true);
+    const deliberate = after.service.reconnect(id);
+    release();
+    assert.equal(await deliberate, 'resumed');
+    assert.equal(await automatic, 'archived', 'the automatic attempt itself was abandoned');
+    const node = after.store.getSession(id)!;
+    assert.equal(node.record.archived, true);
+    assert.equal(node.connected, true, 'reconnected on purpose');
+    assert.equal(after.launches, 1, 'launched once, by the deliberate reconnect');
   });
 
   test('a never-prompted session archived while started fresh ends archived and closed (#302)', async () => {
@@ -1086,10 +1174,12 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.equal(empty.record.neverPrompted, true);
     await closeWindow(before);
 
-    const after = open(kv);
+    const after = open(kv, 3, undefined, undefined, undefined, ['/remote-control']);
     await after.service.restore();
-    const replaced: { oldId: string; newId: string }[] = [];
-    after.service.onDidReplaceSession((e) => replaced.push(e));
+    const replaced: { oldId: string; newId: string; connected: boolean | undefined }[] = [];
+    after.service.onDidReplaceSession((e) =>
+      replaced.push({ ...e, connected: after.store.getSession(e.newId)?.connected }),
+    );
     // The user archives it while the new session in its place is being created.
     const internals = after.service as unknown as {
       createSession: (...args: unknown[]) => Promise<SessionLive>;
@@ -1101,9 +1191,15 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     };
     assert.equal(await after.service.reconnect(empty.id), 'startedFresh');
     assert.equal(replaced.length, 1);
+    assert.equal(replaced[0]!.connected, false, 'closed before chat tabs follow it');
     const fresh = after.store.getSession(replaced[0]!.newId)!;
     assert.equal(fresh.record.archived, true, 'the archive carried over');
     assert.equal(fresh.connected, false, 'closed, not left running out of sight');
     assert.equal(after.connections.at(-1)!.isConnected, false, 'agent process stopped');
+    assert.equal(
+      texts(after.store, fresh.id).includes('user:/remote-control'),
+      false,
+      'no startup command sent',
+    );
   });
 });

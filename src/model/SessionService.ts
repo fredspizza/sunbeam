@@ -265,6 +265,18 @@ export type ReconnectOutcome =
   | 'archived'
   | 'failed';
 
+/** #302: a reconnect in flight. */
+interface ReconnectAttempt {
+  /**
+   * The archived flag last seen. Archiving (false → true) abandons the attempt; a session already archived when
+   * its reconnect began is reconnected on purpose (e.g. from its chat) until it is archived again.
+   */
+  archived: boolean;
+  abandoned: boolean;
+  /** The agent while `session/load` or `session/resume` runs: shut down when the attempt is abandoned. */
+  loading?: AcpConnection | undefined;
+}
+
 /** #152: a session that never ran a prompt was replaced by a new one on reconnect. */
 export interface SessionReplacement {
   oldId: string;
@@ -288,11 +300,8 @@ export class SessionService {
    */
   private readonly runId = Date.now().toString(36);
   private readonly reconnects = new Map<string, Promise<ReconnectOutcome>>();
-  /**
-   * #302: whether each reconnecting session was archived when its reconnect began. One archived since then is
-   * abandoned (an archived session may still be reconnected on purpose, e.g. from its chat).
-   */
-  private readonly archivedAtReconnect = new Map<string, boolean>();
+  /** #302: the reconnects in flight; archiving the session abandons one (see `noteArchive`). */
+  private readonly attempts = new Map<string, ReconnectAttempt>();
   /** Sessions whose reconnect leaves the `rerunOnReconnect` commands to the caller (#29). */
   private readonly deferredStartup = new Set<string>();
   /** Sessions restored from an earlier window that no reconnect was attempted for yet. */
@@ -321,6 +330,7 @@ export class SessionService {
     this.disposables.push(
       store.onDidChangeRecord((r) => {
         records.upsert(r);
+        this.noteArchive(r.id, r.archived);
       }),
       store.onDidChangeSession((c) => {
         // A replay in progress must not overwrite the cache: if it fails, the cache is shown again.
@@ -969,13 +979,18 @@ export class SessionService {
     // #29: a delegate runs the reconnect startup commands itself, awaited before its prompt.
     if (options.deferStartup) this.deferredStartup.add(id);
     const running = this.reconnects.get(id);
-    if (running) return running;
+    if (running) {
+      // #302 review: a Reconnect asked for while the session is archived is on purpose. If it joins an attempt that
+      // archiving abandoned, it reconnects again afterwards.
+      const archived = this.options.store.getSession(id)?.record.archived === true;
+      return archived ? this.afterAttempt(id, running, true, options) : running;
+    }
     this.restored.delete(id);
     const node = this.options.store.getSession(id);
     // One turn each (#134): a temporary session is never resumed. Return before it is marked reconnecting, which
     // nothing would clear.
     if (node?.record.temporary && !node.connected) return Promise.resolve('cannotReconnect');
-    this.archivedAtReconnect.set(id, node?.record.archived === true);
+    this.attempts.set(id, { archived: node?.record.archived === true, abandoned: false });
     // Shown as reconnecting while it waits for the registry or a launch slot too.
     if (node && !node.connected) this.options.store.setIssue(id, { kind: 'reconnecting' });
     const attempt = (async (): Promise<ReconnectOutcome> => {
@@ -988,19 +1003,39 @@ export class SessionService {
       return this.limiter.run(() => this.doReconnect(id));
     })()
       .catch((err: unknown): ReconnectOutcome => {
+        if (this.archivedDuringReconnect(id)) return this.abandonArchived(id);
         this.options.logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
         this.options.store.setIssue(id, { kind: 'failed', message: errorMessage(err) });
         return 'failed';
       })
       .finally(() => {
         this.reconnects.delete(id);
-        this.archivedAtReconnect.delete(id);
+        this.attempts.delete(id);
         this.deferredStartup.delete(id);
         this.reconnectEmitter.fire();
       });
-    this.reconnects.set(id, attempt);
+    // Callers share one promise, which also covers reconnecting again after an abandoned attempt (`afterAttempt`).
+    const shared = this.afterAttempt(id, attempt, false, options);
+    this.reconnects.set(id, shared);
     this.reconnectEmitter.fire();
-    return attempt;
+    return shared;
+  }
+
+  /**
+   * #302 review: after a reconnect that archiving abandoned, reconnects again when the session is no longer
+   * archived (archived, then unarchived while it reconnected) or when the caller asked on purpose (`onPurpose`).
+   */
+  private async afterAttempt(
+    id: string,
+    attempt: Promise<ReconnectOutcome>,
+    onPurpose: boolean,
+    options: { deferStartup?: boolean },
+  ): Promise<ReconnectOutcome> {
+    const outcome = await attempt;
+    if (outcome !== 'archived') return outcome;
+    const node = this.options.store.getSession(id);
+    if (!node || node.connected || (node.record.archived && !onPurpose)) return outcome;
+    return this.reconnect(id, options);
   }
 
   /**
@@ -1039,6 +1074,7 @@ export class SessionService {
         legacyRetry ? undefined : { skipReadyWait: true },
       );
     } catch (err) {
+      if (this.archivedDuringReconnect(id)) return this.abandonArchived(id);
       logger.warn(`Reconnecting ${id} failed: ${errorMessage(err)}`);
       // #150: the registry binary cannot start either; the local CLI's refusal is the answer.
       if (legacyRetry) return this.rememberRefusal(id, legacyRetry.error);
@@ -1087,6 +1123,8 @@ export class SessionService {
     let replay = method === 'load' || connection.protocolVersion === 2;
     store.beginReconnect(id, replay ? 'replay' : 'keep');
     this.listen(connection, id);
+    // #302 review: archiving stops an agent that does not answer the load or resume.
+    this.setLoading(id, connection);
     try {
       let setup: SessionSetupResult;
       if (method === 'load') setup = await connection.loadSession(id, roots, extras);
@@ -1103,6 +1141,7 @@ export class SessionService {
           setup = await connection.resumeSession(id, roots, { ...extras, replay: false });
         }
       }
+      this.setLoading(id, undefined);
       if (replay) store.endReplay(id, true);
       const current = store.getSession(id);
       if (!current) {
@@ -1151,13 +1190,16 @@ export class SessionService {
         });
       return method === 'load' ? 'loaded' : 'resumed';
     } catch (err) {
-      logger.warn(`Reconnecting ${id} (${method}) failed: ${errorMessage(err)}`);
+      this.setLoading(id, undefined);
       this.detach(id);
       await connection.shutdown();
       store.endReplay(id, false);
       transcripts?.cancel(id);
       if (replay) await this.rehydrate(id);
       store.setConnected(id, false);
+      // #302 review: archived meanwhile (also the load or resume failing because archiving stopped the agent).
+      if (this.archivedDuringReconnect(id)) return this.abandonArchived(id);
+      logger.warn(`Reconnecting ${id} (${method}) failed: ${errorMessage(err)}`);
       const refused = errorCode(err) !== undefined;
       // #150: an older record the local CLI refused may belong to the registry binary; try it once.
       if (refused && !recordedVariant && !legacyRetry && connection.launchVariant === 'local') {
@@ -1172,12 +1214,31 @@ export class SessionService {
     }
   }
 
-  /** #302: the session was archived after its reconnect began (see `archivedAtReconnect`). */
+  /** #302: archiving a reconnecting session abandons its reconnect; an agent still loading it is shut down. */
+  private noteArchive(id: string, archived: boolean): void {
+    const attempt = this.attempts.get(id);
+    if (!attempt) return;
+    if (archived && !attempt.archived && !attempt.abandoned) {
+      attempt.abandoned = true;
+      // A load or resume may never be answered (#302 review): it fails once its agent is gone.
+      void attempt.loading?.shutdown();
+    }
+    attempt.archived = archived;
+  }
+
+  /** #302: the agent loading or resuming session `id` (`undefined` once it answered). */
+  private setLoading(id: string, connection: AcpConnection | undefined): void {
+    const attempt = this.attempts.get(id);
+    if (!attempt) return;
+    attempt.loading = connection;
+    if (connection && attempt.abandoned) void connection.shutdown();
+  }
+
+  /** #302: the session was archived after its reconnect began, so the reconnect is abandoned. */
   private archivedDuringReconnect(id: string): boolean {
-    return (
-      this.archivedAtReconnect.get(id) === false &&
-      this.options.store.getSession(id)?.record.archived === true
-    );
+    const record = this.options.store.getSession(id)?.record;
+    if (record) this.noteArchive(id, record.archived);
+    return this.attempts.get(id)?.abandoned === true;
   }
 
   /** #302: ends an abandoned reconnect: no "Reconnecting…" left, the chat shows the session as archived. */
@@ -1235,6 +1296,7 @@ export class SessionService {
         },
       );
     } catch (err) {
+      if (this.archivedDuringReconnect(old.id)) return this.abandonArchived(old.id);
       logger.warn(`Starting a new session in place of ${old.id} failed: ${errorMessage(err)}`);
       store.setIssue(old.id, { kind: 'failed', message: errorMessage(err) });
       return 'failed';
@@ -1261,17 +1323,18 @@ export class SessionService {
       if (info?.callerId === old.id)
         store.updateRecord(s.id, { delegate: { ...info, callerId: fresh.id } });
     }
+    // Closed before anything else, so no tab shows it connected and a failing cache removal can't leave it running.
+    if (abandon && store.getSession(fresh.id)?.connected) {
+      logger.info(`Session ${fresh.id} was archived while it started; closing it`);
+      await this.close(fresh.id);
+    }
     store.removeSession(old.id);
     records.remove(old.id);
     await transcripts?.remove(old.id);
     logger.info(`Session ${old.id} never ran a prompt; started ${fresh.id} in its place`);
     store.addDivider(fresh.id, 'New session — the previous one never ran a prompt');
     this.replaceEmitter.fire({ oldId: old.id, newId: fresh.id });
-    if (abandon) {
-      logger.info(`Session ${fresh.id} was archived while it started; closing it`);
-      await this.close(fresh.id);
-      return 'startedFresh';
-    }
+    if (abandon) return 'startedFresh';
     // A delegate's runner sends them before its caller's prompt (#29).
     if (!delegateOf(old))
       this.runStartup(fresh.id).catch((err: unknown) => {

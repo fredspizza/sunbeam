@@ -425,8 +425,8 @@ export class DelegateSessions {
         this.turns.set(fresh, turn);
         turn.delegateId = id = fresh;
         startup = true;
-      } else if (outcome === 'archived')
-        // #302: archived while it reconnected; the reconnect was abandoned, so nothing runs.
+      } else if (outcome === 'archived' || isCancelled(turn))
+        // #302: archived (or cancelled) while it reconnected: nothing runs, whatever the reconnect's outcome.
         return this.finish(turn, result({ state: 'cancelled' }));
       else if (!RESUMED.includes(outcome))
         return result({
