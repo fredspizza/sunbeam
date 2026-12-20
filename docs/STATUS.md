@@ -862,6 +862,29 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #297 — Release 1.0.0 on the VS Code Marketplace 🚧
+
+Branch: `release-1.0.0`. Decisions (user, recorded in #297): the 1.0.0 VSIX is uploaded by hand on the Marketplace
+manage page (publisher `soliscode`, created 2026-12-20), as a normal release, not a pre-release; Open VSX is
+deferred to #299; the never-published `[0.0.1]` changelog notes are folded into `[1.0.0]`. Azure DevOps global PATs
+are retired on 2027-01-27, so later releases publish from GitHub Actions with `vsce publish --oidc` (#298).
+
+- **Manifest**: version `1.0.0` (and the lockfile); added `homepage` (the website, #289), `bugs` and ten `keywords`.
+  `"private": true` stays: vsce 4.1.1 packages without a warning, and it guards against an accidental npm publish.
+- **CHANGELOG**: one `[1.0.0]` entry describing the first release, taken from the README.
+- **README**: removed "pin" from the Sessions panel features (Pin / Unpin was removed in #102); same fix on the
+  website's landing and Features pages. Relative links become `github.com/soliscode/sunbeam/blob/HEAD/…` in the
+  VSIX (the repository is public); the README has no images, only screenshot placeholders in HTML comments.
+- **Regression fixed**: the unit test "v1: store dump matches the golden snapshot" failed on `main` since #293 added
+  `startedAt` / `endedAt` to thought messages without updating `test/golden/store-v1.json`; regenerated (only those
+  two fields changed).
+- **Checks**: `npm run check:full` passes (including `package:smoke`, which installs the VSIX into a clean VS Code);
+  the VSIX also installs as `soliscode.sunbeam@1.0.0` into a throwaway profile of VS Code 1.151.1. `vsce package`
+  prints no warnings.
+- **After merge**: build the VSIX from `main` (`npm run package`), upload it on marketplace.visualstudio.com/manage,
+  tag `v1.0.0` and create a GitHub release with the VSIX, check the listing and `code --install-extension
+  soliscode.sunbeam`, then deploy the website (#289).
+
 ## #289 — Project website at soliscode.com/sunbeam 🚧
 
 Branch: `sunbeam-site`. Built and checked locally; **not deployed**. Decisions (user, recorded in #289): the primary
