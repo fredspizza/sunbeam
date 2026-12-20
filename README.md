@@ -15,7 +15,7 @@ graph, diff and multi-diff editors, Explorer, Source Control) instead of copying
 
 - **Sessions panel** (primary side bar): every session with its state (running, needs you, new result,
   stopped, disconnected), harness, model, mode and usage. Click a session to select it, double-click to open
-  its chat. You can pin, archive, group, filter and rename sessions.
+  its chat. You can archive, group, filter and rename sessions.
   <!-- Screenshot placeholder: Sessions panel with groups and status icons. -->
 - **Session Info panel** (secondary side bar): the selected session's branch and base, plans, modified files
   and subagents. Click a file for its diff against the merge-base. You can drill into a subagent that works in
