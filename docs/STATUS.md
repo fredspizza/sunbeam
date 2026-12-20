@@ -862,6 +862,30 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #302 — Archiving a session while it reconnects ✅
+
+Branch: `fix-302-archive-during-reconnect`. Bug: `setArchived` closes only a connected session, so a session archived
+while it reconnected was only marked archived. The reconnect then finished, marked it connected and ran its startup
+commands. The result was an archived session hidden from the Sessions panel with its agent still running. Decisions
+(user, recorded on #302): abort the reconnect instead of waiting and closing; cover the start-fresh path (#152) too;
+keep archiving a reconnecting session without the "still working" confirmation.
+
+- **SessionService**: `reconnect` notes whether the session was archived when it began (`archivedAtReconnect`).
+  `doReconnect` checks again before launching (after the registry wait and the launch slot), after the agent starts
+  and after `session/load`/`session/resume`. If the session was archived since, the new connection is shut down, the
+  "Reconnecting…" issue is cleared and the new outcome `archived` is returned. No startup commands run and no
+  "Reconnected" divider is added. A load or resume that already completed keeps the replayed history, which is
+  cached. A session that was already archived when its reconnect began is still reconnected (the chat's Reconnect
+  on an archived session).
+- **Start fresh** (#152): if the old session was archived while its replacement was created, the new session takes
+  its place archived and is closed at once; it keeps the `startedFresh` outcome, so delegate runners still follow the
+  replacement.
+- **Delegates**: the `archived` outcome ends a delegate's turn as cancelled, as before (#236).
+- **Tests**: four unit tests in `test/unit/phase8.test.ts` against the mock agent: archived while waiting for the
+  registry (nothing launched), archived during a slow `session/load` (new scenario `reconnect-load-slow`, agent
+  stopped, history kept), archived before the reconnect began (still reconnected), never-prompted session archived
+  while started fresh (archived and closed).
+
 ## #297 — Release 1.0.0 on the VS Code Marketplace ✅
 
 Branch: `release-1.0.0`. Decisions (user, recorded in #297): the 1.0.0 VSIX is uploaded by hand on the Marketplace
