@@ -4298,6 +4298,9 @@ last active chat tab, then the selected session.
     pane, filtering, the empty state, picking without sending and the button closing it. The button-row test lists
     the new button.
 
+- Alt+K now falls back to the selected session when the last active chat is disconnected. With multiple
+  connected sessions, this avoids an unnecessary picker. The focus shortcut still opens a disconnected chat.
+
 `npm run check:full` passed: 276 unit tests, 85 integration tests, the packaging gate and the VSIX smoke test. Not
 tried by hand in the Extension Development Host or against the real agent.
 

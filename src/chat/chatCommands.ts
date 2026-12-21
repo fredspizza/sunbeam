@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
 import { type ChatPanels } from './ChatPanels';
+import { selectionChatTarget } from './selectionTarget';
 import { nodeTitle } from './chatPresentation';
 
 /**
@@ -82,8 +83,12 @@ export function registerChatCommands(deps: {
         void vscode.window.showInformationMessage('No connected session to send the selection to.');
         return;
       }
-      // The chat in use (#62), or its parent for a subagent's tab; a picker only without one.
-      const preferred = store.rootOf(chatTarget() ?? '')?.id;
+      const preferred = selectionChatTarget(
+        store,
+        sessions,
+        chat.lastActiveChat(),
+        deps.selectedSession(),
+      );
       const items = sessions.map((s) => ({
         label: nodeTitle(store, s.id),
         description: s.record.cwd,
