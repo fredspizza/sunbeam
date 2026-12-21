@@ -896,6 +896,20 @@ Delete, Forget); open tool calls end as cancelled in the whole tree.
   the subtree rules and that a second call adds nothing. The integration test in `phase8.test.ts` sends through the
   chat (the path that showed the toast), archives with the command after the "still working" confirmation, and checks
   no toast, the rendered turn end and no running tool line, for v1 and v2. All of these fail without the fix.
+- **Review fixes** (committee review of PR #308):
+  - A refused Delete takes its connection out of `stopped` again and sends prompts queued meanwhile; later errors are
+    reported as before.
+  - While a connection is stopping, no prompt reaches it: `prompt()` refuses, typed or steered input is queued (and
+    back in the composer once the session closed), and the queue does not drain into it.
+  - Startup commands stop when the session is stopping or closed, or when a command ends `cancelled` (Stop, Archive,
+    Close). An initial prompt left unsent goes back to the composer instead of being lost or failing with a toast.
+  - Close of a session whose agent is gone already (a crash) changes nothing: no turn end is invented.
+  - The 1 s limit covers sending `session/cancel` too, so an agent that stops reading its input can't hold the close.
+  - `endStoppedTurns` takes the scope from `openTurns`, read when the stop begins: only those turns' tool calls are
+    cancelled, never ones of earlier turns or an idle session. They are set directly, not through `apply`, so
+    Modified Files does not see old diffs again. `onDidUpdateToolCall` still fires, and `ShellChangeTracker` now
+    counts `cancelled` as finished. When the agent ended the turn itself, its walkthrough shows those commands as
+    cancelled instead of "no exit status".
 - **Not changed**: windows closing (deactivate) still drop their connections without a cancel.
 
 ## Website: chat screenshot, last placeholder
