@@ -362,7 +362,18 @@ export class SessionService {
 
   /** Busy: a turn is running or waits for the user; a prompt sent now is queued instead. */
   private isBusy(node: SessionLive): boolean {
-    return node.replacing === true || this.held.has(node.record.id) || turnActive(node);
+    return (
+      node.replacing === true ||
+      this.held.has(node.record.id) ||
+      turnActive(node) ||
+      this.isStopping(node.record.id)
+    );
+  }
+
+  /** #303: the session's connection is being shut down on purpose: no new prompt may reach it. */
+  private isStopping(id: string): boolean {
+    const connection = this.connections.get(id);
+    return connection !== undefined && this.stopped.has(connection);
   }
 
   /** #180: the session that now takes input sent to `id` (itself, unless a replacement took it over). */
@@ -402,6 +413,11 @@ export class SessionService {
       return;
     }
     if (this.isBusy(node) || node.queuedPrompts.length > 0) {
+      // #303: queued for the composer, which gets it back once the session has closed.
+      if (this.isStopping(id)) {
+        this.options.store.enqueuePrompt(id, text, attachments, title, turn);
+        return;
+      }
       if (!attachments.length && (await this.applySettingsCommand(id, text))) return;
       this.options.store.enqueuePrompt(id, text, attachments, title, turn);
       return;
@@ -773,8 +789,17 @@ export class SessionService {
       : startupCommands;
     for (const command of commands) {
       if (options.shouldContinue && !options.shouldContinue()) return;
+      if (this.startupStopped(id)) {
+        this.keepInitialPrompt(id, options.initialPrompt);
+        return;
+      }
       try {
-        await this.prompt(id, command.text);
+        const { stopReason } = await this.prompt(id, command.text);
+        // #303: Stop, Archive or Close during a startup command ends the startup.
+        if (stopReason === 'cancelled') {
+          this.keepInitialPrompt(id, options.initialPrompt);
+          return;
+        }
       } catch (err) {
         this.options.logger.warn(
           `Session ${id}: startup command ${command.text} failed: ${errorMessage(err)}`,
@@ -790,7 +815,25 @@ export class SessionService {
         ]);
       }
     }
-    if (options.initialPrompt) await this.prompt(id, options.initialPrompt);
+    if (!options.initialPrompt) return;
+    if (this.startupStopped(id)) {
+      this.keepInitialPrompt(id, options.initialPrompt);
+      return;
+    }
+    await this.prompt(id, options.initialPrompt);
+  }
+
+  /** #303: the session closed or is closing: the rest of its startup is not sent. */
+  private startupStopped(id: string): boolean {
+    return !this.options.store.getSession(id)?.connected || this.isStopping(id);
+  }
+
+  /** #303: an initial prompt the startup did not send goes back to the composer instead of being lost. */
+  private keepInitialPrompt(id: string, text: string | undefined): void {
+    const { store } = this.options;
+    if (!text || !store.getSession(id)) return;
+    store.enqueuePrompt(id, text, []);
+    store.restoreQueue(id);
   }
 
   /** Starts feeding updates of `setup.sessionId` (and its subagents) from `connection` into the store. */
@@ -1440,6 +1483,7 @@ export class SessionService {
   ): Promise<PromptResult> {
     const node = this.requireTopLevel(id, 'Prompting');
     const connection = this.connectionFor(id);
+    if (this.stopped.has(connection)) throw new Error(`Session ${id} is closing`);
     const { store } = this.options;
     // #178: a `/clear` the agent would refuse starts a session in this one's place instead.
     const replacement = options.userInput
@@ -1646,6 +1690,7 @@ export class SessionService {
     // #178: the agent refuses a steered `/clear` too: it waits for the turn's end and then replaces the session.
     if (
       !this.isBusy(node) ||
+      this.isStopping(id) ||
       !node.capabilities?.steering ||
       this.replacesSession(node, text, attachments)
     ) {
@@ -1795,19 +1840,23 @@ export class SessionService {
   /** `session/close` (when supported) and stop the agent process. The record stays (persisted). */
   async close(id: string): Promise<void> {
     const node = this.requireTopLevel(id, 'Closing');
+    const { store } = this.options;
     const connection = this.connections.get(id);
     this.stopEmitter.fire(id);
+    // #303: the turns this stop interrupts. None when the agent is gone already (a crash keeps its last state).
+    let interrupted: Set<string> | undefined;
     if (connection) {
+      if (connection.isConnected) interrupted = store.openTurns(id);
       this.stopped.add(connection);
       await this.cancelBeforeStop(id, connection);
       await connection.shutdown();
     }
     // Forgotten while its process stopped (a delegate whose caller was deleted): nothing to keep.
-    if (!this.options.store.getSession(id)) return;
-    // #303: a turn the agent did not end in time ends as cancelled, with no tool call left in progress.
-    this.options.store.endStoppedTurns(id);
-    this.options.store.setConnected(id, false);
-    this.options.records.upsert(this.options.store.getSession(id)?.record ?? node.record);
+    if (!store.getSession(id)) return;
+    // #303: they end as cancelled, with no tool call left in progress.
+    if (interrupted?.size) store.endStoppedTurns(interrupted);
+    store.setConnected(id, false);
+    this.options.records.upsert(store.getSession(id)?.record ?? node.record);
   }
 
   /**
@@ -1823,17 +1872,23 @@ export class SessionService {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sub: Disposable | undefined;
     const ended = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, STOP_TURN_WAIT_MS);
       sub = store.onDidChangeSession((e) => {
         const s = e.sessionId === id ? store.getSession(id) : undefined;
         if (s && !turnActive(s)) resolve();
       });
     });
+    // The time limit covers sending the cancel too: an agent that stops reading its input must not hold the close.
+    const cancelled = connection.cancel(id).then(
+      () => ended,
+      (err: unknown) => {
+        logger.warn(`Session ${id}: session/cancel before closing failed: ${errorMessage(err)}`);
+      },
+    );
+    const timedOut = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STOP_TURN_WAIT_MS);
+    });
     try {
-      await connection.cancel(id);
-      await ended;
-    } catch (err) {
-      logger.warn(`Session ${id}: session/cancel before closing failed: ${errorMessage(err)}`);
+      await Promise.race([cancelled, timedOut]);
     } finally {
       clearTimeout(timer);
       sub?.dispose();
@@ -1850,7 +1905,14 @@ export class SessionService {
       throw new Error('This agent does not support deleting sessions');
     const connection = this.connectionFor(id);
     this.stopped.add(connection);
-    await connection.deleteSession(id);
+    try {
+      await connection.deleteSession(id);
+    } catch (err) {
+      // #303: refused: the session goes on, and prompts typed meanwhile are sent.
+      this.stopped.delete(connection);
+      this.drainQueue(id);
+      throw err;
+    }
     await connection.shutdown();
     this.detach(id);
     this.options.store.removeSession(id);
