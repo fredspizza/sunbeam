@@ -592,6 +592,39 @@ suite('SessionService against the mock agent', function () {
     assert.equal(users.length, 1, 'nothing sent after the cancel');
   });
 
+  for (const preferV2 of [false, true])
+    for (const scenario of ['stop-mid-turn', 'stop-mid-turn-hangs'])
+      test(`#303 ${preferV2 ? 'v2' : 'v1'} ${scenario}: archiving mid-turn ends the turn as cancelled, no error`, async () => {
+        r = rig(dir, scenario, preferV2);
+        const session = await r.service.startSession('mock', dir);
+        const turn = r.service.submit(session.id, 'go');
+        await waitFor(
+          () => r!.store.get(session.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+          5000,
+          'tool call running',
+        );
+        await r.service.submit(session.id, 'later');
+        await r.service.setArchived(session.id, true);
+        // The prompt the archive cut off resolves: no error reaches the chat (or the queue's log).
+        await turn;
+        r.store.flush();
+        const node = r.store.getSession(session.id)!;
+        assert.equal(node.record.archived, true);
+        assert.equal(node.connected, false);
+        assert.equal(node.promptInFlight, false);
+        assert.notEqual(node.state, 'running');
+        assert.equal(node.toolCalls.get('call-build')?.status, 'cancelled');
+        const ends = node.transcript.filter((t) => t.kind === 'turnEnd');
+        assert.deepEqual(
+          ends.map((t) => t.stopReason),
+          ['cancelled'],
+          'one turn end, cancelled',
+        );
+        assert.equal(node.transcript.at(-1)?.kind, 'turnEnd');
+        assert.equal(r.store.takeRestoredDraft(session.id)?.text, 'later', 'queue not sent');
+        assert.equal(node.issue, undefined, 'not reported as a crash');
+      });
+
   for (const preferV2 of [false, true]) {
     const v = preferV2 ? 'v2' : 'v1';
     test(`${v}: account quota is fetched after setup and replaced by quota/status_update (#51)`, async () => {

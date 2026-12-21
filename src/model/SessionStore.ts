@@ -707,6 +707,38 @@ export class SessionStore {
     this.changed(id, 'state', 'transcript');
   }
 
+  /**
+   * #303: the user stopped the session (Archive, Close, Delete…) while it worked. In the whole tree, tool calls
+   * still pending or in progress end as cancelled, and every turn still open ends as cancelled. A turn the agent
+   * already ended (it answered the cancel) is left alone, so calling this twice adds nothing.
+   */
+  endStoppedTurns(rootId: string): void {
+    for (const id of this.subtree(rootId)) {
+      const node = this.nodes.get(id);
+      if (!node) continue;
+      for (const tc of [...node.toolCalls.values()])
+        if (tc.status === undefined || tc.status === 'pending' || tc.status === 'in_progress')
+          this.apply(id, [
+            {
+              type: 'ToolCallUpsert',
+              toolCallId: tc.toolCallId,
+              patch: { status: 'cancelled' },
+              replace: false,
+            },
+          ]);
+      const reported = node.reportedState?.state;
+      const active = reported === 'running' || reported === 'requires_action';
+      if (!node.turnStart && !active) continue;
+      if (active) node.reportedState = { state: 'idle', stopReason: 'cancelled' };
+      node.stopReason = 'cancelled';
+      node.error = undefined;
+      node.lastTurnEndedAt = this.now().toISOString();
+      this.pushTurnEnd(node, 'cancelled');
+      this.recompute(id);
+      this.changedWithAncestors(id, 'state', 'transcript');
+    }
+  }
+
   /** A pending permission / elicitation; with `detail`, also a card in the node's transcript. */
   addPending(request: PendingRequest, detail?: InteractionDetail): void {
     const node = this.nodes.get(request.sessionId);

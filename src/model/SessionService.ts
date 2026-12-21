@@ -120,6 +120,8 @@ function skippedImagesNotice(count: number): InternalEvent[] {
 const INVALID_PARAMS = -32602;
 /** Pages of `session/list` read at most per folder when importing. */
 const MAX_LIST_PAGES = 20;
+/** #303: how long a stop waits for the agent to end a running turn after `session/cancel`, before closing. */
+const STOP_TURN_WAIT_MS = 1000;
 
 function errorCode(err: unknown): number | undefined {
   const code = (err as { code?: unknown } | undefined)?.code;
@@ -322,6 +324,8 @@ export class SessionService {
   private readonly held = new Set<string>();
   /** The user (or Sunbeam) asked a top-level session's turn to stop: Cancel or Close (#29 records it as cancelled). */
   readonly onDidRequestStop = this.stopEmitter.event;
+  /** #303: connections shut down on purpose (Archive, Close, Delete, Forget): a prompt they cut off is no error. */
+  private readonly stopped = new WeakSet<AcpConnection>();
 
   constructor(private readonly options: SessionServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -1484,6 +1488,8 @@ export class SessionService {
         });
         return { stopReason: 'refusal' };
       }
+      // #303: the user stopped the session (Archive, Close…); `close` ends the turn as cancelled.
+      if (this.stopped.has(connection)) return { stopReason: 'cancelled' };
       // A crash: the request can fail before the exit is reported. Never invent a turn end for it.
       await connection.settle();
       if (connection.protocolVersion === 1 && connection.isConnected)
@@ -1791,11 +1797,47 @@ export class SessionService {
     const node = this.requireTopLevel(id, 'Closing');
     const connection = this.connections.get(id);
     this.stopEmitter.fire(id);
-    await connection?.shutdown();
+    if (connection) {
+      this.stopped.add(connection);
+      await this.cancelBeforeStop(id, connection);
+      await connection.shutdown();
+    }
     // Forgotten while its process stopped (a delegate whose caller was deleted): nothing to keep.
     if (!this.options.store.getSession(id)) return;
+    // #303: a turn the agent did not end in time ends as cancelled, with no tool call left in progress.
+    this.options.store.endStoppedTurns(id);
     this.options.store.setConnected(id, false);
     this.options.records.upsert(this.options.store.getSession(id)?.record ?? node.record);
+  }
+
+  /**
+   * #303: before a running session closes, `session/cancel` and up to STOP_TURN_WAIT_MS for the agent to end the
+   * turn, so its own `cancelled` end and last tool-call updates reach the transcript. Queued prompts go back to the
+   * composer first: the turn's end must not send them. A failed cancel is only logged; the close goes on.
+   */
+  private async cancelBeforeStop(id: string, connection: AcpConnection): Promise<void> {
+    const { store, logger } = this.options;
+    const node = store.getSession(id);
+    if (!node || !connection.isConnected || !turnActive(node)) return;
+    store.restoreQueue(id);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sub: Disposable | undefined;
+    const ended = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STOP_TURN_WAIT_MS);
+      sub = store.onDidChangeSession((e) => {
+        const s = e.sessionId === id ? store.getSession(id) : undefined;
+        if (s && !turnActive(s)) resolve();
+      });
+    });
+    try {
+      await connection.cancel(id);
+      await ended;
+    } catch (err) {
+      logger.warn(`Session ${id}: session/cancel before closing failed: ${errorMessage(err)}`);
+    } finally {
+      clearTimeout(timer);
+      sub?.dispose();
+    }
   }
 
   /**
@@ -1807,6 +1849,7 @@ export class SessionService {
     if (!node.capabilities?.delete)
       throw new Error('This agent does not support deleting sessions');
     const connection = this.connectionFor(id);
+    this.stopped.add(connection);
     await connection.deleteSession(id);
     await connection.shutdown();
     this.detach(id);
@@ -1842,7 +1885,11 @@ export class SessionService {
    */
   async forget(id: string): Promise<void> {
     this.requireTopLevel(id, 'Forgetting');
-    await this.connections.get(id)?.shutdown();
+    const connection = this.connections.get(id);
+    if (connection) {
+      this.stopped.add(connection);
+      await connection.shutdown();
+    }
     this.detach(id);
     this.options.store.removeSession(id);
     this.options.records.remove(id);

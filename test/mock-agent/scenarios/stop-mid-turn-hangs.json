@@ -1,0 +1,39 @@
+{
+  "protocolVersions": [1, 2],
+  "agentInfo": {
+    "name": "mock-stop-hangs",
+    "title": "Mock Stop Mid-Turn (ignores cancel)",
+    "version": "1.0.0"
+  },
+  "ignoreCancel": true,
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call-build",
+          "title": "Run the build",
+          "kind": "execute",
+          "status": "in_progress"
+        }
+      },
+      {
+        "waitForCancel": true
+      }
+    ],
+    "v2": [
+      {
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-build",
+          "title": "Run the build",
+          "kind": "execute",
+          "status": "in_progress"
+        }
+      },
+      {
+        "waitForCancel": true
+      }
+    ]
+  }
+}

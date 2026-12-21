@@ -268,6 +268,49 @@ suite('SessionStore', () => {
     assert.ok(store.getSession('root')?.record.lastViewedTurnAt);
   });
 
+  test('#303: endStoppedTurns cancels open tool calls and ends open turns in the whole tree, once', () => {
+    const { store } = newStore();
+    store.addSession(record('root'), { connected: true, protocolVersion: 1 });
+    store.setPromptInFlight('root', true);
+    const tool = (toolCallId: string, status: string | undefined): InternalEvent => ({
+      type: 'ToolCallUpsert',
+      toolCallId,
+      patch: status ? { title: toolCallId, status } : { title: toolCallId },
+      replace: false,
+    });
+    store.apply('root', [tool('done', 'completed'), tool('run', 'in_progress'), sub('a', {})]);
+    store.apply('a', [
+      { type: 'StateChanged', state: { state: 'running' } },
+      tool('wait', 'pending'),
+      tool('new', undefined),
+      tool('bad', 'failed'),
+    ]);
+    store.apply('root', [sub('b', {})]);
+    store.apply('b', [
+      { type: 'StateChanged', state: { state: 'running' } },
+      { type: 'StateChanged', state: { state: 'idle', stopReason: 'end_turn' } },
+    ]);
+    store.setConnected('root', false);
+    store.endStoppedTurns('root');
+    store.endStoppedTurns('root');
+    const status = (id: string, tc: string) => store.get(id)?.toolCalls.get(tc)?.status;
+    assert.equal(status('root', 'done'), 'completed');
+    assert.equal(status('root', 'run'), 'cancelled');
+    assert.equal(status('a', 'wait'), 'cancelled');
+    assert.equal(status('a', 'new'), 'cancelled');
+    assert.equal(status('a', 'bad'), 'failed');
+    const ends = (id: string) =>
+      store
+        .get(id)!
+        .transcript.filter((t) => t.kind === 'turnEnd')
+        .map((t) => t.stopReason);
+    assert.deepEqual(ends('root'), ['cancelled']);
+    assert.deepEqual(ends('a'), ['cancelled']);
+    assert.deepEqual(ends('b'), ['end_turn'], 'an ended turn is left alone');
+    assert.equal(store.get('a')?.reportedState?.state, 'idle');
+    assert.equal(store.get('root')?.stopReason, 'cancelled');
+  });
+
   test('cost rule: each session shows only its own cost; missing = unknown', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true });
