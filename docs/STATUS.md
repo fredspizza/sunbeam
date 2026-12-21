@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-21 — Optional folder matching for Add Selection to Chat (chat spec §4)
+
+- `sunbeam.chat.matchSelectionToSessionFolders` defaults to off. When enabled, Alt+K on a local file uses the
+  same folder filter as IDE actions before choosing a recipient. A sibling worktree test checks the draft in
+  the receiving chat. The focus shortcut and virtual editors keep their existing behavior.
+
 ### 2026-12-19 — Thinking blocks like Claude.ai's (chat spec §2; #293)
 
 - User decisions on #293 (2026-12-19): while thinking, the collapsed line shows the latest sentence; once done,

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { waitFor } from '../support/fakes';
+import { ensureRepo, ensureWorktree } from '../support/gitRepo';
 import { mockLaunch } from '../support/mockAgent';
 
 const EXTENSION_ID = 'soliscode.sunbeam';
@@ -195,5 +199,49 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     await waitFor(() => rendered()?.attachments.length === 1, 10_000, 'attachment chip');
     assert.match(rendered()!.attachments[0]!, /:2-3$/);
     assert.equal(api.chat.isOpen(other), false, 'the other session was not used');
+  });
+
+  test('Alt+K can follow the file across sibling worktrees', async () => {
+    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-selection-')));
+    const repo = path.join(base, 'repo');
+    const setting = 'chat.matchSelectionToSessionFolders';
+    const previous = config().inspect<boolean>(setting)?.globalValue;
+    const opened: string[] = [];
+    try {
+      await fs.mkdir(repo);
+      await fs.writeFile(path.join(repo, 'shared.txt'), 'from A');
+      ensureRepo(repo);
+      const sibling = ensureWorktree(repo, '../sibling', 'sibling');
+      const a = (await api.sessions.startSession('mock-keyboard', repo)).id;
+      opened.push(a);
+      const b = (await api.sessions.startSession('mock-keyboard', sibling)).id;
+      opened.push(b);
+      api.chat.open(b);
+      await waitFor(() => api.chat.rendered(b)?.composerEnabled === true, 10_000, 'chat B');
+      const doc = await vscode.workspace.openTextDocument(
+        vscode.Uri.file(path.join(repo, 'shared.txt')),
+      );
+      const editor = await vscode.window.showTextDocument(doc);
+      editor.selection = new vscode.Selection(0, 0, 0, 6);
+      await config().update(setting, true, vscode.ConfigurationTarget.Global);
+      await vscode.commands.executeCommand('sunbeam.addSelectionToChat');
+      await waitFor(
+        () => api.chat.activeChat() === a || !!api.chat.rendered(b)?.attachments.length,
+        5000,
+        'target',
+      );
+      assert.equal(api.chat.activeChat(), a, 'attach to the session working in A');
+      await waitFor(
+        () => api.chat.rendered(a)?.attachments.length === 1,
+        10_000,
+        'attachment in A',
+      );
+      assert.match(api.chat.rendered(a)!.attachments[0]!, /shared\.txt:1-1$/);
+      assert.equal(api.chat.rendered(b)?.attachments.length ?? 0, 0);
+    } finally {
+      await config().update(setting, previous, vscode.ConfigurationTarget.Global);
+      for (const id of opened) await api.sessions.close(id);
+      await fs.rm(base, { recursive: true, force: true });
+    }
   });
 });

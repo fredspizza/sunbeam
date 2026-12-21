@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { type GitService } from '../git/GitService';
 import { type SessionStore } from '../model/SessionStore';
 import { type PromptAttachment } from '../model/types';
-import { isWithinRoots } from '../util/roots';
+import { sessionsForFile } from './sessionsForFile';
 import { type ChatPanelManager } from './ChatPanels';
 import { nodeTitle } from './chatPresentation';
 import {
@@ -251,14 +251,7 @@ export class IdeActions implements vscode.Disposable, vscode.CodeActionProvider 
    */
   private async target(file: string): Promise<string | undefined> {
     const { store, chat } = this.deps;
-    const candidates = store.topLevel().filter((s) => {
-      const roots = store.effectiveRoots(s.id);
-      return (
-        s.connected &&
-        roots !== undefined &&
-        isWithinRoots(file, [roots.cwd, ...roots.additionalDirectories])
-      );
-    });
+    const candidates = sessionsForFile(store, file);
     const inUse = store.rootOf(chat.lastActiveChat() ?? this.deps.selectedSession() ?? '')?.id;
     const preferred = candidates.find((s) => s.id === inUse);
     if (preferred) return preferred.id;

@@ -288,6 +288,9 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
 - "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
   embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
   selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.
+  With `sunbeam.chat.matchSelectionToSessionFolders` enabled, local files first narrow the candidates to sessions
+  whose working folder or additional directories contain the file, as for IDE actions. When none match, show a
+  notice and leave all drafts untouched. Untitled and virtual editors keep the default routing.
 - Keyboard (#62):
   - `Cmd+Esc` / `Ctrl+Esc` ("Toggle Focus Between Editor and Chat") goes from anywhere to the last active chat tab
     (else the selected session's chat), opening it if it is closed. From a chat tab it goes back to the last text

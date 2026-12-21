@@ -1981,6 +1981,12 @@
           "default": true,
           "markdownDescription": "Show plan cards in the chat. When off, plan cards are not shown at all; the Session Info panel still shows the plan. Turned back on, they show collapsed. The chat's header button toggles it."
         },
+        "sunbeam.chat.matchSelectionToSessionFolders": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Limit Add Selection to Chat (Alt+K) for local files to connected sessions whose working folder or additional folders contain the file. If none match, leave the selection in the editor. Other editors keep the usual chat target."
+        },
         "sunbeam.chat.promptSuggestions": {
           "type": "boolean",
           "default": true,

@@ -4,6 +4,7 @@ import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
 import { type ChatPanels } from './ChatPanels';
 import { nodeTitle } from './chatPresentation';
+import { sessionsForFile } from './sessionsForFile';
 
 /**
  * "Respond to Pending Request…" (keyboard fallback for permission / elicitation cards), "Add Selection
@@ -77,9 +78,21 @@ export function registerChatCommands(deps: {
         void vscode.window.showInformationMessage('Select some text first.');
         return;
       }
-      const sessions = store.topLevel().filter((s) => s.connected);
+      const file = editor.document.uri;
+      const matchFolders =
+        file.scheme === 'file' &&
+        vscode.workspace
+          .getConfiguration('sunbeam')
+          .get<boolean>('chat.matchSelectionToSessionFolders', false);
+      const sessions = matchFolders
+        ? sessionsForFile(store, file.fsPath)
+        : store.topLevel().filter((s) => s.connected);
       if (sessions.length === 0) {
-        void vscode.window.showInformationMessage('No connected session to send the selection to.');
+        void vscode.window.showInformationMessage(
+          matchFolders
+            ? 'No connected session includes this file in its folders.'
+            : 'No connected session to send the selection to.',
+        );
         return;
       }
       // The chat in use (#62), or its parent for a subagent's tab; a picker only without one.
