@@ -862,6 +862,19 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## Website: chat screenshot, last placeholder
+
+Branch: `site-chat-screenshot`. The last placeholder (Features → "A chat tab per session", noted as a GIF of
+prompting and a permission card) is filled with the user's light and dark captures of a chat tab
+(`site/src/assets/chat-*.png`, 2× crops with opaque backgrounds, shown with `natural` and `framed`). They show review
+findings with fix buttons, Fix All and the prompt box, which matches the section's text about Review; the alt text
+describes that, not the old GIF note.
+
+- `ScreenshotPlaceholder.astro` had no uses left and is removed; `site/README.md` now describes `ThemedScreenshot` only.
+- `DocsLayout`'s prose spacing rule targeted the placeholder only, so the docs screenshots live since #306 had no
+  vertical margin; it now targets `.themed-screenshot` (24px above and below).
+- Not deployed yet.
+
 ## Website: docs screenshots, light and dark
 
 Branch: `site-docs-screenshots`. Three more placeholders are filled with the user's light and dark captures, copied to
@@ -878,7 +891,9 @@ card) stays.
 - Each pair differs by a few pixels (12–24 px), so toggling the theme moves the content below by up to 25 px.
 - **Checked** with `astro preview` in VS Code's browser: each page shows the version for its theme and switches with
   the toggle; the Sessions panel renders at 274 px, Session Info at 370 px, the New Session form up to 821 px.
-- Not deployed yet.
+- **Deployed 2026-12-20** after merging #306 (Worker `soliscode-sunbeam`, version
+  `bc0f4478-22b4-4f9c-acf6-b6b91a64960f`). Live checks: Getting started has no placeholder left, Features one (the
+  chat GIF), the WebP images are served (200, `image/webp`), redirects and the 404 page behave as before.
 
 ## Website: landing page screenshot, light and dark
 

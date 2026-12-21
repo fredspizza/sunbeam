@@ -1,11 +1,12 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import ScreenshotPlaceholder from '../../../components/ScreenshotPlaceholder.astro';
 import ThemedScreenshot from '../../../components/ThemedScreenshot.astro';
 import sessionsPanelLight from '../../../assets/sessions-panel-light.png';
 import sessionsPanelDark from '../../../assets/sessions-panel-dark.png';
 import sessionInfoLight from '../../../assets/session-info-light.png';
 import sessionInfoDark from '../../../assets/session-info-dark.png';
+import chatLight from '../../../assets/chat-light.png';
+import chatDark from '../../../assets/chat-dark.png';
 ---
 <DocsLayout
   title="Features"
@@ -56,7 +57,13 @@ import sessionInfoDark from '../../../assets/session-info-dark.png';
     or a file, and shows the findings as cards with file links and a fix button on each. Tick several and
     <strong>Fix Selected</strong>, or <strong>Fix All</strong> in one prompt.
   </p>
-  <ScreenshotPlaceholder shows="Prompting a session and answering a permission card (GIF)." />
+  <ThemedScreenshot
+    light={chatLight}
+    dark={chatDark}
+    natural
+    framed
+    alt="A session's chat tab: the header with the agent, model, thought level, mode, speed and context usage; review findings as cards with a file link, a checkbox and a fix button each; Fix All; and the prompt box."
+  />
 
   <h2>Prompt Library</h2>
   <p>

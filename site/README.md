@@ -33,7 +33,7 @@ redirects, the 404 page), so it is the closest local check of the deployed site.
 - `src/pages/docs/`: the documentation pages; the list and order is `docsPages` in `src/data/links.ts`
 - `src/pages/404.astro`: the not-found page
 - `src/layouts/DocsLayout.astro`: header, docs sidebar (`DocsNav`) and footer around each docs page
-- `src/components/`: site header, footer, the screenshot placeholder and `ThemedScreenshot`
+- `src/components/`: site header, footer and `ThemedScreenshot`
 - `src/data/links.ts`: shared URLs, the one-line pitch and `url()`, which adds the `/sunbeam` base to internal links
 - `astro.config.mjs`: `site`, `base: '/sunbeam'` and `outDir: './dist/sunbeam'`
 - `wrangler.jsonc`: the Cloudflare Worker `soliscode-sunbeam` and its routes
@@ -45,18 +45,16 @@ update the matching page here.
 
 ## Screenshots
 
-Each spot that needs a screenshot shows a dashed **Screenshot placeholder** box (`ScreenshotPlaceholder.astro`) that
-says what it should show. To fill one, put the image in `src/assets/`, import it in the page and replace the
-placeholder with an `<img>` (or Astro's `<Image>`).
+Screenshots live in `src/assets/` and are shown with `ThemedScreenshot` (`light`, `dark`, `alt`): it shows the version
+matching the page's theme and switches with the theme toggle. Astro builds WebP sizes from the PNGs. Both versions
+should have the same size; a few pixels' difference moves the content below when the theme changes.
 
-For a screenshot with a light and a dark version, use `ThemedScreenshot` (`light`, `dark`, `alt`): it shows the one
-matching the page's theme and switches with the theme toggle. Both versions should have the same size. The landing
-page's overview uses it with `src/assets/sunbeam-screenshot-light.png` and `sunbeam-screenshot-dark.png` (2× window
-captures; Astro builds WebP sizes from them).
+- A 2× window capture fills the column: the landing page's overview (`sunbeam-screenshot-*.png`).
+- A 2× crop of one panel or form takes `natural` (shown at most at its real size, half its pixel width, instead of
+  filling the column) and `framed` (a thin border, for crops with an opaque background): Getting started
+  (`new-session-*.png`) and Features (`sessions-panel-*.png`, `session-info-*.png`, `chat-*.png`).
 
-For a 2× crop of one panel or form, add `natural` (shown at most at its real size, half its pixel width, instead of
-filling the column) and `framed` (a thin border, for crops with an opaque background). Getting started uses
-`new-session-*.png`; Features uses `sessions-panel-*.png` and `session-info-*.png`.
+Write the alt text from what the capture shows, not from what the page says.
 
 ## How deploying works
 
