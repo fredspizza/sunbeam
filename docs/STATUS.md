@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-21 — Archiving or closing a working session ends its turn as cancelled (overview §6.1; #303)
+
+Added to §6.1: Archive and Close on a working session send `session/cancel`, wait up to 1 s for the turn to end, then
+`session/close`. The turn ends as cancelled (open tool calls too, subagents included) and the interrupted prompt is
+not an error.
+
 ### 2026-12-19 — Thinking blocks like Claude.ai's (chat spec §2; #293)
 
 - User decisions on #293 (2026-12-19): while thinking, the collapsed line shows the latest sentence; once done,
@@ -861,6 +867,36 @@ above are deliberate policy, not suppressions.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #303 — Archiving a session mid-turn: cancelled turn end, no error ✅
+
+Branch: `archive-mid-turn-303`. Bug: Archive (or Close) during a running turn sent only `session/close`, waited up to
+2 s and killed the agent. The SDK then rejected the running `session/prompt` (v1) or the idle waiter (v2) with "ACP
+connection closed": an error toast for an archive the user had just confirmed (an error log for a queued prompt). On v1
+the turn had no end, and tool calls stayed in progress under the "Archived" banner. Decisions (user, recorded on the
+issue): send `session/cancel` first with a short wait; cover every user stop (Archive, Close, the replacement paths,
+Delete, Forget); open tool calls end as cancelled in the whole tree.
+
+- **Cancel before close** (`SessionService.close`): when the turn is active, queued prompts go back to the composer
+  (the turn's end must not send them), then `session/cancel` and up to `STOP_TURN_WAIT_MS` (1 s) for the turn to end
+  (v1 prompt response, v2 idle). An agent that answers in time ends the turn itself with `cancelled` and its last
+  tool-call updates. A failed cancel is only logged; the close goes on as before (`session/close`, up to 2 s, kill).
+- **No error**: connections shut down on purpose (Archive, Close, Delete, Forget) are remembered (`stopped`, a
+  `WeakSet` of connections). A prompt they cut off resolves as `cancelled` instead of rejecting, so neither the chat
+  nor the queue reports it. Crashes are unchanged: the prompt still rejects after `settle()` and the crash toast and
+  banner appear (the phase 8 "crash mid-turn" test).
+- **Cancelled turn end** (`SessionStore.endStoppedTurns`, called by `close` after the process stopped): in the
+  session and all its subagents, tool calls still pending (or without a status) or in progress become `cancelled`.
+  Each turn still open (a `turnStart`, or a reported `running`/`requires_action` state) gets a `cancelled` turn end
+  and an idle reported state. A turn the agent already ended is left alone, so there is never a second turn end.
+- **Tests**: new mock scenarios `stop-mid-turn` (v1 and v2: a running tool call, then waits for the cancel) and
+  `stop-mid-turn-hangs` (the same, ignoring `session/cancel`, so the 1 s wait runs out). Unit tests in
+  `sessionService.test.ts` archive mid-turn for both protocols and both scenarios: the prompt resolves, one
+  `cancelled` turn end, the tool call cancelled, the queued prompt back in the composer, no issue. A store test covers
+  the subtree rules and that a second call adds nothing. The integration test in `phase8.test.ts` sends through the
+  chat (the path that showed the toast), archives with the command after the "still working" confirmation, and checks
+  no toast, the rendered turn end and no running tool line, for v1 and v2. All of these fail without the fix.
+- **Not changed**: windows closing (deactivate) still drop their connections without a cancel.
 
 ## Website: chat screenshot, last placeholder
 
