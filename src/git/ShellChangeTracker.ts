@@ -14,7 +14,8 @@ import { repoTopLevel, snapshotTree, treeChanges } from './snapshots';
 // in the same repository or folder is flagged, as its list may include the other's changes.
 
 const EXECUTE = 'execute';
-const DONE = new Set(['completed', 'failed']);
+// A cancelled call is finished too (#303): measured up to then, and nothing to measure when first seen so.
+const DONE = new Set(['completed', 'failed', 'cancelled']);
 /** Finished runs kept to detect overlaps with commands still running. */
 const HISTORY = 50;
 /** Never reported by the watcher fallback: VCS internals and dependencies. */

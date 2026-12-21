@@ -268,47 +268,77 @@ suite('SessionStore', () => {
     assert.ok(store.getSession('root')?.record.lastViewedTurnAt);
   });
 
-  test('#303: endStoppedTurns cancels open tool calls and ends open turns in the whole tree, once', () => {
+  test('#303: endStoppedTurns ends only the turns open when the stop began, once', () => {
     const { store } = newStore();
     store.addSession(record('root'), { connected: true, protocolVersion: 1 });
-    store.setPromptInFlight('root', true);
-    const tool = (toolCallId: string, status: string | undefined): InternalEvent => ({
+    const tool = (
+      toolCallId: string,
+      status: string | undefined,
+      kind?: string,
+    ): InternalEvent => ({
       type: 'ToolCallUpsert',
       toolCallId,
-      patch: status ? { title: toolCallId, status } : { title: toolCallId },
+      patch: { title: toolCallId, ...(status ? { status } : {}), ...(kind ? { kind } : {}) },
       replace: false,
     });
-    store.apply('root', [tool('done', 'completed'), tool('run', 'in_progress'), sub('a', {})]);
+    // An earlier turn that ended with a call left in progress: not the stop's business.
+    store.setPromptInFlight('root', true);
+    store.apply('root', [tool('stale', 'in_progress')]);
+    store.recordTurnEnd('root', 'end_turn');
+    store.setPromptInFlight('root', false);
+    // The turn the stop interrupts, with a running subagent and one that already finished.
+    store.setPromptInFlight('root', true);
+    store.apply('root', [
+      tool('done', 'completed'),
+      tool('run', 'in_progress', 'execute'),
+      sub('a', {}),
+      sub('b', {}),
+    ]);
     store.apply('a', [
       { type: 'StateChanged', state: { state: 'running' } },
       tool('wait', 'pending'),
       tool('new', undefined),
       tool('bad', 'failed'),
     ]);
-    store.apply('root', [sub('b', {})]);
     store.apply('b', [
       { type: 'StateChanged', state: { state: 'running' } },
+      tool('old-b', 'in_progress'),
       { type: 'StateChanged', state: { state: 'idle', stopReason: 'end_turn' } },
     ]);
+    const scope = store.openTurns('root');
+    assert.deepEqual([...scope].sort(), ['a', 'root']);
+    // The agent answers the cancel for the root (its walkthrough is built while `run` is in progress).
+    store.recordTurnEnd('root', 'cancelled');
+    store.setPromptInFlight('root', false);
     store.setConnected('root', false);
-    store.endStoppedTurns('root');
-    store.endStoppedTurns('root');
+    const events: string[] = [];
+    store.onDidUpdateToolCall((e) => events.push(`${e.sessionId}/${e.toolCall.toolCallId}`));
+    store.endStoppedTurns(scope);
+    store.endStoppedTurns(scope);
     const status = (id: string, tc: string) => store.get(id)?.toolCalls.get(tc)?.status;
+    assert.equal(status('root', 'stale'), 'in_progress', 'earlier turns untouched');
     assert.equal(status('root', 'done'), 'completed');
     assert.equal(status('root', 'run'), 'cancelled');
     assert.equal(status('a', 'wait'), 'cancelled');
     assert.equal(status('a', 'new'), 'cancelled');
     assert.equal(status('a', 'bad'), 'failed');
+    assert.equal(status('b', 'old-b'), 'in_progress', 'not interrupted by the stop');
+    assert.deepEqual(events.sort(), ['a/new', 'a/wait', 'root/run'], 'announced once each');
     const ends = (id: string) =>
       store
         .get(id)!
         .transcript.filter((t) => t.kind === 'turnEnd')
         .map((t) => t.stopReason);
-    assert.deepEqual(ends('root'), ['cancelled']);
+    assert.deepEqual(ends('root'), ['end_turn', 'cancelled'], "the agent's own end, no second one");
     assert.deepEqual(ends('a'), ['cancelled']);
-    assert.deepEqual(ends('b'), ['end_turn'], 'an ended turn is left alone');
+    assert.deepEqual(ends('b'), ['end_turn']);
+    const last = store.get('root')!.transcript.findLast((t) => t.kind === 'turnEnd');
+    assert.deepEqual(
+      last?.kind === 'turnEnd' ? last.summary?.commands.map((c) => c.outcome) : undefined,
+      ['cancelled'],
+      'the walkthrough shows the command cancelled',
+    );
     assert.equal(store.get('a')?.reportedState?.state, 'idle');
-    assert.equal(store.get('root')?.stopReason, 'cancelled');
   });
 
   test('cost rule: each session shows only its own cost; missing = unknown', () => {
