@@ -166,6 +166,27 @@ suite('phase 8: pure parts', () => {
     assert.equal((store.get('s') as SessionLive).history, undefined);
   });
 
+  test('replay keeps updates to visible runs and respects a clear (#136)', () => {
+    const store = newStore();
+    const session = store.addSession(record('s'), { connected: true });
+    const review = {
+      harness: 'Mock',
+      promptName: 'Review',
+      purpose: 'review',
+      state: 'running',
+    } as const;
+    store.addDelegation('s', { ...review, runId: 'old' });
+    store.apply('s', [{ type: 'MessageUpsert', role: 'user', messageId: 'clear', text: '/clear' }]);
+    store.addDelegation('s', { ...review, runId: 'new' });
+    store.beginReconnect('s', 'replay');
+    store.updateDelegation('s', 'new', { state: 'done', reply: 'Found a problem' });
+    store.endReplay('s', true);
+    assert.deepEqual(session.transcript, [
+      { kind: 'delegation', ...review, runId: 'new', state: 'done', reply: 'Found a problem' },
+    ]);
+    store.dispose();
+  });
+
   test('cache snapshot and hydrate: referenced tool calls, plans and cards; no dividers or raw output', () => {
     const node = emptySessionData('s');
     node.transcript = [

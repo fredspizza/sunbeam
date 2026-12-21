@@ -1,13 +1,22 @@
 import { errorMessage } from '../util/logger';
 import { toText } from '../util/text';
 import { getConfig, resolvedLabel } from './config';
-import { type ConfigCategory, type SessionLive } from './types';
+import { type ConfigCategory, type SessionLive, type TranscriptItem } from './types';
 
 const CLEAR_COMMAND = /^\/clear(?:\s|$)/;
 
 /** Whether a prompt is the agent's `/clear` command, which drops the conversation before it (#38, #41). */
 export function isClearCommand(text: string): boolean {
   return CLEAR_COMMAND.test(text.trim());
+}
+
+/** Index of the last `/clear` prompt in the transcript, or 0: the chat starts there (#38). */
+export function clearedFrom(transcript: readonly TranscriptItem[]): number {
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    const t = transcript[i];
+    if (t?.kind === 'message' && t.role === 'user' && isClearCommand(t.text)) return i;
+  }
+  return 0;
 }
 
 /**

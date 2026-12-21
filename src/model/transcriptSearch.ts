@@ -3,7 +3,7 @@
  * connected sessions and the cached ones of disconnected and archived sessions are both in memory. Matches
  * before a node's last `/clear` prompt are skipped: the chat cannot show them.
  */
-import { isClearCommand } from './commands';
+import { clearedFrom, isClearCommand } from './commands';
 import { type SessionStore } from './SessionStore';
 import { type SessionNode, type TranscriptItem } from './types';
 
@@ -54,14 +54,7 @@ export function snippet(text: string, words: readonly string[]): string {
   return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`;
 }
 
-/** Index of the last `/clear` prompt in the transcript, or 0: the chat starts there (#38). */
-export function clearedFrom(transcript: readonly TranscriptItem[]): number {
-  for (let i = transcript.length - 1; i >= 0; i--) {
-    const t = transcript[i];
-    if (t?.kind === 'message' && t.role === 'user' && isClearCommand(t.text)) return i;
-  }
-  return 0;
-}
+export { clearedFrom };
 
 export type TurnEndItem = Extract<TranscriptItem, { kind: 'turnEnd' }>;
 

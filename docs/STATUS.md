@@ -862,6 +862,12 @@ above are deliberate policy, not suppressions.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #136 — Keep temporary run cards across history replay
+
+The original chat sets aside visible run cards during replay and appends them when it completes. Updates still
+reach the same run ID, including the review text used by the fix buttons. The existing transcript limit applies.
+Tests cover a mock agent reload, finding lookup, an update during replay and a prior `/clear`.
+
 ## Website: chat screenshot, last placeholder
 
 Branch: `site-chat-screenshot`. The last placeholder (Features → "A chat tab per session", noted as a GIF of

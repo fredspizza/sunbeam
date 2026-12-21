@@ -6,6 +6,7 @@ import path from 'node:path';
 import { AcpConnection } from '../../src/acp/AcpConnection';
 import { REDACTED, redactSecrets } from '../../src/acp/redact';
 import { TrafficLog } from '../../src/acp/TrafficLog';
+import { chatItems, delegationOf, reviewFinding } from '../../src/chat/chatPresentation';
 import { RecordPersistence, TranscriptCache } from '../../src/model/persistence';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
@@ -543,6 +544,33 @@ suite('Temporary sessions: runs (#134, mock agent)', function () {
     const outcomes = await r.service.reconnectAll();
     assert.equal(r.store.getSession(tempId)?.connected, false);
     assert.equal(outcomes.length, 1, 'only the original session reconnects');
+  });
+
+  test('a review stays actionable after reloading the original session with replay (#136)', async () => {
+    const cacheDir = path.join(dir, '.cache');
+    r = tempRig(kv, cacheDir);
+    const origin = await r.service.startSession('reconnect-load', dir);
+    await r.service.prompt(origin.id, 'initial prompt');
+    const run = await r.temps.start(request(origin.id, 'temp-review', 'review')).done;
+    r.temps.setOutcome(run, '2 findings');
+    await closeTempRig(r);
+
+    r = tempRig(kv, cacheDir);
+    await r.service.restore();
+    r.temps.markInterrupted();
+    assert.deepEqual(await r.service.reconnectAll(), ['loaded']);
+    const session = r.store.getSession(origin.id)!;
+    assert.equal(session.history, 'replay');
+    const ctx = { store: r.store, harnessDisplayName: () => 'Mock' };
+    const items = chatItems(ctx, session).filter((item) => item.kind === 'delegation');
+    assert.equal(items.length, 1);
+    const card = items[0]!;
+    assert.equal(card.canOpen, true);
+    assert.equal(delegationOf(session, card.id)?.runId, run.runId);
+    const finding = reviewFinding(ctx, session, card.id, 0);
+    assert.equal(finding?.path, path.join(dir, 'math.ts'));
+    assert.equal(finding.finding.line, 3);
+    assert.equal(finding.finding.title, 'Stop the average loop before the end of the array');
   });
 
   test('pure helpers: cap order and the last reply', () => {
