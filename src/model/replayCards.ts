@@ -47,9 +47,9 @@ function matchPrompts(
 ): (number | undefined)[] {
   const ids = new Set(earlier.map((p) => p.id));
   const kept = new Set(replayed.map((p) => p.id).filter((id) => id && ids.has(id)));
-  const key = (p: Prompt) => (kept.has(p.id) ? `id ${p.id ?? ''}` : `text ${p.text}`);
-  const before = earlier.map(key);
-  const after = replayed.map(key);
+  const keyOf = (p: Prompt) => (kept.has(p.id) ? `id ${p.id ?? ''}` : `text ${p.text}`);
+  const before = earlier.map(keyOf);
+  const after = replayed.map(keyOf);
   const matches = new Array<number | undefined>(before.length).fill(undefined);
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) {
@@ -62,14 +62,16 @@ function matchPrompts(
     matches[--endB] = --endA;
   const b = before.slice(start, endB);
   const a = after.slice(start, endA);
-  // common[i][j]: the most prompts that can match in b[i..] and a[j..].
-  const common: number[][] = [];
-  const at = (i: number, j: number) => common[i]?.[j] ?? 0;
+  // best[i][j]: the best matching of b[i..] and a[j..]. One message ID counts more than all the texts together.
+  const weight = (k: string) => (k.startsWith('id ') ? b.length + 1 : 1);
+  const best: number[][] = [];
+  const at = (i: number, j: number) => best[i]?.[j] ?? 0;
   for (let i = b.length - 1; i >= 0; i--) {
     const row: number[] = [];
-    common[i] = row;
+    best[i] = row;
+    const key = b[i] ?? '';
     for (let j = a.length - 1; j >= 0; j--)
-      row[j] = b[i] === a[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
+      row[j] = key === a[j] ? at(i + 1, j + 1) + weight(key) : Math.max(at(i + 1, j), at(i, j + 1));
   }
   for (let i = 0, j = 0; i < b.length && j < a.length;)
     if (b[i] === a[j]) matches[start + i++] = start + j++;

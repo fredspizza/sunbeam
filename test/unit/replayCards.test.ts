@@ -142,6 +142,16 @@ suite('Run cards across a history replay (#136)', () => {
   test('a missing prompt with a repeated text is told apart by the message IDs the agent keeps', () => {
     const chat = new Chat(['>u1> go', '[r1]', '>u2> go', '[r2]', '>u3> next']);
     assert.deepEqual(chat.reload(['>u2> go', '>u3> next']), ['[r1]', '> go', '[r2]', '> next']);
+    // Two equal texts do not outweigh the two IDs.
+    assert.deepEqual(
+      new Chat(['>u2> yes', '>u3> yes', '>u4> yes', '[r]', '>u5> go']).reload([
+        '>u0> yes',
+        '>u1> go',
+        '>u2> yes',
+        '>u4> yes',
+      ]),
+      ['> yes', '> go', '> yes', '> yes', '[r]'],
+    );
   });
 
   test('a card whose own prompt fell out of the cache stays right before the next one', () => {
