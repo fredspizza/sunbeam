@@ -289,6 +289,7 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
   as an embedded resource to a connected session's chat:
   1. A local file goes to a session whose working folder or additional directories contain it. When one matching
      folder contains another (a worktree inside the main checkout), only the sessions with the deepest one count.
+     Temporary and delegate sessions, which have no composer, do not count.
      Among several: the last active chat tab's session (its parent for a subagent tab), else the session selected in
      the Sessions panel, else a QuickPick of the matching sessions.
   2. When no session's folders contain the file, and for untitled and virtual documents: the last active chat tab's

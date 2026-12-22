@@ -214,6 +214,7 @@ suite('keyboard shortcuts (#62)', () => {
         cwd: string,
         additionalDirectories: string[] = [],
         connected = true,
+        callerId?: string,
       ) =>
         store.addSession(
           {
@@ -224,6 +225,7 @@ suite('keyboard shortcuts (#62)', () => {
             archived: false,
             lastSeenAt: '2026-01-01T00:00:00.000Z',
             createdAt: '2026-01-01T00:00:00.000Z',
+            ...(callerId ? { delegate: { callerId } } : {}),
           },
           { connected, protocolVersion: 1 },
         );
@@ -232,8 +234,9 @@ suite('keyboard shortcuts (#62)', () => {
       add('sibling', '/work/sibling');
       add('sibling2', '/other', ['/work/sibling/']);
       add('gone', '/work/gone', [], false);
+      add('delegate', '/work/repo/.worktrees/d', [], true, 'main');
       const ids = (file?: string) => selectionCandidates(store, file).map((s) => s.id);
-      const connected = ['main', 'nested', 'sibling', 'sibling2'];
+      const connected = ['main', 'nested', 'sibling', 'sibling2', 'delegate'];
       assert.deepEqual(ids('/work/repo/a.ts'), ['main']);
       assert.deepEqual(ids('/work/repo/.worktrees/x/a.ts'), ['nested'], 'the deepest folder');
       assert.deepEqual(
@@ -241,6 +244,7 @@ suite('keyboard shortcuts (#62)', () => {
         ['sibling', 'sibling2'],
         'only the matching ones',
       );
+      assert.deepEqual(ids('/work/repo/.worktrees/d/a.ts'), ['main'], 'a delegate has no composer');
       assert.deepEqual(ids('/elsewhere/a.ts'), connected, 'outside every session');
       assert.deepEqual(ids('/work/gone/a.ts'), connected, 'a disconnected session does not count');
       assert.deepEqual(ids(), connected, 'untitled or virtual');

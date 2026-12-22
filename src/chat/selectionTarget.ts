@@ -1,16 +1,18 @@
 import path from 'node:path';
 import { type SessionStore } from '../model/SessionStore';
-import { type SessionLive } from '../model/types';
+import { type SessionLive, userDriven } from '../model/types';
 import { isWithinRoots } from '../util/roots';
 import { sessionsForFile } from './sessionsForFile';
 
 /**
  * The sessions Add Selection to Chat chooses from (#314): the connected ones working in the file's folder, those
- * with the deepest folder when one contains another (a worktree inside the main checkout). Every connected session
- * when none does, or without a local file.
+ * with the deepest folder when one contains another (a worktree inside the main checkout). Temporary and delegate
+ * sessions are not preferred: their chats have no composer. Every connected session when none matches, or without a
+ * local file.
  */
 export function selectionCandidates(store: SessionStore, file: string | undefined): SessionLive[] {
-  const matching = file === undefined ? [] : sessionsForFile(store, file);
+  const matching =
+    file === undefined ? [] : sessionsForFile(store, file).filter((s) => userDriven(s.record));
   if (file === undefined || !matching.length) return store.topLevel().filter((s) => s.connected);
   const depth = (s: SessionLive) =>
     Math.max(
