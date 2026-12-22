@@ -54,8 +54,6 @@ export function snippet(text: string, words: readonly string[]): string {
   return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`;
 }
 
-export { clearedFrom };
-
 export type TurnEndItem = Extract<TranscriptItem, { kind: 'turnEnd' }>;
 
 /**

@@ -527,6 +527,8 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     message and Open when the session exists; cancelled; interrupted (window reload). A finished review shows
     "Review from \<harness>" with the finding cards of §4 (plain Markdown when the answer has none); their fix
     buttons and Fix All / Fix Selected submit to the original agent. A transform shows its outcome ("Prompt replaced").
+    Sunbeam keeps the cards itself: a history replay puts each back at the end of its turn, between the same two
+    prompts as before (#136).
   - **Transform (Improve):** Sunbeam appends an instruction to answer inside `<result>…</result>` and takes the text
     from the first line that is just `<result>` to the last line that is just `</result>` (else the first
     `<result>` to the last `</result>`; #139); without one the run fails and the text is left. From

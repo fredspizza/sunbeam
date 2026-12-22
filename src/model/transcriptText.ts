@@ -3,8 +3,7 @@
  */
 import { redactSecrets } from '../acp/redact';
 import { textWithFileLinks } from './adapters/common';
-import { isClearCommand } from './commands';
-import { clearedFrom } from './transcriptSearch';
+import { clearedFrom, isClearCommand } from './commands';
 import { type TranscriptItem } from './types';
 
 /** Characters kept at most; the newest messages are kept. */

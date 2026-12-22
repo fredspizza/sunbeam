@@ -1,0 +1,42 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": { "name": "mock-load-turns", "title": "Mock Load Turns", "version": "1.0.0" },
+  "agentCapabilities": {
+    "loadSession": true,
+    "sessionCapabilities": { "close": {} }
+  },
+  "replay": {
+    "v1": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "first " }
+      },
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "prompt" }
+      },
+      {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "an answer" }
+      },
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "second prompt" }
+      },
+      {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "an answer" }
+      }
+    ]
+  },
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "an answer" }
+        }
+      }
+    ]
+  }
+}

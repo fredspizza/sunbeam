@@ -6,8 +6,8 @@
 import path from 'node:path';
 import { getConfig, modelLabel, nextMode, resolvedLabel } from '../model/config';
 import { turnActive } from '../model/stateDeriver';
-import { settingsCommandArgument } from '../model/commands';
-import { clearedFrom, findTarget, type TranscriptTarget } from '../model/transcriptSearch';
+import { clearedFrom, settingsCommandArgument } from '../model/commands';
+import { findTarget, type TranscriptTarget } from '../model/transcriptSearch';
 import { type SessionStore } from '../model/SessionStore';
 import {
   type ElicitationAnswer,

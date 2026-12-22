@@ -546,31 +546,39 @@ suite('Temporary sessions: runs (#134, mock agent)', function () {
     assert.equal(outcomes.length, 1, 'only the original session reconnects');
   });
 
-  test('a review stays actionable after reloading the original session with replay (#136)', async () => {
+  test('a review stays actionable and in its turn after reloading with replay (#136)', async () => {
     const cacheDir = path.join(dir, '.cache');
     r = tempRig(kv, cacheDir);
-    const origin = await r.service.startSession('reconnect-load', dir);
-    await r.service.prompt(origin.id, 'initial prompt');
+    const origin = await r.service.startSession('reconnect-load-turns', dir);
+    await r.service.prompt(origin.id, 'first prompt');
     const run = await r.temps.start(request(origin.id, 'temp-review', 'review')).done;
     r.temps.setOutcome(run, '2 findings');
-    await closeTempRig(r);
+    await r.service.prompt(origin.id, 'second prompt');
 
-    r = tempRig(kv, cacheDir);
-    await r.service.restore();
-    r.temps.markInterrupted();
-    assert.deepEqual(await r.service.reconnectAll(), ['loaded']);
-    const session = r.store.getSession(origin.id)!;
-    assert.equal(session.history, 'replay');
-    const ctx = { store: r.store, harnessDisplayName: () => 'Mock' };
-    const items = chatItems(ctx, session).filter((item) => item.kind === 'delegation');
-    assert.equal(items.length, 1);
-    const card = items[0]!;
-    assert.equal(card.canOpen, true);
-    assert.equal(delegationOf(session, card.id)?.runId, run.runId);
-    const finding = reviewFinding(ctx, session, card.id, 0);
-    assert.equal(finding?.path, path.join(dir, 'math.ts'));
-    assert.equal(finding.finding.line, 3);
-    assert.equal(finding.finding.title, 'Stop the average loop before the end of the array');
+    for (const reload of ['first reload', 'second reload']) {
+      await closeTempRig(r);
+      r = tempRig(kv, cacheDir);
+      await r.service.restore();
+      r.temps.markInterrupted();
+      assert.deepEqual(await r.service.reconnectAll(), ['loaded']);
+      const session = r.store.getSession(origin.id)!;
+      assert.equal(session.history, 'replay');
+      assert.deepEqual(
+        session.transcript.flatMap((t) =>
+          t.kind === 'message' ? [t.text] : t.kind === 'delegation' ? [t.runId] : [],
+        ),
+        ['first prompt', 'an answer', run.runId, 'second prompt', 'an answer'],
+        reload,
+      );
+      const ctx = { store: r.store, harnessDisplayName: () => 'Mock' };
+      const card = chatItems(ctx, session).find((item) => item.kind === 'delegation')!;
+      assert.equal(card.canOpen, true);
+      assert.equal(delegationOf(session, card.id)?.runId, run.runId);
+      const finding = reviewFinding(ctx, session, card.id, 0);
+      assert.equal(finding?.path, path.join(dir, 'math.ts'));
+      assert.equal(finding.finding.line, 3);
+      assert.equal(finding.finding.title, 'Stop the average loop before the end of the array');
+    }
   });
 
   test('pure helpers: cap order and the last reply', () => {

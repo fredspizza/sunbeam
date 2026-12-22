@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { chatItemIdOf, chatItems } from '../../src/chat/chatPresentation';
+import { clearedFrom } from '../../src/model/commands';
 import { type InternalEvent } from '../../src/model/events';
 import { RecordPersistence, RECORDS_KEY } from '../../src/model/persistence';
 import { SessionStore } from '../../src/model/SessionStore';
 import {
-  clearedFrom,
   findTarget,
   matchesAll,
   queryWords,
