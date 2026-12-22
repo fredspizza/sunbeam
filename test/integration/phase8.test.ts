@@ -50,6 +50,7 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
         harness('mock-load', 'reconnect-load'),
         harness('mock-none', 'reconnect-none'),
         harness('mock-crash-mid', 'crash-mid-turn'),
+        harness('mock-stop', 'stop-mid-turn'),
         harness('mock-stream', 'stream'),
         harness('mock-no-rollout', 'reconnect-no-rollout'),
       ],
@@ -184,6 +185,65 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
     await waitFor(() => rendered(s.id)?.banner === '', 10_000, 'banner gone');
     assert.equal(rendered(s.id)?.composerEnabled, true);
   });
+
+  for (const v2 of [false, true])
+    test(`#303 v${v2 ? 2 : 1}: archiving mid-turn ends the turn as cancelled, with no error toast`, async () => {
+      await config().update(
+        'experimental.protocolV2',
+        v2 || undefined,
+        vscode.ConfigurationTarget.Global,
+      );
+      try {
+        const toasts: string[] = [];
+        api.errors.setShow((m) => toasts.push(m));
+        const s = await api.sessions.startSession('mock-stop', workspace);
+        assert.equal(api.store.getSession(s.id)?.protocolVersion, v2 ? 2 : 1);
+        api.chat.open(s.id);
+        await waitFor(() => rendered(s.id) !== undefined, 10_000, 'chat rendered');
+        // Sent as the chat's composer sends it: a failure would reach the error toast.
+        const sent = api.chat.testReceive(s.id, { type: 'send', text: 'build', attachmentIds: [] });
+        await waitFor(
+          () => api.store.get(s.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+          10_000,
+          'tool call running',
+        );
+        assert.equal(api.store.get(s.id)?.state, 'running');
+        prompter.reset();
+        await vscode.commands.executeCommand('sunbeam.archiveSession', s.id);
+        assert.match(prompter.confirms[0]?.detail ?? '', /still working/, 'confirmed first');
+        await sent;
+        const node = api.store.getSession(s.id)!;
+        assert.equal(node.record.archived, true);
+        assert.equal(node.connected, false);
+        assert.equal(node.issue, undefined, 'not a crash');
+        assert.equal(node.toolCalls.get('call-build')?.status, 'cancelled');
+        const ends = node.transcript.filter((t) => t.kind === 'turnEnd');
+        assert.deepEqual(
+          ends.map((t) => t.stopReason),
+          ['cancelled'],
+        );
+        await waitFor(
+          () => (rendered(s.id)?.items ?? []).some((i) => i.kind === 'turnEnd'),
+          10_000,
+          'cancelled turn end rendered',
+        );
+        await waitFor(
+          () => !(rendered(s.id)?.toolGroups ?? []).some((g) => g.running),
+          10_000,
+          'no tool line still running',
+        );
+        assert.notEqual(api.store.get(s.id)?.state, 'running');
+        // Give a stray rejection time to surface as a toast.
+        await new Promise((res) => setTimeout(res, 300));
+        assert.deepEqual(toasts, []);
+      } finally {
+        await config().update(
+          'experimental.protocolV2',
+          undefined,
+          vscode.ConfigurationTarget.Global,
+        );
+      }
+    });
 
   test('Import Sessions from Harness… adds a listed session and reconnects it', async () => {
     prompter.reset();

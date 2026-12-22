@@ -592,6 +592,142 @@ suite('SessionService against the mock agent', function () {
     assert.equal(users.length, 1, 'nothing sent after the cancel');
   });
 
+  for (const preferV2 of [false, true])
+    for (const scenario of ['stop-mid-turn', 'stop-mid-turn-hangs'])
+      test(`#303 ${preferV2 ? 'v2' : 'v1'} ${scenario}: archiving mid-turn ends the turn as cancelled, no error`, async () => {
+        r = rig(dir, scenario, preferV2);
+        const session = await r.service.startSession('mock', dir);
+        const turn = r.service.submit(session.id, 'go');
+        await waitFor(
+          () => r!.store.get(session.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+          5000,
+          'tool call running',
+        );
+        await r.service.submit(session.id, 'later');
+        await r.service.setArchived(session.id, true);
+        // The prompt the archive cut off resolves: no error reaches the chat (or the queue's log).
+        await turn;
+        r.store.flush();
+        const node = r.store.getSession(session.id)!;
+        assert.equal(node.record.archived, true);
+        assert.equal(node.connected, false);
+        assert.equal(node.promptInFlight, false);
+        assert.notEqual(node.state, 'running');
+        assert.equal(node.toolCalls.get('call-build')?.status, 'cancelled');
+        const ends = node.transcript.filter((t) => t.kind === 'turnEnd');
+        assert.deepEqual(
+          ends.map((t) => t.stopReason),
+          ['cancelled'],
+          'one turn end, cancelled',
+        );
+        assert.equal(node.transcript.at(-1)?.kind, 'turnEnd');
+        assert.equal(r.store.takeRestoredDraft(session.id)?.text, 'later', 'queue not sent');
+        assert.equal(node.issue, undefined, 'not reported as a crash');
+        const end = ends[0];
+        assert.deepEqual(
+          end?.kind === 'turnEnd' ? end.summary?.commands.map((c) => c.outcome) : undefined,
+          ['cancelled'],
+          'the walkthrough shows the command cancelled (review)',
+        );
+      });
+
+  const users = (rig: Rig, id: string) =>
+    rig.store
+      .get(id)!
+      .transcript.filter((t) => t.kind === 'message' && t.role === 'user')
+      .map((t) => (t.kind === 'message' ? t.text : ''));
+
+  test('#303 review: a prompt sent while the session closes is not sent to the closing agent', async () => {
+    r = rig(dir, 'stop-mid-turn');
+    const session = await r.service.startSession('mock', dir);
+    const turn = r.service.submit(session.id, 'go');
+    await waitFor(
+      () => r!.store.get(session.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+      5000,
+      'tool call running',
+    );
+    const archived = r.service.setArchived(session.id, true);
+    // During the cancel wait: queued, and back in the composer once the session closed.
+    await r.service.submit(session.id, 'during the wait');
+    await r.service.steer(session.id, 'steered meanwhile');
+    await archived;
+    await turn;
+    assert.deepEqual(users(r, session.id), ['go']);
+    assert.equal(
+      r.store.takeRestoredDraft(session.id)?.text,
+      'during the wait\n\nsteered meanwhile',
+      'both back in the composer',
+    );
+  });
+
+  test('#303 review: archiving during startup commands sends no further command; the initial prompt is kept', async () => {
+    r = rig(dir, 'stop-mid-turn', false, undefined, {
+      startOptions: () => ({
+        configOptions: [],
+        startupCommands: [
+          { text: 'first', rerunOnReconnect: false },
+          { text: 'second', rerunOnReconnect: false },
+        ],
+      }),
+    });
+    const session = await r.service.startSession('mock', dir);
+    const startup = r.service.runStartup(session.id, { initialPrompt: 'hello' });
+    await waitFor(
+      () => r!.store.get(session.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+      5000,
+      'first command running',
+    );
+    await r.service.setArchived(session.id, true);
+    await startup;
+    assert.deepEqual(users(r, session.id), ['first']);
+    assert.equal(r.store.takeRestoredDraft(session.id)?.text, 'hello');
+  });
+
+  test('#303 review: Close on a session that crashed mid-turn keeps the crash state', async () => {
+    r = rig(dir, 'crash-mid-turn');
+    r.inner.permissionAnswer = 'wait';
+    const session = await r.service.startSession('mock', dir);
+    await assert.rejects(r.service.prompt(session.id, 'build'));
+    await waitFor(() => r!.store.getSession(session.id)?.connected === false, 5000, 'crashed');
+    await r.service.close(session.id);
+    const node = r.store.getSession(session.id)!;
+    assert.equal(node.toolCalls.get('call-run')?.status, 'in_progress');
+    assert.equal(
+      node.transcript.some((t) => t.kind === 'turnEnd'),
+      false,
+      'no turn end invented',
+    );
+  });
+
+  test('#303 review: a cancel that never gets written does not hold the close', async () => {
+    r = rig(dir, 'stop-mid-turn');
+    const session = await r.service.startSession('mock', dir);
+    const turn = r.service.submit(session.id, 'go');
+    await waitFor(
+      () => r!.store.get(session.id)?.toolCalls.get('call-build')?.status === 'in_progress',
+      5000,
+      'tool call running',
+    );
+    r.connections[0]!.cancel = () => new Promise<void>(() => undefined);
+    const started = Date.now();
+    await r.service.setArchived(session.id, true);
+    await turn;
+    assert.ok(Date.now() - started < 4000, `closed in ${Date.now() - started} ms`);
+    assert.equal(r.store.getSession(session.id)?.connected, false);
+  });
+
+  test('#303 review: a refused Delete leaves the session working, errors reported', async () => {
+    r = rig(dir, 'basic-v1');
+    const session = await r.service.startSession('mock', dir);
+    const connection = r.connections[0]!;
+    connection.deleteSession = () => Promise.reject(new Error('session is busy'));
+    await assert.rejects(r.service.delete(session.id), /session is busy/);
+    assert.equal(r.store.getSession(session.id)?.connected, true);
+    await r.service.prompt(session.id, 'still works');
+    connection.prompt = () => Promise.reject(new Error('rate limited'));
+    await assert.rejects(r.service.prompt(session.id, 'fails'), /rate limited/);
+  });
+
   for (const preferV2 of [false, true]) {
     const v = preferV2 ? 'v2' : 'v1';
     test(`${v}: account quota is fetched after setup and replaced by quota/status_update (#51)`, async () => {

@@ -315,6 +315,10 @@ command). Double click = open the chat and focus it.
 Selecting a session whose chat tab is open reveals that tab (`preserveFocus: true`); never opens a
 new tab. Context menu: Open Chat, Rename, Archive/Unarchive, Cancel Turn, Close Session,
 Delete Session (if supported), Copy Session ID, Reveal Working Directory, Open Protocol Log.
+Archiving or closing a working session (#303) first sends `session/cancel` and waits up to 1 s for the turn to end,
+then `session/close` and the agent process stops. The turn ends as cancelled: tool calls still pending or in progress,
+also in subagents, show as cancelled, and the interrupted prompt is not reported as an error. Delete and the removal
+of temporary sessions stop the agent without an error too.
 View title actions: New Session, Search Sessions, Group By ▸, Filter ▸, Show Archived toggle, Refresh.
 **Search Sessions** (#77): a QuickPick that searches the titles and chats (messages, thoughts, tool-call titles and
 paths, subagent messages, notices, compaction summaries) of every session, archived ones and subagents included, from
