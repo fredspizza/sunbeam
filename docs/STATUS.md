@@ -67,6 +67,12 @@ above are deliberate policy, not suppressions.
 
 ## Spec updates
 
+### 2026-12-21 — Archiving or closing a working session ends its turn as cancelled (overview §6.1; #303)
+
+Added to §6.1: Archive and Close on a working session send `session/cancel`, wait up to 1 s for the turn to end, then
+`session/close`. The turn ends as cancelled (open tool calls too, subagents included) and the interrupted prompt is
+not an error.
+
 ### 2026-12-19 — Thinking blocks like Claude.ai's (chat spec §2; #293)
 
 - User decisions on #293 (2026-12-19): while thinking, the collapsed line shows the latest sentence; once done,
@@ -864,9 +870,62 @@ above are deliberate policy, not suppressions.
 
 ## #136 — Keep temporary run cards across history replay
 
-The original chat sets aside visible run cards during replay and appends them when it completes. Updates still
-reach the same run ID, including the review text used by the fix buttons. The existing transcript limit applies.
-Tests cover a mock agent reload, finding lookup, an update during replay and a prior `/clear`.
+The original chat sets its visible run cards aside when a history replay begins and puts each back when the replay
+completes, at the end of the turn it was in (`src/model/replayCards.ts`).
+
+- **Placing**: the user prompts from before the replay are matched with the replayed ones by text and order, from the
+  last `/clear`. A prompt the agent replays with another text is matched by its position between its matched
+  neighbors; one it does not replay leaves its cards at the nearest earlier turn, or before the first prompt.
+- **After the replay, not during it** (the issue suggests inserting while prompts arrive): prompts sent in chunks are
+  final by then, and prompts on both sides of a gap are known. Nothing new is stored.
+- Only a replay without any prompts puts the cards at the end; it is logged. Runs started during the replay go to the
+  end too. Updates during the replay still reach their card, and the transcript limit applies.
+- **Tests**: `replayCards.test.ts` (between, before and after prompts, repeated and missing prompts, chunks, two
+  reloads) and the mock agent reload in `temporarySessions.test.ts`, which checks the position over two reloads.
+
+## #303 — Archiving a session mid-turn: cancelled turn end, no error ✅
+
+Branch: `archive-mid-turn-303`. Bug: Archive (or Close) during a running turn sent only `session/close`, waited up to
+2 s and killed the agent. The SDK then rejected the running `session/prompt` (v1) or the idle waiter (v2) with "ACP
+connection closed": an error toast for an archive the user had just confirmed (an error log for a queued prompt). On v1
+the turn had no end, and tool calls stayed in progress under the "Archived" banner. Decisions (user, recorded on the
+issue): send `session/cancel` first with a short wait; cover every user stop (Archive, Close, the replacement paths,
+Delete, Forget); open tool calls end as cancelled in the whole tree.
+
+- **Cancel before close** (`SessionService.close`): when the turn is active, queued prompts go back to the composer
+  (the turn's end must not send them), then `session/cancel` and up to `STOP_TURN_WAIT_MS` (1 s) for the turn to end
+  (v1 prompt response, v2 idle). An agent that answers in time ends the turn itself with `cancelled` and its last
+  tool-call updates. A failed cancel is only logged; the close goes on as before (`session/close`, up to 2 s, kill).
+- **No error**: connections shut down on purpose (Archive, Close, Delete, Forget) are remembered (`stopped`, a
+  `WeakSet` of connections). A prompt they cut off resolves as `cancelled` instead of rejecting, so neither the chat
+  nor the queue reports it. Crashes are unchanged: the prompt still rejects after `settle()` and the crash toast and
+  banner appear (the phase 8 "crash mid-turn" test).
+- **Cancelled turn end** (`SessionStore.endStoppedTurns`, called by `close` after the process stopped): in the
+  session and all its subagents, tool calls still pending (or without a status) or in progress become `cancelled`.
+  Each turn still open (a `turnStart`, or a reported `running`/`requires_action` state) gets a `cancelled` turn end
+  and an idle reported state. A turn the agent already ended is left alone, so there is never a second turn end.
+- **Tests**: new mock scenarios `stop-mid-turn` (v1 and v2: a running tool call, then waits for the cancel) and
+  `stop-mid-turn-hangs` (the same, ignoring `session/cancel`, so the 1 s wait runs out). Unit tests in
+  `sessionService.test.ts` archive mid-turn for both protocols and both scenarios: the prompt resolves, one
+  `cancelled` turn end, the tool call cancelled, the queued prompt back in the composer, no issue. A store test covers
+  the subtree rules and that a second call adds nothing. The integration test in `phase8.test.ts` sends through the
+  chat (the path that showed the toast), archives with the command after the "still working" confirmation, and checks
+  no toast, the rendered turn end and no running tool line, for v1 and v2. All of these fail without the fix.
+- **Review fixes** (committee review of PR #308):
+  - A refused Delete takes its connection out of `stopped` again and sends prompts queued meanwhile; later errors are
+    reported as before.
+  - While a connection is stopping, no prompt reaches it: `prompt()` refuses, typed or steered input is queued (and
+    back in the composer once the session closed), and the queue does not drain into it.
+  - Startup commands stop when the session is stopping or closed, or when a command ends `cancelled` (Stop, Archive,
+    Close). An initial prompt left unsent goes back to the composer instead of being lost or failing with a toast.
+  - Close of a session whose agent is gone already (a crash) changes nothing: no turn end is invented.
+  - The 1 s limit covers sending `session/cancel` too, so an agent that stops reading its input can't hold the close.
+  - `endStoppedTurns` takes the scope from `openTurns`, read when the stop begins: only those turns' tool calls are
+    cancelled, never ones of earlier turns or an idle session. They are set directly, not through `apply`, so
+    Modified Files does not see old diffs again. `onDidUpdateToolCall` still fires, and `ShellChangeTracker` now
+    counts `cancelled` as finished. When the agent ended the turn itself, its walkthrough shows those commands as
+    cancelled instead of "no exit status".
+- **Not changed**: windows closing (deactivate) still drop their connections without a cancel.
 
 ## Website: chat screenshot, last placeholder
 

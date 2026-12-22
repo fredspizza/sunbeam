@@ -7,7 +7,7 @@ import { type InternalEvent, type Patch, type SubagentPatch, type ToolCallPatch 
 import { ModifiedFilesTracker } from './ModifiedFilesTracker';
 import { nextChecklistStart } from './plans';
 import { deriveState, mostUrgent } from './stateDeriver';
-import { buildTurnSummary, turnDidWork, turnStart } from './turnSummary';
+import { buildTurnSummary, currentTurnItems, turnDidWork, turnStart } from './turnSummary';
 import {
   emptySessionData,
   type ConnectionIssue,
@@ -134,6 +134,21 @@ function sendFileAnchor(node: SessionNode, tool: AnchorTool = SEND_FILE): string
     if (names.some((n) => tool.name.test(n) || n === tool.title)) return tc.toolCallId;
   }
   return undefined;
+}
+
+/**
+ * #303: the items of the turn a stop interrupted. Open: the current turn. Ended by the agent meanwhile: the turn
+ * before its last turn end (and that end's index, for its walkthrough).
+ */
+function stoppedTurnItems(
+  transcript: readonly TranscriptItem[],
+  open: boolean,
+): { items: TranscriptItem[]; turnEndIndex?: number | undefined } {
+  if (open) return { items: currentTurnItems(transcript) };
+  let end = transcript.length - 1;
+  while (end >= 0 && transcript[end]?.kind !== 'turnEnd') end--;
+  if (end < 0) return { items: [] };
+  return { items: currentTurnItems(transcript.slice(0, end)), turnEndIndex: end };
 }
 
 /** How a reconnect treats the existing transcript: rebuilt from a replay, or kept (resume without replay). */
@@ -731,6 +746,92 @@ export class SessionStore {
     this.pushTurnEnd(node, stopReason);
     this.recompute(id);
     this.changed(id, 'state', 'transcript');
+  }
+
+  /** #303: whether a node's turn is open (started and not ended yet). */
+  private turnOpen(node: SessionNode): boolean {
+    const reported = node.reportedState?.state;
+    return !!node.turnStart || reported === 'running' || reported === 'requires_action';
+  }
+
+  /**
+   * #303: the nodes of the tree whose turn is open now. Taken when a stop begins (before `session/cancel`), it is
+   * the scope of `endStoppedTurns`: only the turns the stop interrupted are touched.
+   */
+  openTurns(rootId: string): Set<string> {
+    const open = new Set<string>();
+    for (const id of this.subtree(rootId)) {
+      const node = this.nodes.get(id);
+      if (node && this.turnOpen(node)) open.add(id);
+    }
+    return open;
+  }
+
+  /**
+   * #303: after a stop the user asked for (Archive, Close…), ends the turns that were open when it began
+   * (`openTurns`). Their tool calls still pending (or without a status) or in progress end as cancelled. A turn
+   * still open gets a cancelled turn end. A turn the agent ended meanwhile (it answered the cancel) keeps its own
+   * end; its walkthrough then shows those commands as cancelled. Earlier turns are never touched.
+   */
+  endStoppedTurns(scope: ReadonlySet<string>): void {
+    for (const id of scope) {
+      const node = this.nodes.get(id);
+      if (!node) continue;
+      const open = this.turnOpen(node);
+      const { items, turnEndIndex } = stoppedTurnItems(node.transcript, open);
+      const cancelled = new Set<string>();
+      for (const t of items) {
+        if (t.kind !== 'toolCall' || cancelled.has(t.toolCallId)) continue;
+        const tc = node.toolCalls.get(t.toolCallId);
+        if (
+          !tc ||
+          (tc.status !== undefined && tc.status !== 'pending' && tc.status !== 'in_progress')
+        )
+          continue;
+        // Set directly, not through `apply`: the diffs it carries were tracked when they arrived.
+        const updated: ToolCall = { ...tc, status: 'cancelled' };
+        node.toolCalls.set(tc.toolCallId, updated);
+        cancelled.add(tc.toolCallId);
+        this.toolCallEmitter.fire({ sessionId: id, toolCall: updated });
+      }
+      if (cancelled.size) this.changed(id, 'toolCalls', 'transcript');
+      if (!open) {
+        this.cancelSummaryCommands(node, turnEndIndex, cancelled);
+        continue;
+      }
+      if (node.reportedState) node.reportedState = { state: 'idle', stopReason: 'cancelled' };
+      node.stopReason = 'cancelled';
+      node.error = undefined;
+      node.lastTurnEndedAt = this.now().toISOString();
+      this.pushTurnEnd(node, 'cancelled');
+      this.recompute(id);
+      this.changedWithAncestors(id, 'state', 'transcript');
+    }
+  }
+
+  /** #303: the walkthrough of an ended turn shows the commands the stop cancelled as cancelled, not "unknown". */
+  private cancelSummaryCommands(
+    node: SessionNode,
+    turnEndIndex: number | undefined,
+    cancelled: ReadonlySet<string>,
+  ): void {
+    const end = turnEndIndex === undefined ? undefined : node.transcript[turnEndIndex];
+    if (end?.kind !== 'turnEnd' || !end.summary || turnEndIndex === undefined) return;
+    const { summary } = end;
+    if (!summary.commands.some((c) => cancelled.has(c.toolCallId) && c.outcome === 'unknown'))
+      return;
+    node.transcript[turnEndIndex] = {
+      ...end,
+      summary: {
+        ...summary,
+        commands: summary.commands.map((c) =>
+          cancelled.has(c.toolCallId) && c.outcome === 'unknown'
+            ? { ...c, outcome: 'cancelled' }
+            : c,
+        ),
+      },
+    };
+    this.changed(node.id, 'transcript');
   }
 
   /** A pending permission / elicitation; with `detail`, also a card in the node's transcript. */
