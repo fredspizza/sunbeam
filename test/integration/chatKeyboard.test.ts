@@ -201,11 +201,9 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     assert.equal(api.chat.isOpen(other), false, 'the other session was not used');
   });
 
-  test('Alt+K can follow the file across sibling worktrees', async () => {
+  test('Alt+K follows the file across sibling worktrees, else goes to the last active chat (#314)', async () => {
     const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-selection-')));
     const repo = path.join(base, 'repo');
-    const setting = 'chat.matchSelectionToSessionFolders';
-    const previous = config().inspect<boolean>(setting)?.globalValue;
     const opened: string[] = [];
     try {
       await fs.mkdir(repo);
@@ -223,7 +221,6 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
       );
       const editor = await vscode.window.showTextDocument(doc);
       editor.selection = new vscode.Selection(0, 0, 0, 6);
-      await config().update(setting, true, vscode.ConfigurationTarget.Global);
       await vscode.commands.executeCommand('sunbeam.addSelectionToChat');
       await waitFor(
         () => api.chat.activeChat() === a || !!api.chat.rendered(b)?.attachments.length,
@@ -238,8 +235,22 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
       );
       assert.match(api.chat.rendered(a)!.attachments[0]!, /shared\.txt:1-1$/);
       assert.equal(api.chat.rendered(b)?.attachments.length ?? 0, 0);
+
+      // A file no session works on: the last active chat takes it, without a picker.
+      const outside = path.join(base, 'outside.txt');
+      await fs.writeFile(outside, 'elsewhere');
+      api.chat.open(b);
+      await waitFor(() => api.chat.activeChat() === b, 5000, 'chat B active again');
+      const other = await vscode.window.showTextDocument(vscode.Uri.file(outside));
+      other.selection = new vscode.Selection(0, 0, 0, 4);
+      void vscode.commands.executeCommand('sunbeam.addSelectionToChat');
+      await waitFor(
+        () => api.chat.rendered(b)?.attachments.length === 1,
+        10_000,
+        'attachment in B',
+      );
+      assert.match(api.chat.rendered(b)!.attachments[0]!, /outside\.txt:1-1$/);
     } finally {
-      await config().update(setting, previous, vscode.ConfigurationTarget.Global);
       for (const id of opened) await api.sessions.close(id);
       await fs.rm(base, { recursive: true, force: true });
     }

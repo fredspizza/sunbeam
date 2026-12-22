@@ -285,12 +285,15 @@ transcript items link out to files, per-edit diffs and other sessions' chats.
     at most 64 paths looked at); one that does not fit the budget is left out alone, so other previews keep theirs.
     Other images (remote, outside, too large) show an empty frame. The chat's CSP is unchanged and stays the
     backstop.
-- "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62): sends the current selection as an
-  embedded resource to the last active chat tab's session (its parent for a subagent tab), else the session
-  selected in the Sessions panel. Only when neither is connected does a QuickPick ask which session.
-  With `sunbeam.chat.matchSelectionToSessionFolders` enabled, local files first narrow the candidates to sessions
-  whose working folder or additional directories contain the file, as for IDE actions. When none match, show a
-  notice and leave all drafts untouched. Untitled and virtual editors keep the default routing.
+- "Add Selection to Chat" (editor context menu, `Alt+K` with a selection, #62, #314): sends the current selection
+  as an embedded resource to a connected session's chat:
+  1. A local file goes to a session whose working folder or additional directories contain it. When one matching
+     folder contains another (a worktree inside the main checkout), only the sessions with the deepest one count.
+     Among several: the last active chat tab's session (its parent for a subagent tab), else the session selected in
+     the Sessions panel, else a QuickPick of the matching sessions.
+  2. When no session's folders contain the file, and for untitled and virtual documents: the last active chat tab's
+     session, else the selected one, whichever is connected first; else the only connected session, else a QuickPick
+     of all of them.
 - Keyboard (#62):
   - `Cmd+Esc` / `Ctrl+Esc` ("Toggle Focus Between Editor and Chat") goes from anywhere to the last active chat tab
     (else the selected session's chat), opening it if it is closed. From a chat tab it goes back to the last text

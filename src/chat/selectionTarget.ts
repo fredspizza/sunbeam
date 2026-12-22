@@ -1,5 +1,26 @@
+import path from 'node:path';
 import { type SessionStore } from '../model/SessionStore';
 import { type SessionLive } from '../model/types';
+import { isWithinRoots } from '../util/roots';
+import { sessionsForFile } from './sessionsForFile';
+
+/**
+ * The sessions Add Selection to Chat chooses from (#314): the connected ones working in the file's folder, those
+ * with the deepest folder when one contains another (a worktree inside the main checkout). Every connected session
+ * when none does, or without a local file.
+ */
+export function selectionCandidates(store: SessionStore, file: string | undefined): SessionLive[] {
+  const matching = file === undefined ? [] : sessionsForFile(store, file);
+  if (file === undefined || !matching.length) return store.topLevel().filter((s) => s.connected);
+  const depth = (s: SessionLive) =>
+    Math.max(
+      ...[s.record.cwd, ...s.record.additionalDirectories]
+        .filter((root) => isWithinRoots(file, [root]))
+        .map((root) => path.resolve(root).length),
+    );
+  const deepest = Math.max(...matching.map(depth));
+  return matching.filter((s) => depth(s) === deepest);
+}
 
 /** A disconnected chat can still be the last active tab. Try the panel selection before asking. */
 export function selectionChatTarget(

@@ -3,9 +3,8 @@ import * as vscode from 'vscode';
 import { type SessionStore } from '../model/SessionStore';
 import { type TrackingBroker } from '../model/TrackingBroker';
 import { type ChatPanels } from './ChatPanels';
-import { selectionChatTarget } from './selectionTarget';
+import { selectionCandidates, selectionChatTarget } from './selectionTarget';
 import { nodeTitle } from './chatPresentation';
-import { sessionsForFile } from './sessionsForFile';
 
 /**
  * "Respond to Pending Request…" (keyboard fallback for permission / elicitation cards), "Add Selection
@@ -80,20 +79,9 @@ export function registerChatCommands(deps: {
         return;
       }
       const file = editor.document.uri;
-      const matchFolders =
-        file.scheme === 'file' &&
-        vscode.workspace
-          .getConfiguration('sunbeam')
-          .get<boolean>('chat.matchSelectionToSessionFolders', false);
-      const sessions = matchFolders
-        ? sessionsForFile(store, file.fsPath)
-        : store.topLevel().filter((s) => s.connected);
+      const sessions = selectionCandidates(store, file.scheme === 'file' ? file.fsPath : undefined);
       if (sessions.length === 0) {
-        void vscode.window.showInformationMessage(
-          matchFolders
-            ? 'No connected session includes this file in its folders.'
-            : 'No connected session to send the selection to.',
-        );
+        void vscode.window.showInformationMessage('No connected session to send the selection to.');
         return;
       }
       const preferred = selectionChatTarget(

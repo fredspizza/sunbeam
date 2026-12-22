@@ -435,7 +435,7 @@ action.
   prompt editor) sends a prompt into the running turn without cancelling it when the agent can take it: v1
   `_session/steering`, v2 any `session/prompt` (#84).
 - Keyboard (#62): `Cmd/Ctrl+Esc` toggles focus between the editor and the last active chat; `Alt+K` adds the editor
-  selection to that chat (optionally limited to matching session folders, chat spec §4).
+  selection to a session whose folders contain the file, else to that chat (#314, chat spec §4).
   In the composer `ArrowUp`/`ArrowDown` recall the session's earlier prompts, `Shift+Tab`
   switches the mode, and `Escape` cancels the running turn once no popup is open. A history button lists the earlier
   prompts (filtered by the input) to put one back into the input.

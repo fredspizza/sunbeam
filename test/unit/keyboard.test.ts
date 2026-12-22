@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { selectionChatTarget } from '../../src/chat/selectionTarget';
+import { selectionCandidates, selectionChatTarget } from '../../src/chat/selectionTarget';
 import { promptHistory } from '../../src/chat/chatPresentation';
 import {
   filterHistory,
@@ -201,6 +201,54 @@ suite('keyboard shortcuts (#62)', () => {
       assert.equal(selectionChatTarget(store, candidates, 'B', 'child'), 'A');
       assert.equal(selectionChatTarget(store, candidates, 'C', 'A'), 'C');
       assert.equal(selectionChatTarget(store, candidates, 'B', undefined), undefined);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  test('Add Selection prefers the connected sessions whose folders contain the file (#314)', () => {
+    const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    try {
+      const add = (
+        id: string,
+        cwd: string,
+        additionalDirectories: string[] = [],
+        connected = true,
+      ) =>
+        store.addSession(
+          {
+            id,
+            harnessId: 'claude-agent',
+            cwd,
+            additionalDirectories,
+            archived: false,
+            lastSeenAt: '2026-01-01T00:00:00.000Z',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          { connected, protocolVersion: 1 },
+        );
+      add('main', '/work/repo');
+      add('nested', '/work/repo/.worktrees/x');
+      add('sibling', '/work/sibling');
+      add('sibling2', '/other', ['/work/sibling/']);
+      add('gone', '/work/gone', [], false);
+      const ids = (file?: string) => selectionCandidates(store, file).map((s) => s.id);
+      const connected = ['main', 'nested', 'sibling', 'sibling2'];
+      assert.deepEqual(ids('/work/repo/a.ts'), ['main']);
+      assert.deepEqual(ids('/work/repo/.worktrees/x/a.ts'), ['nested'], 'the deepest folder');
+      assert.deepEqual(
+        ids('/work/sibling/a.ts'),
+        ['sibling', 'sibling2'],
+        'only the matching ones',
+      );
+      assert.deepEqual(ids('/elsewhere/a.ts'), connected, 'outside every session');
+      assert.deepEqual(ids('/work/gone/a.ts'), connected, 'a disconnected session does not count');
+      assert.deepEqual(ids(), connected, 'untitled or virtual');
+      const target = (file: string, last?: string, selected?: string) =>
+        selectionChatTarget(store, selectionCandidates(store, file), last, selected);
+      assert.equal(target('/work/sibling/a.ts', 'main', 'sibling2'), 'sibling2');
+      assert.equal(target('/work/sibling/a.ts', 'main', 'nested'), undefined, 'asks among the two');
+      assert.equal(target('/elsewhere/a.ts', 'nested', 'main'), 'nested', 'the last active chat');
     } finally {
       store.dispose();
     }
