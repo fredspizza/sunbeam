@@ -13,7 +13,10 @@ const record: SessionRecord = {
   lastSeenAt: '2026-01-01T00:00:00.000Z',
 };
 
-/** A chat in one line each: `> text` is a user prompt, `[id]` a run card, anything else an agent message. */
+/**
+ * A chat in one line each: `> text` is a user prompt (`>id> text` with a message ID the agent keeps), `[id]` a run
+ * card, anything else an agent message.
+ */
 class Chat {
   readonly logger = new MemoryLogger();
   readonly store: SessionStore;
@@ -37,13 +40,13 @@ class Chat {
           state: 'done',
         });
       else {
-        const user = line.startsWith('> ');
+        const [, id, text] = /^>(?:(\w+)>)? (.*)$/.exec(line) ?? [];
         this.store.apply('s', [
           {
             type: 'MessageUpsert',
-            role: user ? 'user' : 'agent',
-            messageId: `m${this.ids++}`,
-            text: user ? line.slice(2) : line,
+            role: text === undefined ? 'agent' : 'user',
+            messageId: id ?? `m${this.ids++}`,
+            text: text ?? line,
           },
         ]);
       }
@@ -136,9 +139,25 @@ suite('Run cards across a history replay (#136)', () => {
     assert.deepEqual(chat.reload(['> a', '> b']), ['> a', '[r1]', '> b', '[r2]']);
   });
 
-  test('a replay without prompts puts the cards at the end and logs it', () => {
-    const chat = new Chat(['> a', '[r1]']);
-    assert.deepEqual(chat.reload(['summary']), ['summary', '[r1]']);
+  test('a missing prompt with a repeated text is told apart by the message IDs the agent keeps', () => {
+    const chat = new Chat(['>u1> go', '[r1]', '>u2> go', '[r2]', '>u3> next']);
+    assert.deepEqual(chat.reload(['>u2> go', '>u3> next']), ['[r1]', '> go', '[r2]', '> next']);
+  });
+
+  test('a card whose own prompt fell out of the cache stays right before the next one', () => {
+    const chat = new Chat(['[r1]', '> c', 'three'], 5);
+    assert.deepEqual(chat.reload(['> a', 'one', '> b', 'two', '> c', 'three']), [
+      '> b',
+      'two',
+      '[r1]',
+      '> c',
+      'three',
+    ]);
+  });
+
+  test('a replay without prompts: cards of a turn go to the end, logged; others stay at the start', () => {
+    const chat = new Chat(['[r0]', '> a', '[r1]']);
+    assert.deepEqual(chat.reload(['summary']), ['[r0]', 'summary', '[r1]']);
     assert.equal(chat.logger.lines.length, 1);
   });
 

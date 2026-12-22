@@ -7,15 +7,20 @@ import { type TranscriptItem } from './types';
 
 export type DelegationItem = Extract<TranscriptItem, { kind: 'delegation' }>;
 
+interface Prompt {
+  id: string | undefined;
+  text: string;
+}
+
 /** The visible run cards of a transcript that is about to be replayed, and the prompts that place them. */
 export interface SetAsideCards {
-  prompts: string[];
+  prompts: Prompt[];
   /** By run ID. `turn`: index in `prompts`, -1 before the first one, undefined for a run started since. */
   cards: Map<string, { item: DelegationItem; turn: number | undefined }>;
 }
 
-const promptText = (t: TranscriptItem): string | undefined =>
-  t.kind === 'message' && t.role === 'user' ? t.text.trim() : undefined;
+const promptOf = (t: TranscriptItem): Prompt | undefined =>
+  t.kind === 'message' && t.role === 'user' ? { id: t.messageId, text: t.text.trim() } : undefined;
 
 export function setAsideCards(
   transcript: readonly TranscriptItem[],
@@ -23,8 +28,8 @@ export function setAsideCards(
 ): SetAsideCards {
   const aside: SetAsideCards = { prompts: [], cards: new Map() };
   for (const t of transcript.slice(clearedFrom(transcript))) {
-    const text = promptText(t);
-    if (text !== undefined) aside.prompts.push(text);
+    const prompt = promptOf(t);
+    if (prompt) aside.prompts.push(prompt);
     else if (t.kind === 'delegation' && !skip(t))
       aside.cards.set(t.runId, { item: t, turn: aside.prompts.length - 1 });
   }
@@ -32,10 +37,19 @@ export function setAsideCards(
 }
 
 /**
- * Matches prompts by text, keeping their order (a longest common subsequence), so repeated texts and prompts
- * missing on either side do not shift the others. Returns the index in `after` per prompt of `before`.
+ * Matches prompts by message ID where the replay kept it, else by text, keeping their order (a longest common
+ * subsequence), so repeated texts and prompts missing on either side do not shift the others. Returns the index in
+ * `replayed` per earlier prompt.
  */
-function matchPrompts(before: readonly string[], after: readonly string[]): (number | undefined)[] {
+function matchPrompts(
+  earlier: readonly Prompt[],
+  replayed: readonly Prompt[],
+): (number | undefined)[] {
+  const ids = new Set(earlier.map((p) => p.id));
+  const kept = new Set(replayed.map((p) => p.id).filter((id) => id && ids.has(id)));
+  const key = (p: Prompt) => (kept.has(p.id) ? `id ${p.id ?? ''}` : `text ${p.text}`);
+  const before = earlier.map(key);
+  const after = replayed.map(key);
   const matches = new Array<number | undefined>(before.length).fill(undefined);
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) {
@@ -65,20 +79,30 @@ function matchPrompts(before: readonly string[], after: readonly string[]): (num
 }
 
 /**
- * The replayed turn of each earlier turn. A prompt without a match (the agent replays another text, or not at all)
- * takes the unmatched prompt with the same position between its matched neighbors, else the nearest earlier turn;
- * -1 is before the first prompt.
+ * The replayed turn of an earlier turn, both -1 before the first prompt. A prompt without a match (the agent replays
+ * another text, or not at all) takes the unmatched prompt with the same position between its matched neighbors, else
+ * the nearest earlier turn. Turns before the first match count back from it: the replay may go further back.
  */
-function replayedTurns(before: readonly string[], after: readonly string[]): number[] {
-  const matches = matchPrompts(before, after);
+function replayedTurns(
+  earlier: readonly Prompt[],
+  replayed: readonly Prompt[],
+): (turn: number) => number {
+  const matches = matchPrompts(earlier, replayed);
+  const first = matches.findIndex((m) => m !== undefined);
+  const firstMatch = matches[first];
+  const nextMatch: number[] = [];
+  for (let i = matches.length - 1, next = replayed.length; i >= 0; i--)
+    nextMatch[i] = next = matches[i] ?? next;
   const turns: number[] = [];
   let previous = -1;
   matches.forEach((match, i) => {
-    const next = matches.slice(i).find((m) => m !== undefined) ?? after.length;
-    previous = match ?? Math.min(previous + 1, next - 1);
+    previous = match ?? Math.min(previous + 1, (nextMatch[i] ?? replayed.length) - 1);
     turns.push(previous);
   });
-  return turns;
+  return (turn) =>
+    firstMatch !== undefined && turn < first
+      ? Math.max(-1, firstMatch - (first - turn))
+      : (turns[turn] ?? -1);
 }
 
 /**
@@ -89,25 +113,24 @@ export function restoreCards(transcript: TranscriptItem[], aside: SetAsideCards)
   if (!aside.cards.size) return 0;
   const from = clearedFrom(transcript);
   const promptAt: number[] = [];
-  const after: string[] = [];
+  const replayed: Prompt[] = [];
   transcript.forEach((t, i) => {
-    const text = i < from ? undefined : promptText(t);
-    if (text === undefined) return;
+    const prompt = i < from ? undefined : promptOf(t);
+    if (!prompt) return;
     promptAt.push(i);
-    after.push(text);
+    replayed.push(prompt);
   });
-  const turns = replayedTurns(aside.prompts, after);
+  const replayedTurn = replayedTurns(aside.prompts, replayed);
   // The chat starts at the last `/clear`: a card above it would be hidden.
-  const first = after[0] !== undefined && isClearCommand(after[0]) ? 0 : -1;
+  const min = replayed[0] && isClearCommand(replayed[0].text) ? 0 : -1;
   const byIndex = new Map<number, DelegationItem[]>();
   let unplaced = 0;
   for (const { item, turn } of aside.cards.values()) {
     let index = transcript.length;
-    if (turn !== undefined && turn >= 0 && !after.length) unplaced++;
-    else if (turn !== undefined) {
-      const replayed = Math.max(first, turns[turn] ?? -1);
-      index = promptAt[replayed + 1] ?? transcript.length;
-    }
+    if (turn !== undefined && replayed.length)
+      index = promptAt[Math.max(min, replayedTurn(turn)) + 1] ?? transcript.length;
+    else if (turn === -1) index = 0;
+    else if (turn !== undefined) unplaced++;
     const group = byIndex.get(index);
     if (group) group.push(item);
     else byIndex.set(index, [item]);
