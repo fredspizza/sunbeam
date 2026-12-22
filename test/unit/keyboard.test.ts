@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { selectionChatTarget } from '../../src/chat/selectionTarget';
 import { promptHistory } from '../../src/chat/chatPresentation';
 import {
   filterHistory,
@@ -175,5 +176,33 @@ suite('keyboard shortcuts (#62)', () => {
       assert.equal(nextMode(session([])), undefined);
       assert.equal(nextMode(session([modeOption('ask', ['ask'])])), undefined);
     });
+  });
+
+  test('Add Selection tries the selected session when the last active chat is disconnected', () => {
+    const store = new SessionStore({ logger: new MemoryLogger(), debounceMs: 1 });
+    try {
+      for (const id of ['A', 'B', 'C']) {
+        store.addSession(
+          {
+            id,
+            harnessId: 'claude-agent',
+            cwd: `/work/${id}`,
+            additionalDirectories: [],
+            archived: false,
+            lastSeenAt: '2026-01-01T00:00:00.000Z',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          { connected: id !== 'B', protocolVersion: 1 },
+        );
+      }
+      store.apply('A', [{ type: 'SubagentUpsert', childId: 'child', patch: { title: 'child' } }]);
+      const candidates = store.topLevel().filter((s) => s.connected);
+      assert.equal(selectionChatTarget(store, candidates, 'B', 'A'), 'A');
+      assert.equal(selectionChatTarget(store, candidates, 'B', 'child'), 'A');
+      assert.equal(selectionChatTarget(store, candidates, 'C', 'A'), 'C');
+      assert.equal(selectionChatTarget(store, candidates, 'B', undefined), undefined);
+    } finally {
+      store.dispose();
+    }
   });
 });
