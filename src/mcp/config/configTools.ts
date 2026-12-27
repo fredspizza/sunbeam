@@ -848,7 +848,13 @@ export function registerConfigTools(server: McpServer, port: ConfigControlPort):
         if (input[key] !== undefined) raw[key] = input[key];
       raw['label'] ??= id;
       const problems: string[] = [];
-      const [preset] = parseStartPresets([raw], 'preset', (m) => problems.push(m));
+      // Only invalid parts refuse the call: a template the user wrote may stay (`presetSecrets` refuses new ones).
+      const [preset] = parseStartPresets(
+        [raw],
+        'preset',
+        (m) => problems.push(m),
+        () => undefined,
+      );
       if (!preset || problems.length)
         return refuse(problems.length ? problems : ['invalid preset']);
       const secrets = presetSecrets(raw, before);

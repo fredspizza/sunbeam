@@ -194,6 +194,24 @@ suite('Manage Harnesses: settings list edits (#160)', () => {
     ]);
   });
 
+  test('a template in a preset does not block saving the form; invalid parts do (#168)', () => {
+    const target = { taken: new Set<string>(), needsCommand: false };
+    const preset = {
+      id: 'p',
+      configOptions: { model: '${env:MODEL}' },
+      startupCommands: ['/login ${env:TOKEN}'],
+    };
+    assert.deepEqual(formErrors(form({ presets: JSON.stringify([preset]) }), target), []);
+    const errors = formErrors(
+      form({
+        presets: JSON.stringify([{ ...preset, startupCommands: ['/login ${env:TOKEN}', 7] }]),
+      }),
+      target,
+    );
+    assert.equal(errors.length, 1);
+    assert.match(errors[0] ?? '', /^Presets\[0\]\.startupCommands\[1\]: expected/);
+  });
+
   test('form errors: id, command, env names, presets and MCP servers JSON', () => {
     const taken = new Set(['codex']);
     assert.deepEqual(

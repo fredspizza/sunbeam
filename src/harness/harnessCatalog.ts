@@ -227,7 +227,14 @@ export function formErrors(form: HarnessForm, target: FormTarget): string[] {
     if (parsed.error) errors.push(`Presets: ${parsed.error}`);
     else if (!Array.isArray(parsed.value))
       errors.push('Presets: expected a JSON array of presets.');
-    else parseStartPresets(parsed.value, 'Presets', (m) => errors.push(m));
+    // A template is kept and only logged when the settings load (#168), so it must not block saving.
+    else
+      parseStartPresets(
+        parsed.value,
+        'Presets',
+        (m) => errors.push(m),
+        () => undefined,
+      );
   }
   if (form.mcpServers.trim()) {
     const parsed = parseJson(form.mcpServers);
