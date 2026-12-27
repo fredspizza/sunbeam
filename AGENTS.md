@@ -62,7 +62,9 @@ Where reality differs from the spec, follow reality and document it.
 ## Conventions
 
 - TypeScript strict mode, esbuild bundle, ESLint + Prettier. No `any` without a comment explaining why.
-- Every TS, JS and Astro file starts with the copyright header (copy it from any file; ESLint checks it, #335):
+- Every TS and JS file starts with the copyright header below (copy it from any file, #335). In an Astro file it goes
+  right after the opening `---`, inside the frontmatter: a comment on line 1 breaks the frontmatter. ESLint checks
+  the TS and JS files outside `site/`; the site's own ESLint (#334) will check `site/` and its Astro files.
 
   ```ts
   /*

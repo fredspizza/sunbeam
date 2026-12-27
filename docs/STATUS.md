@@ -894,8 +894,18 @@ of the plugin's auto-fix; `site/` files get the header now and #334 turns on the
   ```
 
 - **Rule**: eslint-plugin-headers 1.3.5 `header-format` on `**/*.{ts,js,mjs,cjs}`. Like the Checkstyle rule it
-  accepts any year or year range and any holder, and requires `MIT`. The plugin is ISC-licensed (the issue said MIT;
-  ISC is also OSI-approved).
+  accepts any year or year range and any holder, and requires exactly `MIT`. The plugin matches `content` as a prefix
+  of the comment, so a literal `MIT` also passed `MIT-0`, `MIT OR Apache-2.0` and extra lines after it (review
+  finding); a `(license)` placeholder with the lookahead pattern `MIT(?=\n $)` now requires the comment to end there
+  (checked: `MIT`, a year range and CRLF line endings pass; `MIT-0`, `MITT`, `MIT OR …`, `MIT AND …`, `Apache-2.0` and
+  an extra line fail; `--fix` still changes nothing). The plugin is ISC-licensed (the issue said MIT; ISC is also
+  OSI-approved).
+- **Comment-only files**: a file with only comments (e.g. a `.d.ts` of `/// <reference …>` lines) fails with "No
+  header found" even with the right header, because the plugin needs a code token (review finding). No such file
+  exists. An inline `eslint-disable` cannot help (the error is at line 1, before it), so such a file turns the rule
+  off in a per-file block of `eslint.config.mjs` (checked with a throwaway file); the config comment says how.
+- **Site files**: ESLint ignores `site/`, so its Astro and TS files carry the header unchecked until #334 adds the
+  site's ESLint. AGENTS.md now says this, and that an Astro header goes after the opening `---` (review finding).
 - **Why no auto-fix**: the plugin's fix replaces a file's leading comment instead of adding above it (tested: a file
   description, an export's JSDoc and an `eslint-disable` directive were deleted), and 167 of the 380 files start with
   such a comment. The patterns therefore have no default values, which makes header errors unfixable, and
