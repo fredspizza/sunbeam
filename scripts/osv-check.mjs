@@ -2,7 +2,7 @@
 // Fails on High or Critical vulnerabilities in production dependencies; everything else (lower severities,
 // devDependencies) is reported but passes. A finding with no severity in a production dependency fails, so an
 // unrated advisory is looked at rather than missed.
-// To accept a finding, add it to osv-scanner.toml next to the lockfile ([[IgnoredVulns]] with id, ignoreUntil
+// To accept a finding, add it to osv-scanner.toml next to the lockfile ([[IgnoredVulns]] with id, effectiveUntil
 // and reason); OSV-Scanner loads that file itself.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -89,13 +89,14 @@ function rate(group, vulns) {
 }
 
 /**
- * @param {{ packages: Record<string, { name?: string, version?: string, dev?: boolean, devOptional?: boolean, link?: boolean }> }} lock
+ * @param {{ packages: Record<string, { name?: string, version?: string, dev?: boolean, link?: boolean }> }} lock
  */
 function productionPackages(lock) {
   const names = new Set();
   for (const [key, entry] of Object.entries(lock.packages)) {
-    if (key === '' || entry.link === true || entry.dev === true || entry.devOptional === true)
-      continue;
+    // Only `dev` is development-only. `devOptional` (a devDependency that is also an optional dependency of a
+    // production package) is still installed with `--omit dev`, so it counts as production.
+    if (key === '' || entry.link === true || entry.dev === true) continue;
     const name = entry.name ?? key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
     names.add(`${name}@${String(entry.version)}`);
   }
