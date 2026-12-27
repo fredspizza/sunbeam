@@ -23,7 +23,7 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | cspell 10 | `cspell.json`, `project-words.txt` | `spell` | Code, config and docs spelling; project dictionary |
 | OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
 | gitleaks 8 | `scripts/secrets.mjs`, `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history incl. merge diffs, fails on a shallow clone; in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
-| c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **94 % lines** and **86 % branches** (measured 94.00 % / 86.99 %, rounded down). Webview code (`src/chat/webview/**`, `src/views/newSession/webview/**`) runs in Chromium renderers and is excluded (#339). Report: `coverage/index.html` (gitignored) (#331) |
+| c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **93 % lines** and **86 % branches** (measured 94.00 % / 86.99 %; branches rounded down, lines one point lower for run-to-run variance). Webview code (`src/chat/webview/**`, `src/views/newSession/webview/**`) runs in Chromium renderers and is excluded (#339). Report: `coverage/index.html` (gitignored) (#331) |
 | CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix`, then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
 
@@ -893,8 +893,9 @@ and `npm test` is unchanged.
   each file read as 100 % covered with no branches. Final report keys are plain paths, which `**/src/**` also matches.
 - **`all: true`**: a source file that no test loads counts as uncovered. Seven type-only files (946 of 51,364 lines,
   e.g. `src/acp/types.ts`) emit no code and so count as 0 %; the floor was measured with them included.
-- **Floor**: lines 94, branches 86 (functions and statements unchecked), measured on 1004 unit and 278 integration
-  tests. Lines measured exactly 94.00 %, so the line floor has no margin.
+- **Floor**: lines 93, branches 86 (functions and statements unchecked), measured on 1004 unit and 278 integration
+  tests. Lines measured exactly 94.00 % and the totals vary slightly between runs, so the line floor is one point below
+  the rounded-down value (user decision on the PR) to keep a run from failing on noise.
 - **Outputs**: `coverage/` is gitignored and ignored by ESLint, Prettier and cspell.
 - **Checks**: `npm run check:full` passed: vulnerability scan, coverage (1004 unit and 278 integration tests, 94.01 %
   lines and 86.99 % branches; the totals vary by a few branches between runs), the packaging gate and the VSIX smoke
