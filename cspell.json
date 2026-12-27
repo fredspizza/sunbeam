@@ -31,6 +31,7 @@
     "skills/**",
     "package-lock.json",
     "*.vsix",
+    "*.cdx.json",
     "test/golden/**",
     "docs/architecture.svg",
     "project-words.txt",

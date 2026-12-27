@@ -2,7 +2,7 @@
 # Fast checks only; `npm run check:full` is the full quality gate.
 
 pre-commit:
-  piped: true # format first, then lint the formatted files
+  piped: true # format first, then lint the formatted files, then scan for secrets
   jobs:
     - name: prettier
       glob: '*.{ts,js,mjs,cjs,json,jsonc,yml,yaml}'
@@ -12,6 +12,9 @@ pre-commit:
       glob: '*.{ts,js,mjs,cjs}'
       run: npx eslint --fix --no-warn-ignored {staged_files}
       stage_fixed: true
+    # Secrets in the staged changes (#333); fails with an install hint when gitleaks is missing.
+    - name: gitleaks
+      run: node scripts/require-tool.mjs gitleaks && gitleaks git --pre-commit --staged --redact --no-banner
 
 pre-push:
   parallel: true

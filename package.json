@@ -2320,7 +2320,11 @@
     "lint:md": "markdownlint-cli2",
     "spell": "cspell --no-progress \"**/*.{ts,mjs,cjs,json,md,yml,yaml}\" \".*rc\"",
     "check": "npm run format:check && npm run typecheck && npm run lint && npm run arch && npm run knip && npm run lint:md && npm run spell",
-    "check:full": "npm run check && npm test && npm run package:check && npm run package:smoke",
+    "check:full": "npm run check && npm run vulns && npm test && npm run package:check && npm run package:smoke",
+    "vulns": "node scripts/osv-check.mjs",
+    "secrets": "node scripts/secrets.mjs",
+    "sbom": "cyclonedx-npm --omit dev --flatten-components --output-reproducible --mc-type application --output-file out/sbom.raw.cdx.json && node scripts/sbom.mjs",
+    "release": "npm run secrets && npm run check:full && npm run package && npm run sbom",
     "test": "npm run build && npm run test:unit && npm run test:integration",
     "test:unit": "mocha --ui tdd --exit --require out/test/support/openHandles.js \"out/test/unit/**/*.test.js\"",
     "test:integration": "node scripts/run-integration.mjs",
@@ -2349,6 +2353,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "^7.0.1",
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
     "@eslint/js": "^10.0.1",
     "@types/mocha": "^10.0.10",

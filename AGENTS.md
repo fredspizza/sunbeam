@@ -92,13 +92,17 @@ Where reality differs from the spec, follow reality and document it.
 - `npm run build` | `npm run watch` | `npm test` | `npm run package`
 - `npm run test:real-agent`: opt-in check against the real Claude Agent (uses your Claude login; not part of `npm test`).
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) |
-  `npm run check:full` (`check` + tests + packaging gate). Tools and configs: `docs/STATUS.md` → Tooling.
+  `npm run check:full` (`check` + vulnerability scan + tests + packaging gate). Tools and configs: `docs/STATUS.md` →
+  Tooling.
+- `npm run release`: full-history secret scan, `check:full`, VSIX and CycloneDX SBOM. Needs
+  `brew install osv-scanner gitleaks`.
 - F5 launches the Extension Development Host.
 
 ## Quality gate
 
 No CI pipeline yet. `npm run check:full` run locally is the quality gate; the lefthook hooks run the
-fast checks automatically.
+fast checks automatically, including gitleaks on staged changes. `check:full` fails on High or Critical vulnerabilities
+in production dependencies (OSV-Scanner).
 
 ## Safety rules
 
