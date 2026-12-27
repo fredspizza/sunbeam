@@ -40,8 +40,18 @@ for (const result of report.results ?? []) {
   for (const pkg of result.packages ?? []) {
     const { name, version } = pkg.package;
     const prod = production.has(`${name}@${version}`);
-    for (const group of pkg.groups ?? []) {
-      const severity = rate(group, pkg.vulnerabilities ?? []);
+    const vulns = pkg.vulnerabilities ?? [];
+    // Fail closed if the output format changes: a vulnerability in no group (or no `groups` at all) counts as its own
+    // group, so a finding is never skipped.
+    /** @type {{ ids: string[], max_severity?: string }[]} */
+    const groups = Array.isArray(pkg.groups) ? [...pkg.groups] : [];
+    for (const vuln of vulns) {
+      if (!groups.some((g) => Array.isArray(g.ids) && g.ids.includes(vuln.id))) {
+        groups.push({ ids: [vuln.id] });
+      }
+    }
+    for (const group of groups) {
+      const severity = rate(group, vulns);
       const line = `${name}@${version} ${prod ? 'prod' : 'dev '} ${severity.padEnd(8)} ${group.ids.join(', ')}`;
       if (prod && (severity === 'HIGH' || severity === 'CRITICAL' || severity === 'UNKNOWN')) {
         failing.push(line);

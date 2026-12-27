@@ -889,11 +889,13 @@ root lockfile is scanned (`site/` is #334).
   group). `devOptional` counts as production: npm sets it on a devDependency that is also an optional dependency of a
   production package, and `--omit dev` still installs it (review finding). Severity is the GitHub advisory label or,
   failing that, the CVSS score band. A production finding with neither fails (decided here: fail closed, so an unrated
-  advisory gets looked at). It runs in `check:full` right after `check`. It needs network access (osv.dev). Today it
-  reports five Low/Moderate findings, all in development-only packages (markdownlint's KaTeX, cspell's and the icon
-  generator's glob/minimatch). Checked against throwaway lock files with lodash 4.17.15 as a production and as a
-  `devOptional` package (both fail on three Highs) and minimist 1.2.0 (dev, Critical, listed only). Accepted findings
-  go in `osv-scanner.toml` with `effectiveUntil` (`ignoreUntil` is deprecated).
+  advisory gets looked at). For the same reason a vulnerability that is in no `groups` entry (or output with no
+  `groups` at all) is rated on its own instead of skipped (review finding; checked with a stub `osv-scanner` whose
+  output has no `groups`: a production High fails). It runs in `check:full` right after `check`. It needs network
+  access (osv.dev). Today it reports five Low/Moderate findings, all in development-only packages (markdownlint's
+  KaTeX, cspell's and the icon generator's glob/minimatch). Checked against throwaway lock files with lodash 4.17.15
+  as a production and as a `devOptional` package (both fail on three Highs) and minimist 1.2.0 (dev, Critical, listed
+  only). Accepted findings go in `osv-scanner.toml` with `effectiveUntil` (`ignoreUntil` is deprecated).
 - **Secrets**: pre-commit runs `gitleaks git --pre-commit --staged` after Prettier and ESLint (a staged fake GitHub
   token fails the hook). `npm run secrets` (`scripts/secrets.mjs`) scans the full history, 879 commits. Merge commits
   are scanned as their diff against the first parent (`--diff-merges=first-parent`): plain `git log -p` prints no diff
@@ -901,7 +903,11 @@ root lockfile is scanned (`site/` is #334).
   whose only secret is added in a merge). A shallow clone fails the scan instead of passing on a fraction of the
   history, so #298's checkout needs `fetch-depth: 0`. The scan found 25 matches, all fake tokens in the redaction tests
   (12 in their own commits, 13 again in the merges that brought them in); `.gitleaksignore` lists them by fingerprint
-  (commit, file, rule, line) rather than allowlisting `test/`, so a real secret in a test still fails.
+  (commit, file, rule, line) rather than allowlisting `test/`, so a real secret in a test still fails. That list is
+  only for history from before this branch: a new fake token gets an inline `gitleaks:allow` comment on its line,
+  which also covers the merge that brings it in. A fingerprint would not: the merge commit's diff reports the token
+  again under the merge SHA, known only after merging, so the next `npm run release` would fail (review finding;
+  checked with a throwaway repo whose fixture is merged with `--no-ff`).
 - **SBOM**: `npm run sbom` has `cyclonedx-npm --omit dev --flatten-components --output-reproducible --mc-type
   application` write `out/sbom.raw.cdx.json`, then `scripts/sbom.mjs` keeps only the packages with code in a
   production bundle (the esbuild metafile, via `shippedInputs` in `scripts/bundles.mjs`, now shared with the notices
