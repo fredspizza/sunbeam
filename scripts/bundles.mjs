@@ -1,4 +1,6 @@
-// esbuild options for the shipped bundles, shared by scripts/build.mjs and scripts/third-party-notices.mjs.
+// esbuild options for the shipped bundles, shared by scripts/build.mjs, scripts/third-party-notices.mjs and
+// scripts/sbom.mjs.
+import * as esbuild from 'esbuild';
 
 /** @param {boolean} production @returns {import('esbuild').BuildOptions} */
 export function nodeOptions(production) {
@@ -141,4 +143,28 @@ export function shippedBundles(production) {
       assetNames: '[name]',
     },
   ];
+}
+
+/**
+ * Input files (relative to `root`) that put code into a production bundle, from esbuild's metafile. Tree-shaken
+ * modules (no bytes in any output, e.g. lang-markdown's HTML support, #97) are left out: they do not ship.
+ * @param {string} root @returns {Promise<Set<string>>}
+ */
+export async function shippedInputs(root) {
+  const inputs = new Set();
+  for (const options of shippedBundles(true)) {
+    const result = await esbuild.build({
+      ...options,
+      absWorkingDir: root,
+      write: false,
+      metafile: true,
+      logLevel: 'silent',
+    });
+    for (const output of Object.values(result.metafile.outputs)) {
+      for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
+        if (bytesInOutput > 0) inputs.add(input);
+      }
+    }
+  }
+  return inputs;
 }

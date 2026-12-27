@@ -2,7 +2,7 @@
 // never skipped silently. Use as a module (`requireTool('gitleaks')`) or from a hook:
 // `node scripts/require-tool.mjs gitleaks`.
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
+import { realpathSync } from 'node:fs';
 
 /** Binaries installed outside npm, with how to install them. */
 const TOOLS = {
@@ -25,7 +25,8 @@ export function requireTool(name) {
   process.exit(1);
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === import.meta.filename) {
+// `import.meta.filename` has symlinks resolved, so resolve argv[1] the same way (a checkout under a symlinked folder).
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === import.meta.filename) {
   for (const name of process.argv.slice(2)) {
     if (!(name in TOOLS)) {
       console.error(`Unknown tool: ${name}`);

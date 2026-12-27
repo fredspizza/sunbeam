@@ -1,4 +1,4 @@
-# gitleaks findings that are not secrets (#333). One fingerprint per line: <commit>:<file>:<rule>:<line>.
+# gitleaks findings that are not secrets (#333). One fingerprint per line (merge commits included): <commit>:<file>:<rule>:<line>.
 # All are fake values in the redaction tests (they check that tokens are masked in logs and settings).
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:aws-access-token:1
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:aws-access-token:133
@@ -6,7 +6,20 @@
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:jwt:136
 4f0c3d665935d05e8f364e28bbda948b53e01bee:test/unit/configMcp.test.ts:generic-api-key:357
 4f0c3d665935d05e8f364e28bbda948b53e01bee:test/unit/configMcp.test.ts:generic-api-key:361
+5ea3c966d5ed6246d58e4b31c17cd0e98e4eb451:test/unit/temporarySessions.test.ts:aws-access-token:1
+5ea3c966d5ed6246d58e4b31c17cd0e98e4eb451:test/unit/temporarySessions.test.ts:aws-access-token:144
+5ea3c966d5ed6246d58e4b31c17cd0e98e4eb451:test/unit/temporarySessions.test.ts:gitlab-pat:146
+5ea3c966d5ed6246d58e4b31c17cd0e98e4eb451:test/unit/temporarySessions.test.ts:jwt:147
+7f7ec2aa21c0d24827f20081b7f8a8e082596209:test/integration/mcpManager.test.ts:generic-api-key:92
 b30442791df896e0cf8010fcb07205af8e6873fb:test/integration/mcpManager.test.ts:generic-api-key:86
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:138
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:139
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:141
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:221
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:269
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:357
+c31431c67217771d7074ccbd81ac9b9e65df77b2:test/unit/configMcp.test.ts:generic-api-key:361
+ca1511c91ff44356f697857976d779ed5426d6c2:test/integration/mcpManager.test.ts:generic-api-key:94
 f4755525e927731070ce6c10a57203daf957cf9a:test/unit/configMcp.test.ts:generic-api-key:135
 f4755525e927731070ce6c10a57203daf957cf9a:test/unit/configMcp.test.ts:generic-api-key:136
 f4755525e927731070ce6c10a57203daf957cf9a:test/unit/configMcp.test.ts:generic-api-key:138

@@ -2,30 +2,17 @@
 // (taken from esbuild's metafile, so the list matches what actually ships).
 //   node scripts/third-party-notices.mjs          write the file   (`npm run notices`)
 //   node scripts/third-party-notices.mjs --check  fail if it is out of date (used by `package:check`)
-import * as esbuild from 'esbuild';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { shippedBundles } from './bundles.mjs';
+import { shippedInputs } from './bundles.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const target = path.join(root, 'THIRD_PARTY_NOTICES.md');
 
 const packages = new Set();
-for (const options of shippedBundles(true)) {
-  const result = await esbuild.build({
-    ...options,
-    absWorkingDir: root,
-    write: false,
-    metafile: true,
-    logLevel: 'silent',
-  });
-  // Only modules with code in an output: tree-shaken ones (e.g. lang-markdown's HTML support, #97) do not ship.
-  for (const output of Object.values(result.metafile.outputs)) {
-    for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
-      const match = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(input);
-      if (match && bytesInOutput > 0) packages.add(match[1]);
-    }
-  }
+for (const input of await shippedInputs(root)) {
+  const match = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(input);
+  if (match) packages.add(match[1]);
 }
 
 function licenseFiles(dir) {
