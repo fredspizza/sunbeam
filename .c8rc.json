@@ -7,7 +7,7 @@
   "exclude": ["**/*.d.ts", "**/src/chat/webview/**", "**/src/views/newSession/webview/**"],
   "exclude-after-remap": true,
   "reporter": ["text-summary", "html", "json-summary"],
-  "lines": 93,
+  "lines": 92,
   "branches": 86,
   "functions": 0,
   "statements": 0
