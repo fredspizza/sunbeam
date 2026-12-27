@@ -59,6 +59,10 @@ export default defineConfig(
   // plugin's fix replaces a file's leading comment (a file description, JSDoc, an eslint-disable) instead of adding
   // above it. No `trailingNewlines` for the same reason: its fix inserts blank lines after any leading comment.
   // New files: copy the header from any existing file.
+  // A file with only comments (e.g. a .d.ts of `/// <reference …>` lines) fails with "No header found" even with the
+  // right header: the plugin needs a code token. An inline eslint-disable cannot help (the error is reported at
+  // line 1, before it), so give such a file the header and turn the rule off for it in a block after this one:
+  // `{ files: ['path/to/file.d.ts'], rules: { 'headers/header-format': 'off' } }`, with a comment saying why.
   {
     files: ['**/*.{ts,js,mjs,cjs}'],
     plugins: { headers },
@@ -71,8 +75,14 @@ export default defineConfig(
           blockPrefix: '\n',
           linePrefix: ' * ',
           blockSuffix: '\n ',
-          content: 'Copyright (year) (holder)\nSPDX-License-Identifier: MIT',
-          patterns: { year: { pattern: '\\d{4}(-\\d{4})?' }, holder: { pattern: '\\S.*' } },
+          content: 'Copyright (year) (holder)\nSPDX-License-Identifier: (license)',
+          patterns: {
+            year: { pattern: '\\d{4}(-\\d{4})?' },
+            holder: { pattern: '\\S.*' },
+            // The plugin matches `content` as a prefix of the comment, so a literal `MIT` would also pass `MIT-0`,
+            // `MIT OR …` or extra lines; the lookahead requires the comment to end right after `MIT`.
+            license: { pattern: 'MIT(?=\\n $)' },
+          },
         },
       ],
     },
