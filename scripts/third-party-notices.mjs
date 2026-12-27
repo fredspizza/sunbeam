@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Generates THIRD_PARTY_NOTICES.md: license texts of every npm package bundled into the VSIX
 // (taken from esbuild's metafile, so the list matches what actually ships).
 //   node scripts/third-party-notices.mjs          write the file   (`npm run notices`)

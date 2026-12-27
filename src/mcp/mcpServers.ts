@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * MCP servers passed to agents on session setup (#66). Three sources, later ones winning on a name clash:
  * the workspace `.mcp.json` (skipped for harnesses that read it themselves), the session's selection (#159) of the

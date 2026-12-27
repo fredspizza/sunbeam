@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Builds the extension bundle, the chat webview bundle, the test bundles and the mock ACP agent with esbuild.
 import * as esbuild from 'esbuild';
 import { cpSync, globSync, mkdirSync, rmSync } from 'node:fs';

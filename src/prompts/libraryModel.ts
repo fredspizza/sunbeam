@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The effective Prompt Library (#131) from its three sources, and the edits to the user's library. Pure.
  *

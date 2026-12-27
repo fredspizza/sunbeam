@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { redactText } from './redact';
 import { formatPayload, summarize, type Direction, type TrafficLevel } from './trafficFormat';
 

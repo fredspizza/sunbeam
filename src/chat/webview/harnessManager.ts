@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Harnesses panel (#160): the configured harnesses (edit form, enable/disable, reset or remove, add a custom
  * one) and the ACP Registry browser (Popular, all agents, legacy or unavailable ones at the bottom). Runs in the

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Resolves the MCP servers a session of a harness gets (#66): reads the sources, merges, expands variables and
  * makes stdio commands absolute (ACP requires an absolute `command`). File and PATH access are injected, so

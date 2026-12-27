@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Where a file card may split an agent message's Markdown (#187). Pure, shared by the webview and unit tests.
  */

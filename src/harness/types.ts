@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type StartOptionsSpec, type StartPreset } from './startOptions';
 
 /** Where the harness process runs. `session` = the session's cwd (default). */

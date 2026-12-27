@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { appendAnsi } from './ansi';
 import { h, icon, themeColor } from './dom';
 import { renderHtmlPreview } from './htmlPreview';

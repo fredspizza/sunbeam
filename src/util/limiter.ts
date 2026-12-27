@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Runs at most `max()` tasks at once; the rest wait in order (phase 8: parallel agent launches). */
 export class Limiter {
   private active = 0;

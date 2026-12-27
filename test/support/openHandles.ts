@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Mocha root hook for the unit tests (#196): after the whole run, names the handles (sockets, servers, child
  * processes, timers…) that tests left open. Such a handle keeps Node alive, so without `--exit` mocha would never

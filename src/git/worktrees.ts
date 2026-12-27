@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure helpers for session worktrees (phase 7): default branch names, the worktree location template, branch
  * name validation and `git worktree list --porcelain` parsing. No VS Code API, unit-tested in plain Node.

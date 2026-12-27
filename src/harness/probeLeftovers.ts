@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #213: files an agent keeps for a harness probe's session after `session/close`, when it offers no
  * `session/delete` (Antigravity's `agy acp` keeps every conversation). Only the probe's own session's files are

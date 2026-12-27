@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #159 PR B: the rules of Manage MCP Servers without VS Code API. The user, workspace and managed servers as rows,
  * the edit form and its checks (the #158/#168 secret rules for every scope), the entry a form saves, which scope's

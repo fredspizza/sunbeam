@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * IDE actions (#61): what "Fix with Sunbeam", Source Control "Add to Chat", "Fix Test with Sunbeam" and
  * "Resolve Merge Conflicts with Sunbeam" put into the chat. Pure (no VS Code API) for unit tests.

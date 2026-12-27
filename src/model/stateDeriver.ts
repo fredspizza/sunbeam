@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type PendingRequest, type ReportedState, type RunState } from './types';
 
 const KNOWN: ReadonlySet<string> = new Set(['running', 'idle', 'requires_action', 'unknown']);

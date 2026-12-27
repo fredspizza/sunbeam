@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The built-in Sunbeam MCP server (#66): one `McpServer` per request (as the MCP SDK requires), with the tools of
  * the enabled groups bound to one session's roots. Groups: IDE context (#66, read-only), UI control and configuration

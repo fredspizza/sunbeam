@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { BUILTIN_PROMPTS, COMMITTEE_PROMPT_ID } from '../../src/prompts/builtins';
 import {

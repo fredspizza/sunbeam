@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Generates the badged prompt icon font (#140). Run: node scripts/gen-prompt-icons.mjs [--preview <dir>]
 //
 // Buttons that run a Prompt Library prompt show their usual codicon with a small sparkle in the top-right corner.

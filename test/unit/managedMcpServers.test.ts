@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { parseStartPresets, resolveStartOptions } from '../../src/harness/startOptions';
 import { ManagedMcpServers, managedServerProblems } from '../../src/mcp/ManagedMcpServers';

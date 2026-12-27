@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Manage Presets (#240): drag and drop order. Pure: no DOM, so unit tests can run it. */
 
 /**

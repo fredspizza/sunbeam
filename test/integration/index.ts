@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { globSync } from 'node:fs';
 import path from 'node:path';
 import Mocha from 'mocha';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { type ChatPanelManager } from '../chat/ChatPanels';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Harnesses (#160), the parts without VS Code: the ACP Registry catalog the panel browses, and the edits
  * it makes to the raw `sunbeam.harnesses` list (user settings). Entries are user input: unknown keys are kept.

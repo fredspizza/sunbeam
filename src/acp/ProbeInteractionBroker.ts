@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type InteractionBroker } from './InteractionBroker';
 import {
   type ElicitationRequest,

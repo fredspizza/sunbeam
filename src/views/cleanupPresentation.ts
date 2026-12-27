@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure rules and QuickPick contents of worktree cleanup (phase 7 §2). No VS Code API; unit-tested.
  */

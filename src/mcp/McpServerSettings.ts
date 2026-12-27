@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * VS Code side of the MCP server configuration (#66): reads `sunbeam.mcpServers`, the harness entry and the
  * session's `.mcp.json`, and tells the user once per harness and server when one is not sent.

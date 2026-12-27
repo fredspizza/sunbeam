@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #158: agents never write a secret into Sunbeam's settings. Where Sunbeam expands `${env:NAME}` (MCP server entries,
  * harness launches), a value whose name looks secret (an env variable, an HTTP header, a `--token` style argument's

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Walkthroughs (#120) and plan cards (#122) turned back on: the cards already there show collapsed; a card first
  * rendered in the same update keeps its own rule (#124: short walkthroughs open, the latest plan expanded). Pure, so

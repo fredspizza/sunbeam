@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 import { shortRef } from '../git/mergeBase';
 import { type BranchDeletion, type WorktreeService } from '../git/WorktreeService';

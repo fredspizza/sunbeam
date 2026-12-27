@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `uiControl` tool group of the built-in Sunbeam MCP server (#158): what the tools need from Sunbeam (the
  * Prompt Library, the sessions, navigation, confirmations), as a port without VS Code API so the tool rules can be

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type FileAccess } from '../../src/acp/ClientHandlers';

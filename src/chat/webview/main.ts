@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Chat webview (overview §6.3): renders one session's transcript from host snapshots and updates, and sends
  * user intents back. Runs in the browser sandbox; all actions go through `postMessage` to the host.

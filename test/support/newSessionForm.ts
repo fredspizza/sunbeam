@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
 import { type RenderedForm } from '../../src/views/newSession/NewSessionForms';

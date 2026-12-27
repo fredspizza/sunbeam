@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Vulnerability gate (`npm run vulns`, part of `check:full`, #333): OSV-Scanner on package-lock.json.
 // Fails on High or Critical vulnerabilities in production dependencies; everything else (lower severities,
 // devDependencies) is reported but passes. A finding with no severity in a production dependency fails, so an

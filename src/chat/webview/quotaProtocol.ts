@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Messages between the host and the Quota panel webview (#183). */
 
 /** 0 = fine or not judged, 1 = warning, 2 = exceeded / pool not usable. */

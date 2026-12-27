@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The delegation port (#29) on `DelegateSessions`, the harness registry and the worktree code of the New Session
  * form (`worktree: true`).

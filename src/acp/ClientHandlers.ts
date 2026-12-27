@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { RequestError } from '@agentclientprotocol/sdk';
 import { Emitter } from '../util/emitter';
 import { type Logger } from '../util/logger';

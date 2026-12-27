@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Messages between the chat webview and the extension host (types only, shared by both sides). The host
  * sends a full snapshot when the webview (re)loads and incremental updates after; the webview sends user

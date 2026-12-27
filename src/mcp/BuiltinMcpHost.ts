@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Attaches the built-in Sunbeam MCP server to a session (#66). Transport by what the agent advertises: MCP over
  * ACP (no extra process or port), else loopback HTTP with a per-session bearer token, else a stdio bridge to that

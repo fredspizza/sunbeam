@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Opens a branch in a commit graph (overview §7, D8): GitLens's Commit Graph when GitLens is installed,
  * else the built-in Source Control Graph. Command ids verified against GitLens 19.7.0 and VS Code 1.106;

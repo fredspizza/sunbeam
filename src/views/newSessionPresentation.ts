@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure QuickPick contents of the New Session flow (phase 7). No VS Code API; unit-tested in plain Node.
  */

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pasted and dropped images (#59): decoded in the webview, downscaled when wider or taller than `MAX_IMAGE_SIDE`,
  * and re-encoded (as JPEG as a last resort) when their base64 is still over `MAX_IMAGE_BASE64`.

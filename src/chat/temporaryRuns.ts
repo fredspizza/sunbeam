@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Starts Prompt Library prompts on temporary sessions from the UI (#134): Run With… (harness + start preset), a
  * review whose findings come back to the original chat, and a transform of the prompt editor's text.

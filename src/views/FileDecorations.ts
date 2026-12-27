@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 
 /** Query marker on Info Panel file URIs, so these decorations never leak into the Explorer or SCM. */

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Code review turns (#82, #131): which user prompts ask for a review, so the reply is parsed into finding cards.
  *

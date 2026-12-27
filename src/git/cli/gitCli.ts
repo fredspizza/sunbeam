@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { execFile } from 'node:child_process';
 
 /** A git run that failed: its stderr and exit code (undefined when git did not exit by itself). */

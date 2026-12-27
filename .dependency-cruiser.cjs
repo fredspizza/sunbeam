@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Architecture rules from docs/specs/00-overview.md §4, enforced on src/ (`npm run arch`).
 // dependency-cruiser 18 — https://github.com/sverweij/dependency-cruiser
 /** @type {import('dependency-cruiser').IConfiguration} */

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Which integrated-browser pages belong to which session, and each session's browser grants (#71). VS Code has one
  * browser for every agent; Sunbeam keeps sessions apart: a session acts only on pages it opened or the user shared

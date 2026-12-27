@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type Prompter } from '../../src/views/Prompter';
 import { type PickItem } from '../../src/views/sessionPresentation';
 

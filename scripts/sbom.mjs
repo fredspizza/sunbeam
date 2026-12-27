@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // SBOM of what ships (`npm run sbom`, part of `npm run release`, #333). The `sbom` script first has cyclonedx-npm
 // write a CycloneDX SBOM of the production dependencies to out/sbom.raw.cdx.json; this script keeps only the
 // packages with code in a production bundle (esbuild's metafile, the same source as THIRD_PARTY_NOTICES.md), so

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Secret scan of the whole git history (`npm run secrets`, part of `npm run release`, #333).
 // - Merge commits are scanned as their diff against the first parent: plain `git log -p` prints no diff for a merge,
 //   so a secret added while resolving a conflict would go unseen.

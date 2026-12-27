@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * `IdeContextSource` over the VS Code API (#66). Terminal runs come from shell integration
  * (`onDidStartTerminalShellExecution`), the only stable way to read terminal output: commands started before

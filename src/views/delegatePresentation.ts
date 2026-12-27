@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Delegate sessions in the Sessions panel (#29): a delegate is a session of its own, shown as a direct child of the
  * row of the session that started it (its caller), after its subagent rows (#215). A delegate whose caller is no

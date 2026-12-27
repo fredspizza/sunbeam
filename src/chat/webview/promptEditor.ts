@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt editor panel (#97): a CodeMirror 6 editor for a session's prompt, in Plain text or Markdown, with a
  * Markdown toolbar, a preview and Send / Cancel at the bottom. Runs in the browser sandbox; the host sends the

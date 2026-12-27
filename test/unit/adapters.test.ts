@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { type RawSessionUpdate } from '../../src/acp/types';
 import { createV1Adapter, createV2Adapter } from '../../src/model/adapters/adapters';

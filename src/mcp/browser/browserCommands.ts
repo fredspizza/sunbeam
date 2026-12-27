@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The user's side of the browser group (#71) on VS Code: `@browser` in the composer (a page's screenshot, title,
  * URL and console errors as prompt attachments) and `sunbeam.shareBrowserPage` (gives a page the user shared with

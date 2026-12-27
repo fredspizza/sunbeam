@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Developer commands (shown when the `sunbeam.dev` context key is set). "Send Prompt" is offered in
  * the session context menu only — until the chat view lands in phase 6; "Dump Session Store" is a debug aid.

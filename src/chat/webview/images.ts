@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Image attachment limits and helpers (#59), shared by the chat webview and the extension host (pure, no DOM).
  */

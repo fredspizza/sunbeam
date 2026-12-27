@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Scriptable mock ACP agent (agent side of the official SDK), driven by a JSON scenario file.
  *

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Fails with an install hint when a standalone binary the quality gates need is missing (#333). The gates are
 // never skipped silently. Use as a module (`requireTool('gitleaks')`) or from a hook:
 // `node scripts/require-tool.mjs gitleaks`.

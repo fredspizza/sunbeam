@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Where run cards go after a history replay (#136). The agent's history does not have them, so each one returns to
  * the end of the turn it was in: after the same user prompt, before the next. Pure.

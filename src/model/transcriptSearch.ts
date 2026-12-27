@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Search across session titles and transcripts (#77). Pure logic over the `SessionStore`: live transcripts of
  * connected sessions and the cached ones of disconnected and archived sessions are both in memory. Matches

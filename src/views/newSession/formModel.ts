@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The New Session form (#32) without UI: field values, the choices that depend on them, validation and the
  * resulting plan. Pure apart from the injected lookups (git, file system), so it is unit-tested in plain Node.

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Review Branch Committee (#248): the session orchestrates a branch review by delegating it to every review
  * preset (`sunbeam.reviewPresets`, #237) through the built-in MCP server's delegation tools (#29), then merges the

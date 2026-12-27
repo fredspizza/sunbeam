@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Grouping and filtering of the Sessions Panel (phase 7 §3). Pure logic: no VS Code API, unit-tested in plain
  * Node. The persisted view state is read from `workspaceState` as untrusted input.

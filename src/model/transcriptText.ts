@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * `{{transcript}}` (#134): a session's conversation as plain text for a prompt to another agent. Pure.
  */

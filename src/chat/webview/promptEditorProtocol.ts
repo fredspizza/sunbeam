@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Messages between the prompt editor panel (#97) and the extension host (types only, shared by both sides). */
 
 export type PromptFormatId = 'markdown' | 'plaintext';

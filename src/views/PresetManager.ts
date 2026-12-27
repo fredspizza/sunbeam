@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Presets (#237): one editor tab with every harness's start presets, grouped by harness, in a list beside an
  * editor (master-detail, #240). Add, edit, reorder and delete presets (user `sunbeam.harnesses`, through

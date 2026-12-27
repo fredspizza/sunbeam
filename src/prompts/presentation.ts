@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** How Prompt Library prompts (#131) are shown in the composer's `//` list and the Prompt Library view. Pure. */
 import {
   activePrompts,

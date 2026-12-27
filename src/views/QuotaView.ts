@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Quota (#183): the account quota agents report through ACP, per harness. A webview view below Session Info (user
  * decision, #183: a new allowed webview) lists each harness's pools and meters; the status bar has one item per

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The slash-command fallback (#223): a `/command` the session's agent does not offer is answered by the Prompt
  * Library prompt of the same name, so commands behave alike across harnesses. Pure.

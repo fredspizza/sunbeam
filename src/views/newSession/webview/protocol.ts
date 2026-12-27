@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Messages between the New Session form (webview, #32) and the extension host. Shared by both sides, so it
  * holds types only.

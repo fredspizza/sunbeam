@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type Logger } from '../../util/logger';
 import { toText } from '../../util/text';
 import { type InternalEvent } from '../events';

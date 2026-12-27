@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage MCP Servers (#159 PR B): one editor tab with the user, workspace and managed MCP servers (add, edit, rename,
  * default-set toggle, remove) and, read-only, each workspace folder's `.mcp.json` and the harnesses' own servers.

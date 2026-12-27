@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Presets (#237, #240): how a preset reads in the list. Pure: no VS Code API.
  */
