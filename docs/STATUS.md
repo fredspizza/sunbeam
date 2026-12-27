@@ -22,8 +22,8 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | markdownlint-cli2 | `.markdownlint-cli2.jsonc` | `lint:md` | Default rules; prose ≤ 120 columns (tables and code blocks exempt) |
 | cspell 10 | `cspell.json`, `project-words.txt` | `spell` | Code, config and docs spelling; project dictionary |
 | OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
-| gitleaks 8 | `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history, in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
-| CycloneDX SBOM | `@cyclonedx/cyclonedx-npm` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, production dependencies) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
+| gitleaks 8 | `scripts/secrets.mjs`, `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history incl. merge diffs, fails on a shallow clone; in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
+| CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix`, then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
 
 Decisions and deviations:
@@ -885,23 +885,39 @@ scan and writes the SBOM; the SBOM covers production dependencies and sits next 
 root lockfile is scanned (`site/` is #334).
 
 - **Vulnerabilities**: `npm run vulns` (`scripts/osv-check.mjs`) runs `osv-scanner scan source --lockfile` and reads
-  `dev`/`devOptional` from `package-lock.json` to tell production from development packages (OSV-Scanner 2.8.1 does
-  not report the group). Severity is the GitHub advisory label or, failing that, the CVSS score band. A production
-  finding with neither fails (decided here: fail closed, so an unrated advisory gets looked at). It runs in
-  `check:full` right after `check`. It needs network access (osv.dev). Today it reports five Low/Moderate findings,
-  all in development-only packages (markdownlint's KaTeX, cspell's and the icon generator's glob/minimatch). Checked
-  against a throwaway lockfile with lodash 4.17.15 (production, fails on three Highs) and minimist 1.2.0 (dev,
-  Critical, listed only).
+  `dev` from `package-lock.json` to tell production from development packages (OSV-Scanner 2.8.1 does not report the
+  group). `devOptional` counts as production: npm sets it on a devDependency that is also an optional dependency of a
+  production package, and `--omit dev` still installs it (review finding). Severity is the GitHub advisory label or,
+  failing that, the CVSS score band. A production finding with neither fails (decided here: fail closed, so an unrated
+  advisory gets looked at). It runs in `check:full` right after `check`. It needs network access (osv.dev). Today it
+  reports five Low/Moderate findings, all in development-only packages (markdownlint's KaTeX, cspell's and the icon
+  generator's glob/minimatch). Checked against throwaway lock files with lodash 4.17.15 as a production and as a
+  `devOptional` package (both fail on three Highs) and minimist 1.2.0 (dev, Critical, listed only). Accepted findings
+  go in `osv-scanner.toml` with `effectiveUntil` (`ignoreUntil` is deprecated).
 - **Secrets**: pre-commit runs `gitleaks git --pre-commit --staged` after Prettier and ESLint (a staged fake GitHub
-  token fails the hook). `npm run secrets` scans the full history (685 commits). It found 12 matches, all fake tokens
-  in the redaction tests; `.gitleaksignore` lists them by fingerprint (commit, file, rule, line) rather than
-  allowlisting `test/`, so a real secret in a test still fails.
-- **SBOM**: `npm run sbom` runs `cyclonedx-npm --omit dev --output-reproducible --mc-type application` into
-  `sunbeam-<version>.cdx.json` (gitignored, 148 components). The production dependencies equal what the bundles
-  contain, since `arch` forbids runtime devDependencies. #298's workflow should call `npm run release` and attach the
-  SBOM to the GitHub release next to the VSIX.
+  token fails the hook). `npm run secrets` (`scripts/secrets.mjs`) scans the full history, 879 commits. Merge commits
+  are scanned as their diff against the first parent (`--diff-merges=first-parent`): plain `git log -p` prints no diff
+  for a merge, so a secret added while resolving a conflict went unseen (review finding; checked with a throwaway repo
+  whose only secret is added in a merge). A shallow clone fails the scan instead of passing on a fraction of the
+  history, so #298's checkout needs `fetch-depth: 0`. The scan found 25 matches, all fake tokens in the redaction tests
+  (12 in their own commits, 13 again in the merges that brought them in); `.gitleaksignore` lists them by fingerprint
+  (commit, file, rule, line) rather than allowlisting `test/`, so a real secret in a test still fails.
+- **SBOM**: `npm run sbom` has `cyclonedx-npm --omit dev --flatten-components --output-reproducible --mc-type
+  application` write `out/sbom.raw.cdx.json`, then `scripts/sbom.mjs` keeps only the packages with code in a
+  production bundle (the esbuild metafile, via `shippedInputs` in `scripts/bundles.mjs`, now shared with the notices
+  script) and writes `sunbeam-<version>.cdx.json` (version read from `package.json`, so it works on any shell). Today:
+  84 of 148 production dependencies; type-only packages and tree-shaken modules are left out (review finding: the
+  unfiltered SBOM listed 64 packages that do not ship). Each copy is resolved to its lockfile entry, so a package that
+  ships in two versions is listed twice. Dependency edges through a dropped package point straight to the kept ones
+  behind it. The file is gitignored and ignored by cspell. #298's workflow should call `npm run release` and attach
+  the SBOM to the GitHub release next to the VSIX. Follow-up: the notices list only one version of such packages
+  (#337).
 - **Missing binaries**: `scripts/require-tool.mjs` exits 1 with `brew install …` when `osv-scanner` or `gitleaks`
-  cannot start (checked with a PATH holding only node). Knip ignores both binaries.
+  cannot start (checked with a PATH holding only node, also from a symlinked checkout). Knip ignores both binaries.
+- **Review** (Claude, Antigravity, Codex): eight findings, all fixed in the second commit set: cspell read the
+  generated SBOM; `devOptional` was treated as dev-only; merge diffs and shallow clones; the SBOM listed unshipped
+  packages; the CLI guard failed under a symlinked path; `$npm_package_version` needed a POSIX shell; the comment named
+  the deprecated `ignoreUntil`.
 - **Checks**: `npm run check:full` passed: vulnerability scan, 1004 unit tests, 278 integration tests, the packaging
   gate and the VSIX smoke test. `npm run secrets` and `npm run sbom` passed on their own; the whole `npm run release`
   was not run (it would package a release VSIX).
