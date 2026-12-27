@@ -163,6 +163,34 @@ suite('ProtocolAdapterV1', () => {
     });
   });
 
+  test('each unknown config category is logged once per logger (#220)', () => {
+    const log = new MemoryLogger();
+    const adapter = createV1Adapter(log);
+    const update = (category: string) =>
+      adapter.adapt(
+        u('config_option_update', {
+          configOptions: [{ id: 'x', name: 'X', category, type: 'boolean', currentValue: true }],
+        }),
+      );
+    const logged = (category: string) =>
+      log.lines.filter((l) => l.includes(`category "${category}"`)).length;
+    update('collaboration_mode');
+    update('collaboration_mode');
+    update('collaboration_mode');
+    update('vibe');
+    update('vibe');
+    assert.equal(logged('collaboration_mode'), 1);
+    assert.equal(logged('vibe'), 1);
+    // Another logger is a separate record, so tests never depend on order.
+    const other = new MemoryLogger();
+    createV1Adapter(other).adapt(
+      u('config_option_update', {
+        configOptions: [{ id: 'x', name: 'X', category: 'collaboration_mode' }],
+      }),
+    );
+    assert.ok(other.lines.some((l) => l.includes('collaboration_mode')));
+  });
+
   test('prompt suggestions (#88): text, resource links as file links, blanks and duplicates dropped', () => {
     assert.deepEqual(
       one(
