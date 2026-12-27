@@ -891,6 +891,11 @@ and `npm test` is unchanged.
 - **Globs start with `**/`** (`**/src/**/*.ts`, not `src/**/*.ts`): with `exclude-after-remap`, c8 filters each
   remapped range by its source as a `file://` URL. A `src/**` glob never matches one, so every range was dropped and
   each file read as 100 % covered with no branches. Final report keys are plain paths, which `**/src/**` also matches.
+  c8 checks each file a second time by its path relative to the repo, and only that check decides which files are
+  reported. In a checkout under a folder named `src` (e.g. `~/src/sunbeam`) the URL check lets test ranges through,
+  but the file check still drops the test files, so they never reach the report (checked in such a clone; review
+  finding, not a bug). Do not add a `**/test/**` exclude: in a checkout under a folder named `test` it would drop
+  every `src/` range by URL while the file check keeps the files, and each file would read as 100 % covered again.
 - **`all: true`**: a source file that no test loads counts as uncovered. Seven type-only files (946 of 51,364 lines,
   e.g. `src/acp/types.ts`) emit no code and so count as 0 %; the floor was measured with them included.
 - **No tree shaking in the test bundles** (review finding): esbuild dropped the functions a test did not import, but
