@@ -3,6 +3,8 @@ dist/
 out/
 .vscode-test/
 *.vsix
+# CycloneDX SBOM written by `npm run sbom` next to the VSIX (#333).
+*.cdx.json
 .DS_Store
 .env
 .env.*
