@@ -33,6 +33,10 @@ if (!production) {
     outdir: 'out/test',
     outbase: 'test',
     external: ['vscode', 'mocha'],
+    // #331: keep every function of a bundled `src/` file. A tree-shaken function leaves no code that V8 can report
+    // as not run, but its lines stay in the source map, so c8 would count them as covered and hide the zeros that
+    // dist/extension.js reports for the same lines.
+    treeShaking: false,
   });
   builds.push({
     ...common,

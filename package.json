@@ -2320,7 +2320,7 @@
     "lint:md": "markdownlint-cli2",
     "spell": "cspell --no-progress \"**/*.{ts,mjs,cjs,json,md,yml,yaml}\" \".*rc\"",
     "check": "npm run format:check && npm run typecheck && npm run lint && npm run arch && npm run knip && npm run lint:md && npm run spell",
-    "check:full": "npm run check && npm run vulns && npm test && npm run package:check && npm run package:smoke",
+    "check:full": "npm run check && npm run vulns && npm run coverage && npm run package:check && npm run package:smoke",
     "vulns": "node scripts/osv-check.mjs",
     "secrets": "node scripts/secrets.mjs",
     "sbom": "cyclonedx-npm --omit dev --flatten-components --output-reproducible --mc-type application --output-file out/sbom.raw.cdx.json && node scripts/sbom.mjs",
@@ -2333,7 +2333,8 @@
     "notices": "node scripts/third-party-notices.mjs",
     "package:check": "node scripts/third-party-notices.mjs --check && node scripts/package-check.mjs",
     "prepare": "lefthook install",
-    "package:smoke": "node scripts/vsix-smoke.mjs"
+    "package:smoke": "node scripts/vsix-smoke.mjs",
+    "coverage": "npm run build && c8 --reporter=none npm run test:unit && c8 --clean=false --reporter=none npm run test:integration && c8 report --check-coverage"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.13.2",
@@ -2361,6 +2362,7 @@
     "@types/vscode": "~1.106.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
+    "c8": "^12.0.0",
     "cspell": "^10.7.0",
     "dependency-cruiser": "^18.9.0",
     "esbuild": "^0.28.2",

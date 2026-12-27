@@ -28,6 +28,7 @@
     "dist/**",
     "out/**",
     ".vscode-test/**",
+    "coverage/**",
     "skills/**",
     "package-lock.json",
     "*.vsix",

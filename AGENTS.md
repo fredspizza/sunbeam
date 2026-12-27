@@ -103,8 +103,10 @@ Where reality differs from the spec, follow reality and document it.
 - `npm run build` | `npm run watch` | `npm test` | `npm run package`
 - `npm run test:real-agent`: opt-in check against the real Claude Agent (uses your Claude login; not part of `npm test`).
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) |
-  `npm run check:full` (`check` + vulnerability scan + tests + packaging gate). Tools and configs: `docs/STATUS.md` →
-  Tooling.
+  `npm run check:full` (`check` + vulnerability scan + tests with coverage + packaging gate). Tools and configs:
+  `docs/STATUS.md` → Tooling.
+- `npm run coverage`: build, then the unit and integration tests under c8; fails below the line and branch floor in
+  `.c8rc.json` (report in `coverage/index.html`).
 - `npm run release`: full-history secret scan, `check:full`, VSIX and CycloneDX SBOM. Needs
   `brew install osv-scanner gitleaks`.
 - F5 launches the Extension Development Host.
@@ -113,7 +115,7 @@ Where reality differs from the spec, follow reality and document it.
 
 No CI pipeline yet. `npm run check:full` run locally is the quality gate; the lefthook hooks run the
 fast checks automatically, including gitleaks on staged changes. `check:full` fails on High or Critical vulnerabilities
-in production dependencies (OSV-Scanner).
+in production dependencies (OSV-Scanner) and below the c8 line and branch coverage floor (`npm run coverage`).
 
 ## Safety rules
 

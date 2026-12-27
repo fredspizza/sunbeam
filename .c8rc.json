@@ -1,0 +1,14 @@
+{
+  "temp-directory": "coverage/tmp",
+  "report-dir": "coverage",
+  "src": ["src"],
+  "all": true,
+  "include": ["**/src/**/*.ts"],
+  "exclude": ["**/*.d.ts", "**/src/chat/webview/**", "**/src/views/newSession/webview/**"],
+  "exclude-after-remap": true,
+  "reporter": ["text-summary", "html", "json-summary"],
+  "lines": 92,
+  "branches": 86,
+  "functions": 0,
+  "statements": 0
+}
