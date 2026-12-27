@@ -883,6 +883,8 @@ not an error.
 - Unknown option *types* still log on every normalization (out of scope; no agent sends one today).
 - **Tests:** unit test in `test/unit/adapters.test.ts` (repeated updates with two categories log each once; a second
   logger logs again).
+- **Gate (2026-12-27):** `npm run check:full` passed: 998 unit tests, 278 integration tests, the packaging gate and
+  the VSIX smoke test.
 
 ## #124 — Chat: a card arriving with the re-show of its kind keeps its default open state ✅
 
