@@ -7,6 +7,7 @@
 import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
+import headers from 'eslint-plugin-headers';
 import nounsanitized from 'eslint-plugin-no-unsanitized';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
@@ -49,6 +50,31 @@ export default defineConfig(
     rules: {
       '@eslint-community/eslint-comments/require-description': ['error', { ignore: [] }],
       '@eslint-community/eslint-comments/no-unlimited-disable': 'error',
+    },
+  },
+
+  // Copyright header on every file (#335), the same shape as the Java projects' Checkstyle rule: a `/* … */` block
+  // with `Copyright <year>[-<year>] <holder>` and `SPDX-License-Identifier: MIT`. The patterns have no default
+  // values on purpose: then `--fix` (also run by the pre-commit hook) cannot rewrite the header, because this
+  // plugin's fix replaces a file's leading comment (a file description, JSDoc, an eslint-disable) instead of adding
+  // above it. No `trailingNewlines` for the same reason: its fix inserts blank lines after any leading comment.
+  // New files: copy the header from any existing file.
+  {
+    files: ['**/*.{ts,js,mjs,cjs}'],
+    plugins: { headers },
+    rules: {
+      'headers/header-format': [
+        'error',
+        {
+          source: 'string',
+          style: 'jsdoc',
+          blockPrefix: '\n',
+          linePrefix: ' * ',
+          blockSuffix: '\n ',
+          content: 'Copyright (year) (holder)\nSPDX-License-Identifier: MIT',
+          patterns: { year: { pattern: '\\d{4}(-\\d{4})?' }, holder: { pattern: '\\S.*' } },
+        },
+      ],
     },
   },
 
