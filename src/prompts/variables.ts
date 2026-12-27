@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt variables (#131): `{{name}}` placeholders that Sunbeam fills when a prompt is used. Pure.
  *

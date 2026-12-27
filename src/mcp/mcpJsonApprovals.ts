@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Approvals of repository `.mcp.json` servers (review finding on #161). The user decides per file and content:
  * the decision is stored with the SHA-256 of the file's `mcpServers`, so any change asks again. Declines are

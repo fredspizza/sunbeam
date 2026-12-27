@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { redactSecrets } from '../acp/redact';
 
 /** Minimal logging surface used by non-UI modules, so they can be unit-tested without VS Code. */

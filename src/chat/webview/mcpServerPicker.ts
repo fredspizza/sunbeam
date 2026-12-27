@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #159: the MCP Servers section of Manage Presets and New Session: Default (the default set as it is when the session
  * starts) or a Custom list of user, workspace and managed servers, with Reset. Choosing Custom starts from the default

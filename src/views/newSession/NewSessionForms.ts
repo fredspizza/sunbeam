@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The New Session form (#32): an editor-area webview tab with every option on one page. Owns the pure
  * `NewSessionFormModel`, sends it to the webview after every change and runs the plan on Create.

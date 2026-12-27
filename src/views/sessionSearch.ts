@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Search Sessions (#77): QuickPick rows for search hits. Pure: no VS Code API, unit-tested in plain Node.
  */

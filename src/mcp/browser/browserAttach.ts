@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The user's side of the browser group (#71): `@browser` attaches a page to a prompt (screenshot, title, URL and
  * console errors), and Share Browser Page with Session gives a page the user opened to a session. Pure helpers

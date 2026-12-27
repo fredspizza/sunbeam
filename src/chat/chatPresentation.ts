@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Chat view model (overview §6.3, phase 6 §2): maps a session or subagent node to what the webview renders.
  * Pure — no VS Code API — so it is unit-tested in plain Node. Item ids are stable across updates (one id per

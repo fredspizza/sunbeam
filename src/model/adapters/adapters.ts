@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type RawSessionUpdate, type SessionSetupResult } from '../../acp/types';
 import { type Logger } from '../../util/logger';
 import { type InternalEvent, type ToolCallPatch } from '../events';

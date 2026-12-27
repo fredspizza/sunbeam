@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Delegate launches still in progress (#29). Creating a worktree and setting up the agent's session can take
  * longer than the calling agent's MCP tool timeout, so `delegate` answers within its wait budget with a launch id

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { type ChatContext, chatImageKeys, chatItems } from '../../src/chat/chatPresentation';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from '../../src/chat/imageAttachments';

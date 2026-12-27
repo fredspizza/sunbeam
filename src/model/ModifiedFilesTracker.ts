@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import path from 'node:path';
 import { isRecord, str } from './adapters/common';
 import {

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * MCP marketplaces (#159 PR C): MCP Registry API clients (`GET /v0.1/servers` with `search`, `limit`, `cursor`, the
  * official spec, verified against the Official and GitHub registries 2026-12-17) and the translation of a registry

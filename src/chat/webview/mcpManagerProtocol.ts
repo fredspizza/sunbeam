@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Messages between the Manage MCP Servers panel (#159 PR B) and the extension host (types only, shared by both
  * sides). The panel only shows the host's state and sends edits; the host validates them and writes the user or

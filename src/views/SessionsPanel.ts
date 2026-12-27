@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 import { importSessions } from './ImportSessions';
 import { type ChatPanels } from '../chat/ChatPanels';

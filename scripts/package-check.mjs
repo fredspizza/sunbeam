@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Packaging gate (`npm run package:check`):
 // 1. production build;
 // 2. `vsce ls` must list only allowlisted files (keep in sync with .vscodeignore), and every built bundle and

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { chatItemIdOf, chatItems } from '../../src/chat/chatPresentation';
 import { clearedFrom } from '../../src/model/commands';

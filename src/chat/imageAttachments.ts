@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Checks for images attached in the composer (#59); the webview checks too, but it is untrusted input. */
 import { base64Bytes } from '../model/images';
 import {

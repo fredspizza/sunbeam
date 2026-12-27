@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Temporary sessions in the Sessions panel (#134): the Temporary group and its rows. Pure (no VS Code API). */
 import { type SessionStore } from '../model/SessionStore';
 import { type SessionLive, temporaryOf, type TemporaryInfo } from '../model/types';

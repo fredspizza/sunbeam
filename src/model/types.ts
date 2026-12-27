@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Internal data model (overview §5). Version-neutral: protocol adapters translate v1/v2 into these shapes. */
 
 import { type QuotaSnapshot } from '../acp/types';

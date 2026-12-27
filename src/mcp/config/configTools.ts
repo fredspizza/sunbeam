@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `configuration` tools of the built-in Sunbeam MCP server (#158): MCP servers (`sunbeam.mcpServers`), harnesses
  * and start presets (`sunbeam.harnesses`). Rules (decisions on #158):

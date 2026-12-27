@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Loopback HTTP host for the built-in Sunbeam MCP server (#66): the fallback for agents without MCP over ACP that
  * advertise `http`, and the endpoint the stdio bridge relays to. One listener per window on 127.0.0.1 (random

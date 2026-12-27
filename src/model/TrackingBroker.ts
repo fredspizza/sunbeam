@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { whenAborted, type InteractionBroker } from '../acp/InteractionBroker';
 import {
   type ElicitationRequest,

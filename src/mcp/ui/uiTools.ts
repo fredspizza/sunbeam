@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `uiControl` tools of the built-in Sunbeam MCP server (#158): the Prompt Library, the sessions and
  * navigation. Rules (decisions on #158):

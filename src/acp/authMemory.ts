@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Remembered sign-in methods (#13). Some agents (Antigravity ACP) answer every new connection with "auth
  * required" until the client calls `authenticate` with a method, even when their own stored credentials are

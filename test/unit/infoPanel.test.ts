@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { type InternalEvent } from '../../src/model/events';
 import { findPlan, proposedPlan } from '../../src/model/plans';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * File card actions (#187): Preview, Open, Open to the Side, Save As, Reveal in Explorer / the file manager, and
  * Copy Path. Local files outside the session's folders ask once per item and path (#210) before they are opened or

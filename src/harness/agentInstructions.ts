@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Agent instructions (#55): text Sunbeam appends to every session's system prompt (ACP `systemPrompt`, `append`
  * mode), so agents keep a checklist (plan steps) without each user adding their own rule. Setting

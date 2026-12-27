@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { isRecord } from '../model/adapters/common';
 import { type ToolCall } from '../model/types';
 import { type CodeSegment } from './webview/protocol';

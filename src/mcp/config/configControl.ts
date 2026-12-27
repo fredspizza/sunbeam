@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `configuration` tool group of the built-in Sunbeam MCP server (#158): what the tools need to read and write
  * `sunbeam.mcpServers` and `sunbeam.harnesses`, as a port without VS Code API so the rules can be unit tested.

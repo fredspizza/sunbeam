@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `uiControl` port (#158) on Sunbeam's own services: the Prompt Library and its editor, the session store
  * and service, the chat tabs, the link service and the Sessions panel. Every view change goes through the same

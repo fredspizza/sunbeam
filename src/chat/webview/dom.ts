@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Tiny DOM builder: text only goes in through `textContent`, never through HTML strings. */
 import { PROMPT_ICON_CODEPOINTS, type PromptIconBase } from './promptIcons';
 

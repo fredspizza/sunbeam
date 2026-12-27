@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Prompt Library editor (#131): a form webview tab per prompt (name, description, a Markdown editor for the
  * default body and one per harness override). Save validates the name and writes to the prompt's library; Reset to

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * GitHub Pull Requests extension integration (#154): issues and pull requests from the rows of its Issues and
  * Pull Requests views, the branch names and prompt text Sunbeam derives from them, and which local remote is

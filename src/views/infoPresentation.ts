@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure presentation logic for the Session Info Panel (overview §6.2, phase 4): plan rows, modified-file
  * rows and the drill-in breadcrumb. No VS Code API, so it is unit-tested in plain Node.

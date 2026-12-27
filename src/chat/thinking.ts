@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #293: the collapsed line of a thinking block, like Claude.ai's: the latest sentence while the agent thinks (ACP
  * sends only the thought text, no summaries), `Thought for 12s` once done, `Thought` without timing.

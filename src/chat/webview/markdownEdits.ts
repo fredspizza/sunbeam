@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The prompt editor's Markdown toolbar actions (#97), as pure text edits: each takes the document and the
  * selection and returns the replacement and the new selection.

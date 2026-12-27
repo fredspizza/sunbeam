@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type RenderedChat } from '../../src/chat/ChatPanels';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Git patches of ACP v2 diff content (pure). v2 diffs carry `changes` plus an optional `git_patch` instead
  * of old/new text; to show "the diff of that single edit" side by side we reverse-apply the file's hunks to

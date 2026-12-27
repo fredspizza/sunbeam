@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Generates the colored session status icons in media/status/ (#54). Run: node scripts/gen-status-icons.mjs
 //
 // VS Code (≥ 1.149) draws the codicon of a selected custom-tree row in the text color, which hides a ThemeIcon's

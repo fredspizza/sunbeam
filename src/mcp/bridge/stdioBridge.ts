@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * stdio ↔ loopback HTTP relay for the built-in Sunbeam MCP server (#66), bundled as `dist/mcpBridge.js`. Agents
  * that accept only stdio MCP servers launch it (with VS Code's own runtime, `ELECTRON_RUN_AS_NODE=1`); it reads

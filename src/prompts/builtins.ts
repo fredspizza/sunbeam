@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The prompts Sunbeam ships (#131). Required ones power the Review actions (#82) and the GitHub Pull Requests
  * extension's row actions (#154), and cannot be deleted; users can edit all of them, and an edited built-in keeps

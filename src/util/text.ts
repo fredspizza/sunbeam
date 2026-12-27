@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Display text for an untrusted value: scalars via `String`, objects as JSON (never `[object Object]`). */
 export function toText(value: unknown): string {
   if (typeof value === 'string') return value;

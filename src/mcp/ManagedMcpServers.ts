@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #159: managed MCP servers, the third scope next to user and workspace `sunbeam.mcpServers`. They are kept in
  * `globalState` on this machine (never in a settings file), in the `sunbeam.mcpServers` entry shape including the

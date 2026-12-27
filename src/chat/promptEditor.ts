@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The prompt editor panel (#97): the composer's Edit button opens the session's prompt in a webview tab right of
  * the chat tab, in the chat's editor group. Send sends it like the composer and closes the panel; Cancel or

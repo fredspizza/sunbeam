@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Runs the integration tests inside a real VS Code (Extension Development Host) via @vscode/test-electron.
 import { runTests } from '@vscode/test-electron';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';

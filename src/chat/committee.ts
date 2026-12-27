@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Review Branch Committee in VS Code (#248): the available review presets, whether a session can run the
  * committee now (and why not), and the cap allowance its turn carries.

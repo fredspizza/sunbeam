@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Attention signals (phase 7 §4, overview §8): who needs the user, what the badge and the status bar say,
  * and when to notify. Pure logic (no VS Code API), unit-tested with a fake clock and fake focus state.

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import os from 'node:os';
 import * as vscode from 'vscode';
 import { errorMessage, type Logger } from '../util/logger';

@@ -62,6 +62,17 @@ Where reality differs from the spec, follow reality and document it.
 ## Conventions
 
 - TypeScript strict mode, esbuild bundle, ESLint + Prettier. No `any` without a comment explaining why.
+- Every TS and JS file starts with the copyright header below (copy it from any file, #335). In an Astro file it goes
+  right after the opening `---`, inside the frontmatter: a comment on line 1 breaks the frontmatter. ESLint checks
+  the TS and JS files outside `site/`; the site's own ESLint (#334) will check `site/` and its Astro files.
+
+  ```ts
+  /*
+   * Copyright <year> the Sunbeam contributors
+   * SPDX-License-Identifier: MIT
+   */
+  ```
+
 - All command, setting, view and context-key IDs use the prefix `sunbeam`
   (e.g. `sunbeam.newSession`, `sunbeam.sessions`).
   Virtual document schemes: `sunbeam-plan:`, `sunbeam-edit:`.

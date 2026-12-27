@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // VSIX smoke test (`npm run package:smoke`): packages the extension, installs the .vsix into a clean VS Code
 // (empty extensions and user-data folders), and runs test/smoke against the installed copy with the mock agent.
 import {

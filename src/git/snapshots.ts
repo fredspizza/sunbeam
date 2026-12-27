@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

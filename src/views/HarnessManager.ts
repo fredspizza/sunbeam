@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Harnesses (#160): one editor tab with the configured harnesses (edit, enable/disable, reset, remove, add a
  * custom one) and the ACP Registry (browse, add). Every change is written to `sunbeam.harnesses` in user settings,

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { toQuotaSnapshot } from '../../src/acp/protocol/driver';
 import { SessionStore } from '../../src/model/SessionStore';

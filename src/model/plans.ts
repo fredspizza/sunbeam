@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Plans the UI shows that the agent has not published as plans (#31). Pure: derived from the store's
  * node, so the views keep reading only from `SessionStore`.

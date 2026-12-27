@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { errorMessage } from '../util/logger';
 import { toText } from '../util/text';
 import { getConfig, resolvedLabel } from './config';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 import { type GitService } from '../git/GitService';
 import { type SessionService } from '../model/SessionService';

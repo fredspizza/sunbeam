@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt proposals still waiting for the user (#158). `propose_prompt` waits a bounded time for Save or close, so
  * an MCP client's tool-call timeout never cuts the answer off; a proposal still open then gets an id the agent can

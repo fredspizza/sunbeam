@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { getConfig, getOtherConfig } from './config';
 import { type SessionStore } from './SessionStore';
 import { type SessionNode } from './types';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Session start options (#28): what a new session of a harness starts with — initial config options (mode, model,
  * …), agent-specific `_meta` for the setup requests, and startup commands such as `/remote-control`. Each harness

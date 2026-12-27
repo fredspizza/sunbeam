@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { inheritedOrigin, replacementPatches } from '../../src/model/replaceSession';
 import { type SessionRecord } from '../../src/model/types';

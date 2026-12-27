@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { unifiedDiff } from '../../src/chat/lineDiff';
 import { filePatch, reverseApply } from '../../src/links/patch';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Lets only the newest of overlapping async requests per key take effect: `begin(key)` returns a check that
  * stays true until the next `begin` for the same key. Keys are held weakly.

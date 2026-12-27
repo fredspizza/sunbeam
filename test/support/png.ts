@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** A minimal PNG encoder for tests (#59): a solid-color RGBA image of any size, as base64. */
 import { deflateSync } from 'node:zlib';
 

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Tiny VS Code-free event emitter (structurally compatible with `vscode.Event`). */
 export type Listener<T> = (value: T) => void;
 export interface Disposable {

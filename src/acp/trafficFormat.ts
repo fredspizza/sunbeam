@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { errorDetail } from '../util/logger';
 import { redact, redactSecrets } from './redact';
 

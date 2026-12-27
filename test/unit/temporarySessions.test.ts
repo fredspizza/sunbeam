@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // cspell:ignore AKIAABCDEFGHIJKLMNOP xoxb glpat
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';

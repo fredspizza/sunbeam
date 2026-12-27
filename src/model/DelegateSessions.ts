@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Delegate sessions (#29): a session (the caller) hands a task to another configured harness. The delegate is a
  * session of its own, shown nested under its caller; only the caller sends it prompts (the user watches, answers

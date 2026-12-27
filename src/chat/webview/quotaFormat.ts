@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Quota formatting shared by the Quota panel webview and the host's status bar items (#183). Pure: no DOM, no
  * `vscode`, no Node.js.

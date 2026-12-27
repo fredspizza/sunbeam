@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Slash-command completion in the composer (#80): which commands or argument values match what was typed, in
  * which order, and which characters to highlight. Pure; used by the webview and the unit tests.

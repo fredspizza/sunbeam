@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Image data for the chat webviews (#59). Chat items are compared as JSON on every update, so they carry only a
  * short key per image; each panel sends an image's data once (`images` message). Keys follow the image's content

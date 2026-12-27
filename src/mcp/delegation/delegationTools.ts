@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `delegation` tools of the built-in Sunbeam MCP server (#29): a session hands a task to another configured
  * harness and gets the outcome back. Rules (decisions on #29):

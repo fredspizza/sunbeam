@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Uses a Prompt Library prompt on a session (#131): picks the body for the session's harness, fills its
  * variables (git, the editor, or a QuickPick for a commit or a file) and returns the text to send or insert.

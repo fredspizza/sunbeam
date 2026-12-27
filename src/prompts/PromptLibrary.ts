@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Prompt Library (#131) at run time: the user library in extension state (synced with Settings Sync), the
  * repository prompts in each workspace folder's `.sunbeam/prompts/`, and the built-ins. Fires `onDidChange` when

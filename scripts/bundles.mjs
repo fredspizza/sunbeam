@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // esbuild options for the shipped bundles, shared by scripts/build.mjs, scripts/third-party-notices.mjs and
 // scripts/sbom.mjs.
 import * as esbuild from 'esbuild';

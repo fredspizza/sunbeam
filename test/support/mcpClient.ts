@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** A minimal MCP client for unit tests: JSON-RPC through the stdio bridge to a loopback registration. */
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';

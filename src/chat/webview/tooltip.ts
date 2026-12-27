@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Drawn tooltips for the chat's buttons (#125). VS Code webviews do not show native `title` tooltips, so a button's
  * `title` is moved to `data-tooltip` as soon as it is set (no native tooltip can double it) and shown in a hover like

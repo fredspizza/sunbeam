@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #212: the New Session form's settings (Model, Effort, Mode, then speed, model config and other options), built
  * from what the harness probe learned. Pure: no VS Code API.

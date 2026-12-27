@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Tool calls (#81, #118, #231, #233). Shown: each run of consecutive tool calls folds into one line, the tool running
  * now while one runs, else a count; the line expands to the run's cards. Permission requests (#162) belong to the
