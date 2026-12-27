@@ -1,5 +1,8 @@
-# gitleaks findings that are not secrets (#333). One fingerprint per line (merge commits included): <commit>:<file>:<rule>:<line>.
-# All are fake values in the redaction tests (they check that tokens are masked in logs and settings).
+# gitleaks findings that are not secrets (#333), for history that predates the gitleaks gates only. Do not add to it.
+# A new fake token (e.g. in a redaction test) gets an inline `gitleaks:allow` comment on its line instead: that also
+# covers the merge commit that brings it in, whose fingerprint (it contains the merge SHA) is only known after merging.
+# One fingerprint per line (merge commits included): <commit>:<file>:<rule>:<line>. All are fake values in the
+# redaction tests (they check that tokens are masked in logs and settings).
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:aws-access-token:1
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:aws-access-token:133
 1c0a8eca13453867e3de6cc55b1b234b61750c01:test/unit/temporarySessions.test.ts:gitlab-pat:135
