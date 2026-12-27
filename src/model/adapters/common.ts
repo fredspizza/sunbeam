@@ -127,6 +127,13 @@ export function textWithFileLinks(
   return out + text.slice(from);
 }
 
+/**
+ * Unknown categories already logged, per logger (#220): Codex sends `collaboration_mode` with every config update.
+ * The extension shares one logger, so each category is logged once per extension session; a test's own logger
+ * starts fresh.
+ */
+const loggedCategories = new WeakMap<Logger, Set<string>>();
+
 function normalizeCategory(
   raw: unknown,
   logger: Logger,
@@ -135,7 +142,12 @@ function normalizeCategory(
   const value = toText(raw);
   if ((KNOWN_CONFIG_CATEGORIES as readonly string[]).includes(value))
     return { category: value as ConfigCategory };
-  logger.info(`Unknown config option category "${value}" shown under "other"`);
+  let seen = loggedCategories.get(logger);
+  if (!seen) loggedCategories.set(logger, (seen = new Set()));
+  if (!seen.has(value)) {
+    seen.add(value);
+    logger.info(`Unknown config option category "${value}" shown under "other"`);
+  }
   return { category: 'other', rawCategory: value };
 }
 

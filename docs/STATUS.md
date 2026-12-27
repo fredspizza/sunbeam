@@ -873,6 +873,19 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #220 — Log each unknown config option category once ✅
+
+- `normalizeCategory` (`src/model/adapters/common.ts`) logs `Unknown config option category "…" shown under
+  "other"` only the first time it sees a category. The seen categories are kept per logger in a module-level
+  `WeakMap<Logger, Set<string>>`: the extension passes one logger to every adapter and probe, so each category is
+  logged once per extension session, and every test's own `MemoryLogger` starts fresh (no order dependence, no
+  test-only reset export). The option itself is still mapped to `other` with `rawCategory` kept (#10).
+- Unknown option *types* still log on every normalization (out of scope; no agent sends one today).
+- **Tests:** unit test in `test/unit/adapters.test.ts` (repeated updates with two categories log each once; a second
+  logger logs again).
+- **Gate (2026-12-27):** `npm run check:full` passed: 998 unit tests, 278 integration tests, the packaging gate and
+  the VSIX smoke test.
+
 ## #124 — Chat: a card arriving with the re-show of its kind keeps its default open state ✅
 
 Branch: `fix/124-card-default-open`. Follow-up from the #122 review (PR #123). When walkthroughs or plans were
