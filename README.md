@@ -190,7 +190,9 @@ built-in **Remote Control** preset (`/remote-control`, sent again after a reconn
 
 - `npm run build` | `npm run watch` | `npm test` | `npm run package`
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) and `npm run check:full`
-  (`check`, tests, the packaging gate and the VSIX smoke test).
+  (`check`, the vulnerability scan, tests, the packaging gate and the VSIX smoke test). `npm run release` adds a
+  full-history secret scan and writes the VSIX and its CycloneDX SBOM. The scans need
+  `brew install osv-scanner gitleaks`.
 - F5 launches the Extension Development Host. In development mode the `Sunbeam: Dev: …` commands
   start a session with any harness and send prompts.
 - Design and status: [`docs/specs/00-overview.md`](docs/specs/00-overview.md), [`docs/STATUS.md`](docs/STATUS.md),

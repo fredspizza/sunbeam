@@ -2,8 +2,9 @@
 
 ## Tooling
 
-Quality gate: `npm run check` (fast, fail-fast) and `npm run check:full` (`check` → `test` → `package:check` →
-`package:smoke`).
+Quality gate: `npm run check` (fast, fail-fast) and `npm run check:full` (`check` → `vulns` → `test` →
+`package:check` → `package:smoke`). Releases run `npm run release` (`secrets` → `check:full` → `package` → `sbom`).
+OSV-Scanner and gitleaks are standalone binaries: `brew install osv-scanner gitleaks` (#333).
 No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `chore/static-analysis`
 (2026-12-08).
 
@@ -20,7 +21,10 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | VSIX smoke test | `scripts/vsix-smoke.mjs`, `test/smoke/` | `package:smoke` | The packaged VSIX installs into a clean VS Code and its panels work against the mock agent (phase 8) |
 | markdownlint-cli2 | `.markdownlint-cli2.jsonc` | `lint:md` | Default rules; prose ≤ 120 columns (tables and code blocks exempt) |
 | cspell 10 | `cspell.json`, `project-words.txt` | `spell` | Code, config and docs spelling; project dictionary |
-| lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage) then ESLint `--fix` on staged files; pre-push: `typecheck`, `arch` |
+| OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
+| gitleaks 8 | `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history, in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
+| CycloneDX SBOM | `@cyclonedx/cyclonedx-npm` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, production dependencies) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
+| lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix`, then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
 
 Decisions and deviations:
 
@@ -872,6 +876,35 @@ not an error.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #333 — Supply-chain gates: OSV-Scanner, gitleaks, CycloneDX SBOM ✅
+
+Branch: `chore/333-supply-chain-gates`, part of #329. Decisions (user, recorded in #333): the binaries come from
+Homebrew and every gate fails with an install hint when one is missing; a new `npm run release` runs the full-history
+scan and writes the SBOM; the SBOM covers production dependencies and sits next to the VSIX, not inside it; only the
+root lockfile is scanned (`site/` is #334).
+
+- **Vulnerabilities**: `npm run vulns` (`scripts/osv-check.mjs`) runs `osv-scanner scan source --lockfile` and reads
+  `dev`/`devOptional` from `package-lock.json` to tell production from development packages (OSV-Scanner 2.8.1 does
+  not report the group). Severity is the GitHub advisory label or, failing that, the CVSS score band. A production
+  finding with neither fails (decided here: fail closed, so an unrated advisory gets looked at). It runs in
+  `check:full` right after `check`. It needs network access (osv.dev). Today it reports five Low/Moderate findings,
+  all in development-only packages (markdownlint's KaTeX, cspell's and the icon generator's glob/minimatch). Checked
+  against a throwaway lockfile with lodash 4.17.15 (production, fails on three Highs) and minimist 1.2.0 (dev,
+  Critical, listed only).
+- **Secrets**: pre-commit runs `gitleaks git --pre-commit --staged` after Prettier and ESLint (a staged fake GitHub
+  token fails the hook). `npm run secrets` scans the full history (685 commits). It found 12 matches, all fake tokens
+  in the redaction tests; `.gitleaksignore` lists them by fingerprint (commit, file, rule, line) rather than
+  allowlisting `test/`, so a real secret in a test still fails.
+- **SBOM**: `npm run sbom` runs `cyclonedx-npm --omit dev --output-reproducible --mc-type application` into
+  `sunbeam-<version>.cdx.json` (gitignored, 148 components). The production dependencies equal what the bundles
+  contain, since `arch` forbids runtime devDependencies. #298's workflow should call `npm run release` and attach the
+  SBOM to the GitHub release next to the VSIX.
+- **Missing binaries**: `scripts/require-tool.mjs` exits 1 with `brew install …` when `osv-scanner` or `gitleaks`
+  cannot start (checked with a PATH holding only node). Knip ignores both binaries.
+- **Checks**: `npm run check:full` passed: vulnerability scan, 1004 unit tests, 278 integration tests, the packaging
+  gate and the VSIX smoke test. `npm run secrets` and `npm run sbom` passed on their own; the whole `npm run release`
+  was not run (it would package a release VSIX).
 
 ## #35 — Flaky phase 8 "replay vs cache" test: cause found, already fixed; regression test added ✅
 
