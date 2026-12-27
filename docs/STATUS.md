@@ -873,6 +873,22 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #35 — Flaky phase 8 "replay vs cache" test: cause found, already fixed; regression test added ✅
+
+- **Cause:** at the time of the flake (`a62503a`, 2026-12-08), `TranscriptCache.flush()` wrote only the sessions
+  whose debounce timer was still pending. `SessionService.dispose()` schedules a cache write, then awaits
+  `records.flush()`; with the test rig's 1 ms debounce, the timer could fire during that await, so the write was
+  already running and `flush()` did not wait for it. The "after" window's `restore()` then read the cache before the
+  file was renamed into place: `load` returned `undefined`, nothing was hydrated, and `history` stayed `undefined`
+  (the assertion right after `restore()`).
+- **Fix:** already on `main` since `4db5ec5` (2026-12-11, #29): writes are chained per session and `flush()` awaits
+  every write in flight. No code change here.
+- **Tests:** new unit test in `test/unit/modelParts.test.ts`: a write its timer started is still in flight when
+  `flush()` is called; the cache must be loadable once `flush()` returns. It fails with the old `flush()` and passes
+  now. The phase 8 test file passed 50 runs in a row (`npx mocha --ui tdd --exit out/test/unit/phase8.test.js`).
+  Before the fix was confirmed it also passed 30 single runs and 60 runs at 12 in parallel; it never reproduced on
+  current code.
+
 ## #220 — Log each unknown config option category once ✅
 
 - `normalizeCategory` (`src/model/adapters/common.ts`) logs `Unknown config option category "…" shown under
@@ -5283,7 +5299,7 @@ API, so "new sessions ignore the agent's title" holds everywhere.
 
 Flaky test seen once: the unit test "phase 8: reconnect after reload … replay vs cache" failed once (`history` was
 `undefined`, expected `'cache'`), then passed in four separate runs and in the next `check:full`. Not related to
-this change; tracked in #35.
+this change; tracked in #35 (cause: `flush()` did not wait for a write already running; fixed by `4db5ec5`).
 
 `npm run check:full` passes: 218 unit tests, 59 integration tests on VS Code 1.149.1, the packaging gate and the VSIX
 smoke test.
