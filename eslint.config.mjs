@@ -21,6 +21,7 @@ export default defineConfig(
     'dist/',
     'out/',
     '.vscode-test/',
+    'coverage/',
     'node_modules/',
     '**/*.vsix',
     'src/git/vendor/',

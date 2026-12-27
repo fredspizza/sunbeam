@@ -2,6 +2,8 @@ node_modules/
 dist/
 out/
 .vscode-test/
+# c8 coverage data and reports from `npm run coverage` (#331).
+coverage/
 *.vsix
 # CycloneDX SBOM written by `npm run sbom` next to the VSIX (#333).
 *.cdx.json
