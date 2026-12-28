@@ -96,6 +96,8 @@ Where reality differs from the spec, follow reality and document it.
 - Integration tests with `@vscode/test-electron` against the scriptable mock ACP agent in
   `test/mock-agent/` (v1 and v2 scenarios). Extend the mock rather than calling real agents in tests.
 - Git tests create temporary repos and worktrees; never touch the developer's real repos.
+- A unit test suite that starts the mock agent has "mock agent" in its title: `npm run mutation` leaves those suites
+  out to stay fast (#332).
 - Integration tests on Linux run under `xvfb-run -a`.
 
 ## Commands
@@ -108,7 +110,9 @@ Where reality differs from the spec, follow reality and document it.
 - `npm run coverage`: build, then the unit and integration tests under c8 (webview coverage comes over a loopback
   DevTools port, `scripts/webviewCoverage.mjs`); fails below the line and branch floor in `.c8rc.json` (report in
   `coverage/index.html`).
-- `npm run release`: full-history secret scan, `check:full`, VSIX and CycloneDX SBOM. Needs
+- `npm run mutation`: StrykerJS mutation testing on the unit tests without the "mock agent" suites (about 3 min); fails
+  below the covered-code floor in `scripts/mutation-check.mjs` (report in `reports/mutation/mutation.html`).
+- `npm run release`: full-history secret scan, `check:full`, `mutation`, VSIX and CycloneDX SBOM. Needs
   `brew install osv-scanner gitleaks`.
 - In `site/` (the website, its own package): `npm run check` (Prettier, `astro check`, ESLint with the Astro and
   strict a11y rules, build, html-validate, offline lychee, pa11y-ci in both themes) | `npm run check:links` (adds

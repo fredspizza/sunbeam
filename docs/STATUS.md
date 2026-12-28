@@ -3,8 +3,8 @@
 ## Tooling
 
 Quality gate: `npm run check` (fast, fail-fast) and `npm run check:full` (`check` → `vulns` → `coverage` →
-`package:check` → `package:smoke`). Releases run `npm run release` (`secrets` → `check:full` → `package` → `sbom`).
-OSV-Scanner and gitleaks are standalone binaries: `brew install osv-scanner gitleaks` (#333).
+`package:check` → `package:smoke`). Releases run `npm run release` (`secrets` → `check:full` → `mutation` → `package`
+→ `sbom`). OSV-Scanner and gitleaks are standalone binaries: `brew install osv-scanner gitleaks` (#333).
 No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `chore/static-analysis`
 (2026-12-08).
 
@@ -28,6 +28,7 @@ The website in `site/` has its own gate, `npm run check` in `site/` (#334); the 
 | OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
 | gitleaks 8 | `scripts/secrets.mjs`, `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history incl. merge diffs, fails on a shallow clone; in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
 | c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **90 % lines** and **86 % branches** (measured 90.68 % / 86.62 %, rounded down). The test bundles and the dev webview bundles are built without tree shaking so dropped code cannot read as covered. Webview code runs in Chromium: in coverage runs the test VS Code runs its webviews in the workbench process (site isolation off) and `scripts/webviewCoverage.mjs` takes V8 precise coverage there over a loopback DevTools port after the last test (#339). Report: `coverage/index.html` (gitignored) (#331) |
+| StrykerJS 10 | `stryker.config.mjs`, `scripts/stryker/ignoreLogging.mjs`, `scripts/mutation-check.mjs` (floor) | `mutation` (in `release` only) | Mutation testing of the `src/` files a unit test imports, against the unit tests without the suites that start the mock agent (title has "mock agent"). No static mutants, no `StringLiteral` mutants, none inside logging calls. Fails below **76 %** of covered code (measured 76.99 % to 77.32 % in five runs, rounded down; kills by a failed loopback `listen` are left out); the total score and the mutants no unit test reaches are printed. Report: `reports/mutation/mutation.html` (#332) |
 | CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix` (both skip `site/`, which has its own, #334), then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
 | Website gate (`site/`) | `site/eslint.config.mjs`, `site/eslint/` (Astro wrappers for the header rule and `no-unsafe-return`), `site/.prettierrc.json`, `site/.htmlvalidate.mjs`, `site/lychee.toml`, `site/scripts/a11y.mjs`, `site/scripts/link-case.mjs`, `site/scripts/require-build.mjs` | `check` in `site/` (`format:check` → `typecheck` → `lint` → `build` → `validate:html` → `validate:links` → `a11y`); `check:links`; `deploy` | Prettier with prettier-plugin-astro; `astro check`; ESLint with the extension's rules plus eslint-plugin-astro and its strict jsx-a11y rules and the copyright header (also inside Astro frontmatter), `<script>` blocks included; html-validate (recommended), offline lychee (internal links and anchors) and a case-sensitive internal link check on `dist/`; pa11y-ci, WCAG 2 AA with HTML_CodeSniffer and axe, on every built page in the light and the dark theme. `check:links` and `deploy` also check external links (#334) |
@@ -882,6 +883,48 @@ not an error.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #332 — Mutation testing with StrykerJS ✅
+
+`npm run mutation` runs Stryker (Mocha runner, `perTest` coverage, the esbuild dev build in each sandbox) and then
+`scripts/mutation-check.mjs`. It runs in `release` only, after `check:full`; not in `check:full` (user decision).
+
+- **Floor on covered code**: Stryker's `thresholds.break` uses the total score, where every mutant no unit test reaches
+  counts as survived, so the check script enforces the floor on killed + timed out / (killed + timed out + survived).
+  Measured 2026-12-28 in five runs: **76.99 %** to 77.32 % (16,196 of 21,036 in the lowest), floor **76 %**. Total
+  score about 63 %; 4,625 mutants without coverage; 7,057 ignored. About 80 mutants flip between runs
+  (timing-sensitive MCP and panel tests).
+- **Listen errors are undecided**: in some runs Stryker's test workers start failing loopback `listen` with `EACCES`
+  and then fail every built-in MCP test, which Stryker counts as kills: 89 to 1,804 a run, so the raw score moved
+  between 77.1 % and 79.3 % on the same code. A mutant counted as killed that way in `configTools.ts` (`ok: false` →
+  `true` in the declined answer) passes its test when applied by hand. The check script leaves kills whose only
+  reason is `listen E…` out of the score and prints how many, except in `src/mcp/LoopbackMcpServer.ts`, where a
+  mutant can make the listen fail for real. Not caused by the command sandbox (also outside it), not
+  by port exhaustion (that is `EADDRNOTAVAIL`), and not by servers the MCP suites leave open (none after 8 reruns in
+  one process); #358 tracks the cause.
+- **Flaky initial run fixed** (#356): "File cards (#187) a thumbnail that left the cache…" failed Stryker's initial
+  run twice. `ImageRegistry` holds one block per content through a `WeakRef`, and that was the cache's own copy, so a
+  garbage collection after the cache let go of it lost the data although the test's holder still had it; reproduced
+  every time with a forced `gc()`. Fixed in the product: `ImageRegistry` now keeps a weak reference to every live
+  block per content key, so the data stays while any of them lives (a chat item that shows the image a file card's
+  cache let go of). New unit test with a real garbage collection (`v8.setFlagsFromString('--expose-gc')`); it fails
+  on the old registry.
+- **Kept fast** (the first full run was estimated at 4+ hours; it now takes 3 to 4 min on 18 cores):
+  - The suites that start the mock agent are left out (`mochaOptions.grep: '^(?!.*mock agent)'`; "Harness probes"
+    got "mock agent" in its title). They were 150 tests and 41 of the 50 s of the unit run; the other 858 take 12 s,
+    and Stryker reruns the tests that cover each mutant. Code only they reach (most of `SessionService`,
+    `DelegateSessions`, `harnessProbe`, `TemporarySessions`) counts as no coverage, outside the floor (user decision).
+  - `mutate` is the `src/` files that the unit test bundles import, read from the esbuild metafile when the config
+    loads (138 of 220 files), so the list follows the tests.
+  - `ignoreStatic` (each static mutant reruns every test), no `StringLiteral` mutants, and an ignorer plugin that skips
+    calls such as `logger.warn(…)` and `console.error(…)`.
+  - Not done: shortening the fixed close and stop waits in `AcpConnection`, `SessionService` and `harnessProbe` saved
+    only 11 % of the unit run and broke a probe test.
+- **No incremental mode**: the unit tests run on esbuild bundles that contain `src/`, which Stryker keeps out of its
+  input files; a rerun reused only the 4,625 mutants without coverage and took as long (171 s). Any `src/` change
+  would rewrite every bundle anyway, so each release does a full run (3 to 4 min).
+- Stopping a run mid-way leaves Stryker's test workers and the sandbox's mock agents running; kill them by path and
+  remove `.stryker-tmp/` and `reports/`.
 
 ## #352 — A v2 agent that reuses terminal IDs no longer takes over old cards ✅
 
