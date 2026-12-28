@@ -20,6 +20,9 @@ rmSync('dist', { recursive: true, force: true });
 const builds = shippedBundles(production);
 
 if (!production) {
+  // #339: dev webview bundles keep every function too, for the same reason as the test bundles below: coverage from
+  // the webview renderers must not report a tree-shaken function of `src/` as covered. The VSIX build is unchanged.
+  for (const b of builds) if (b.platform === 'browser') b.treeShaking = false;
   rmSync('out', { recursive: true, force: true });
   const testEntries = [
     ...globSync('test/unit/**/*.test.ts'),

@@ -23,7 +23,7 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | cspell 10 | `cspell.json`, `project-words.txt` | `spell` | Code, config and docs spelling; project dictionary |
 | OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
 | gitleaks 8 | `scripts/secrets.mjs`, `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history incl. merge diffs, fails on a shallow clone; in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
-| c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **92 % lines** and **86 % branches** (measured 92.77 % / 86.99 %, rounded down). The test bundles are built without tree shaking so dropped code cannot read as covered. Webview code (`src/chat/webview/**`, `src/views/newSession/webview/**`) runs in Chromium renderers and is excluded (#339). Report: `coverage/index.html` (gitignored) (#331) |
+| c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **90 % lines** and **86 % branches** (measured 90.68 % / 86.62 %, rounded down). The test bundles and the dev webview bundles are built without tree shaking so dropped code cannot read as covered. Webview code runs in Chromium: in coverage runs the test VS Code runs its webviews in the workbench process (site isolation off) and `scripts/webviewCoverage.mjs` takes V8 precise coverage there over a loopback DevTools port after the last test (#339). Report: `coverage/index.html` (gitignored) (#331) |
 | CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix`, then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
 
@@ -877,6 +877,43 @@ not an error.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #339 — Coverage from the webview renderers ✅
+
+Branch: `chore/339-webview-coverage`, follow-up of #331. Decisions (user, recorded in #339): collect over the DevTools
+protocol (no instrumented build), and count the unit-test coverage of webview modules together with the coverage from
+the live webviews.
+
+- **Collection**: when `NODE_V8_COVERAGE` is set (`npm run coverage`), `scripts/run-integration.mjs` starts the test
+  VS Code with `--remote-debugging-port` on a free loopback port and `--disable-site-isolation-trials`.
+  `scripts/webviewCoverage.mjs` attaches to the workbench page and starts `Profiler.startPreciseCoverage` (call
+  counts, block detail). After the last test, `test/integration/index.ts` writes `request` into a handshake directory
+  (`SUNBEAM_WEBVIEW_COVERAGE`, inherited like `NODE_V8_COVERAGE`) and waits for `done`, at most 60 s. The collector
+  takes the coverage, keeps the scripts loaded from `dist/<bundle>.js` and writes them as `coverage-webview-*.json`
+  next to the Node files, with the bundle's `file://` path as URL. Plain `npm run test:integration` opens no port and
+  keeps site isolation.
+- **Site isolation off, one take at the end**: by default every webview is an out-of-process iframe whose process
+  ends with its panel, taking the counts since the last take with it. Polling every 200 ms still lost whole panels
+  (`htmlPreview.ts` read 134 of 294 lines in one run and 292 in another; 0.35 points between runs). Pausing the
+  workbench on a `debugger` statement before it removed a webview iframe made the prompt editor suite fail
+  intermittently, even when it resumed at once. A `pagehide` breakpoint in the webview came too late: its DevTools
+  session was already gone. With site isolation off the webviews run in the workbench renderer, and precise coverage
+  keeps the counts of every function for the life of that process, so nothing is lost. Two full runs differed by one
+  line and three branches. Trade-off: in `check:full` the integration tests now run their webviews in-process; the
+  webview code and its message passing are the same.
+- **Absolute source-map sources**: the maps on disk list `../src/…`, which `**/src/**` does not match in c8's
+  per-range check, so every range was dropped and each webview file read as 100 % covered. The collector writes a
+  `source-map-cache` entry per bundle (sources as absolute `file://` URLs, plus line lengths), the same shape Node's
+  own coverage files carry.
+- **No tree shaking in dev webview bundles**, for the same reason as the test bundles (#331); the VSIX build is
+  unchanged.
+- **Floor**: lines 90, branches 86, rounded down from 90.68 % / 86.62 % (both runs). Webview code alone was 81.68 %
+  lines in a polling run. The seven webview protocol files are type-only and count as 0 %, like the type-only files in
+  #331.
+- **Follow-up**: #342, the prompt editor Steer test fails when run on its own (seen while bisecting; not caused by
+  this change).
+- **Checks**: `npm run check:full` passed: vulnerability scan, coverage (1004 unit and 278 integration tests, 90.67 %
+  lines and 86.64 % branches), the packaging gate and the VSIX smoke test.
 
 ## #331 — Coverage gate with c8 ✅
 
