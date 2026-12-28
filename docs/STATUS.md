@@ -8,6 +8,10 @@ OSV-Scanner and gitleaks are standalone binaries: `brew install osv-scanner gitl
 No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `chore/static-analysis`
 (2026-12-08).
 
+The website in `site/` has its own gate, `npm run check` in `site/` (#334); the extension's gates do not cover it.
+`npm run deploy` there runs it, then the external link check, before `wrangler deploy`. lychee is a standalone binary:
+`brew install lychee`.
+
 | Tool | Config | Script | What it enforces |
 | --- | --- | --- | --- |
 | TypeScript 6.0 | `tsconfig.base.json`, `tsconfig.json` (extension), `test/tsconfig.json`, `src/chat/webview/tsconfig.json` (DOM only) | `typecheck` | `strict` + `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `noPropertyAccessFromIndexSignature`, `useUnknownInCatchVariables` |
@@ -26,6 +30,7 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **90 % lines** and **86 % branches** (measured 90.68 % / 86.62 %, rounded down). The test bundles and the dev webview bundles are built without tree shaking so dropped code cannot read as covered. Webview code runs in Chromium: in coverage runs the test VS Code runs its webviews in the workbench process (site isolation off) and `scripts/webviewCoverage.mjs` takes V8 precise coverage there over a loopback DevTools port after the last test (#339). Report: `coverage/index.html` (gitignored) (#331) |
 | CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix`, then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
+| Website gate (`site/`) | `site/eslint.config.mjs`, `site/eslint/astroHeaders.mjs`, `site/.prettierrc.json`, `site/.htmlvalidate.mjs`, `site/lychee.toml`, `site/scripts/a11y.mjs` | `check` in `site/` (`format:check` → `typecheck` → `lint` → `build` → `validate:html` → `validate:links` → `a11y`); `check:links`; `deploy` | Prettier with prettier-plugin-astro; `astro check`; ESLint as strict as the extension's plus eslint-plugin-astro and its strict jsx-a11y rules and the copyright header (also inside Astro frontmatter); html-validate (recommended) and offline lychee (internal links and anchors) on `dist/`; pa11y-ci, WCAG 2 AA with HTML_CodeSniffer and axe, on every built page in the light and the dark theme. `check:links` and `deploy` also check external links (#334) |
 
 Decisions and deviations:
 
@@ -877,6 +882,56 @@ not an error.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #334 — Website quality gate ✅
+
+Branch: `chore/334-site-check`, part of #329. Decisions (user, recorded in #334): `npm run check` in `site/` checks
+links offline and a separate `check:links` adds external links, both run by `deploy`; pa11y-ci tests WCAG 2 AA on every
+page in both themes; the site's tooling is fully separate (root Prettier now ignores `site/`, root `check`, `check:full`
+and lefthook are unchanged); ESLint is as strict as the extension's.
+
+- **Scripts** (`site/package.json`): `check` runs `format:check`, `typecheck` (`astro check`), `lint`, `build`,
+  `validate:html`, `validate:links` and `a11y`, fail-fast. `check:links` builds and runs lychee online. `deploy` is
+  `check && links:external && wrangler deploy`, so a failing gate never uploads (it no longer builds on its own:
+  `check` does).
+- **ESLint**: typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`, eslint-plugin-astro `recommended` and
+  `jsx-a11y-strict`, and the extension's rule options. `eslint-plugin-jsx-a11y` 6.10 supports ESLint ≤ 9, so the a11y
+  rules come from its fork `eslint-plugin-jsx-a11y-x` (MIT), which eslint-plugin-astro accepts. In `.astro` files:
+  `project: true` (astro-eslint-parser has no `projectService`), and `no-unsafe-return` is off because template markup
+  is typed `error` in its TypeScript program (`list.map((x) => <li>…)`); frontmatter code is still fully checked.
+- **Header in Astro files**: eslint-plugin-headers looks before the first token, which in an Astro file is the `---`
+  fence, so it found no header. `site/eslint/astroHeaders.mjs` runs the same rule with the same options on a source view
+  whose first token is the one after the fence (the context is frozen, so it inherits from it rather than proxying
+  it). Checked: a missing header and `MIT-0` fail in both `.ts` and `.astro` files. The plugin has no types, so
+  `site/eslint/eslint-plugin-headers.d.ts` declares them for `astro check`.
+- **Prettier**: the site's own config (the root options plus prettier-plugin-astro). The first run reformatted all 12
+  Astro files (own commit). The built HTML differs only in whitespace around the labels of the web kit's buttons,
+  which are `inline-flex`, so nothing renders differently.
+- **html-validate**: `html-validate:recommended` on `dist/**/*.html`. `no-inline-style` also allows `max-width`:
+  `ThemedScreenshot` caps a `natural` crop at its image width, which only the build knows.
+- **lychee 0.25** (`site/lychee.toml`): `root_dir = "dist"` maps `/sunbeam/…` links onto `dist/sunbeam/…`,
+  `index_files` resolves directory links, `include_fragments = "full"` checks anchors. Checked: a missing page and a
+  missing anchor fail. External links all pass today (3 redirects).
+- **pa11y-ci 5** (`site/scripts/a11y.mjs`): serves `dist/` with `astro preview` on a free 127.0.0.1 port and runs
+  pa11y-ci per theme. The theme comes from `localStorage`, else the OS preference, and pa11y-ci shares one browser, so
+  clicking the toggle would carry over to the next page. Each theme is a separate run of Chrome with
+  `--blink-settings=preferredColorScheme=1|0`, and each page waits for the matching `data-theme`. Checked: an injected
+  dark-only contrast bug fails only the dark run; a missing `alt` fails both.
+  - `astro preview` in Astro 7 moves itself to the background when it detects an AI agent, so stopping the child left
+    the server running (and the first runs had tested another project's preview, on `::1` at the same port).
+    The script passes `--ignore-lock` (a one-off foreground server), uses `127.0.0.1` and a free port, and only
+    starts testing once the server returns this build's `index.html`.
+  - puppeteer's postinstall (the Chrome download) is approved in `allowScripts` (npm 11 asks before install scripts
+    run). The entry is pinned to the version, so a puppeteer upgrade needs `npm install-scripts approve puppeteer`.
+- **Fixes the gate found**: the home page's agents note pulled itself over the section above with a negative margin,
+  so axe could not measure its contrast; the section now gives up the same space instead (same layout). The tables on
+  Harnesses and Settings scroll sideways inside their wrapper, which keyboard users could not reach; the wrappers are
+  now named `<section tabindex="0">` regions with a focus ring. jsx-a11y's `no-noninteractive-tabindex` allows
+  `tabindex` on `section` for this (html-validate prefers the element to `role="region"`).
+- **`npm audit` in `site/`**: 9 High and 3 Moderate, all in development tools: pa11y-ci's `cheerio` (parse5, domutils,
+  css-select; it parses only our own built pages) and, already before this change, astro's `svgo`. The root OSV gate
+  does not scan `site/package-lock.json` (#333).
+- **Checks**: `npm run check` in `site/` passes (8 pages × 2 themes, 0 errors); root `npm run check` passes.
 
 ## #339 — Coverage from the webview renderers ✅
 

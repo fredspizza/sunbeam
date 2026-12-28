@@ -6,11 +6,11 @@
 // @ts-check
 // Accessibility check of the built site (#334): serves dist/ with `astro preview`, then runs pa11y-ci (WCAG 2 AA,
 // HTML_CodeSniffer and axe) on every built page, once in the light and once in the dark theme. The theme toggle
-// changes every colour, so contrast must hold in both. Run `npm run build` first (`npm run check` does).
+// changes every color, so contrast must hold in both. Run `npm run build` first (`npm run check` does).
 //
 // The web kit's BaseLayout picks the theme from localStorage, else from the OS preference. Clicking the toggle would
 // store the choice, and pa11y-ci shares one browser across pages, so each theme is a separate run of Chrome with that
-// colour-scheme preference instead. Each page waits for the matching data-theme, so a theme that did not apply fails.
+// color-scheme preference instead. Each page waits for the matching data-theme, so a theme that did not apply fails.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -26,7 +26,7 @@ const HOST = '127.0.0.1';
 const ASTRO = join(SITE, 'node_modules', 'astro', 'bin', 'astro.mjs');
 const PA11Y_CI = join(SITE, 'node_modules', 'pa11y-ci', 'bin', 'pa11y-ci.js');
 
-/** Blink's preferred colour scheme values (PreferredColorScheme: kDark = 0, kLight = 1). */
+/** Blink's preferred color scheme values (PreferredColorScheme: kDark = 0, kLight = 1). */
 const THEMES = /** @type {const} */ ([
   ['light', 1],
   ['dark', 0],
