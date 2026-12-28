@@ -1180,6 +1180,8 @@ let suggestionKind: RenderedSuggestions['kind'] = 'command';
 let historyOpen = false;
 let suggestionItems: Suggestion[] = [];
 let suggestionIndex = 0;
+/** The row a pointer move last selected: moving within it again does not take the keyboard's selection back (#355). */
+let lastHoverRow: number | undefined;
 /** Escape closed the popup: view updates leave it closed until the text changes. */
 let suggestionsDismissed = false;
 
@@ -1409,6 +1411,7 @@ function showSuggestions(kind: RenderedSuggestions['kind'], items: Suggestion[])
   suggestionKind = kind;
   suggestionItems = items;
   suggestionIndex = Math.max(0, Math.min(suggestionIndex, items.length - 1));
+  lastHoverRow = undefined;
   suggestions.classList.toggle('history', kind === 'history');
   suggestList.setAttribute('aria-label', LIST_LABELS[kind]);
   suggestDetails.replaceChildren();
@@ -1443,9 +1446,13 @@ function showSuggestions(kind: RenderedSuggestions['kind'], items: Suggestion[])
         e.preventDefault();
         item.accept(true);
       });
-      // The details follow the mouse too; the list does not scroll under it.
-      li.addEventListener('mouseenter', () => {
-        selectSuggestion(i, false);
+      // The details follow the mouse too; the list does not scroll under it. Only a real move into a row selects it
+      // (#355): a list that opens under a resting pointer gets events without movement and keeps its first row for
+      // Enter, and a nudge within the row the pointer is on does not undo the arrow keys.
+      li.addEventListener('mousemove', (e) => {
+        if (!(e.movementX || e.movementY) || i === lastHoverRow) return;
+        lastHoverRow = i;
+        if (i !== suggestionIndex) selectSuggestion(i, false);
       });
       return li;
     }),
@@ -2378,6 +2385,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       target.dispatchEvent(new MouseEvent('mouseenter'));
       // Drawn tooltips (#125) listen for the bubbling event.
       target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      // A moving pointer, or one resting where the element appeared (#355: no movement).
+      const movement = msg.still === true ? 0 : 1;
+      target.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, movementX: movement, movementY: movement }),
+      );
       post({ type: 'testAck', seq: msg.seq });
       return;
     }

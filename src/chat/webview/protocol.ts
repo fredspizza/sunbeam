@@ -791,7 +791,7 @@ export type HostMessage =
       /** The physical key (`KeyboardEvent.code`), e.g. `BracketRight` (#291). */
       code?: string | undefined;
     }
-  | { type: 'testHover'; seq: number; selector: string }
+  | { type: 'testHover'; seq: number; selector: string; still?: boolean | undefined }
   | { type: 'testWidth'; seq: number; width?: number | undefined }
   /**
    * Test mode only (#59): paste image files (and clipboard data by MIME type, #145) into the composer, or drop files /

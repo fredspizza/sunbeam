@@ -884,6 +884,27 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #355 — Two flaky integration tests under coverage; a resting pointer no longer selects a completion row ✅
+
+Branch: `fix/355-flaky-preset-prompt-tests`. Decision (user, recorded in #355): fix the product as well as the test.
+
+- **Manage Presets, "delete clears the designations"**: the preset is deleted with one settings write and its
+  designations are cleared with later ones (`writeDesignations`). The panel's review labels leave out references that
+  can't be used, so they reached one entry before `sunbeam.reviewPresets` was written. The test now waits for the
+  settings (and for the panel's `None` default label) instead of reading them once.
+- **Prompt Library, "`//` lists the library"**: typing resets the selection to the first row, so the details showing
+  *Init* or *Debug* meant a row's `mouseenter` had selected it: the real pointer resting over the test window where the
+  list opened (as the stray pointer events of #276). A user could hit the same thing, and Enter would then send the
+  hovered prompt. The completion list now selects on `mousemove` with movement (`movementX`/`movementY`). The events
+  Chromium sends for a pointer that rests while the list appears under it have no movement, so they no longer select.
+  `testHover` takes `still` to send those events. The completion test checks that a resting pointer doesn't change the
+  selection, and the Prompt Library test checks that the first row is selected.
+- **Review** (two findings, both fixed): the resting-pointer check hovered the row below the selection, so the old
+  behavior's in-between state could satisfy it; it now rests on row 0 while row 1 is selected, so the old behavior never
+  reaches the awaited row. A move within the row the pointer last selected (`lastHoverRow`, reset when the list is
+  rebuilt) no longer takes the selection back from the arrow keys, as `mouseenter` did before. Both checks fail with
+  their behavior removed (checked by hand).
+
 ## #337 — Third-party notices list every shipped version of a package ✅
 
 Branch: `fix/337-notices-nested-versions`.

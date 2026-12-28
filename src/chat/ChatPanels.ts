@@ -455,7 +455,7 @@ class ChatPanel implements vscode.Disposable {
           alt?: boolean | undefined;
           code?: string | undefined;
         }
-      | { type: 'testHover'; selector: string }
+      | { type: 'testHover'; selector: string; still?: boolean | undefined }
       | { type: 'testWidth'; width?: number | undefined }
       | { type: 'testPaste'; files: TestFile[]; data?: Record<string, string> | undefined }
       | { type: 'testDrop'; files?: TestFile[] | undefined; uris?: string[] | undefined },
@@ -1739,8 +1739,9 @@ export class ChatPanelManager implements ChatPanels, PromptTarget, vscode.Dispos
     });
   }
 
-  testHover(sessionId: string, selector: string): void {
-    this.panels.get(sessionId)?.sendTest({ type: 'testHover', selector });
+  /** `still`: the events of a pointer resting where the element appears, without a move (#355). */
+  testHover(sessionId: string, selector: string, still = false): void {
+    this.panels.get(sessionId)?.sendTest({ type: 'testHover', selector, still });
   }
 
   testWidth(sessionId: string, width: number | undefined): void {

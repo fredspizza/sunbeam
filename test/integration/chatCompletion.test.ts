@@ -84,11 +84,20 @@ suite('Chat slash-command completion (integration)', function () {
     api.chat.testKey(sessionId, 'ArrowDown');
     await waitFor(() => popup()?.selected === 1, 5000, 'ArrowDown');
     assert.match(popup()!.details, /Review a pull request/);
+    // A pointer resting where a row appears does not select it (#355): row 0 selected would make ArrowDown reach 1.
+    api.chat.testHover(sessionId, '#suggest-0', true);
+    api.chat.testKey(sessionId, 'ArrowDown');
+    await waitFor(() => popup()?.selected === 2, 5000, 'ArrowDown after a resting pointer');
+    api.chat.testKey(sessionId, 'ArrowUp');
+    await waitFor(() => popup()?.selected === 1, 5000, 'back up');
+    // Moving onto a row selects it; moving again within it does not undo the arrow keys (a nudge would reach 2).
     api.chat.testHover(sessionId, '#suggest-2');
     await waitFor(() => popup()?.selected === 2, 5000, 'hover');
     assert.match(popup()!.details, /Show a preview/);
     api.chat.testKey(sessionId, 'ArrowUp');
-    await waitFor(() => popup()?.selected === 1, 5000, 'ArrowUp');
+    api.chat.testHover(sessionId, '#suggest-2');
+    api.chat.testKey(sessionId, 'ArrowUp');
+    await waitFor(() => popup()?.selected === 0, 5000, 'ArrowUp twice despite a nudge');
   });
 
   test('the details pane is beside the list, and below it in a narrow tab', async () => {
