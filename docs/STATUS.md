@@ -931,7 +931,9 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
 - **`npm audit` in `site/`**: 9 High and 3 Moderate, all in development tools: pa11y-ci's `cheerio` (parse5, domutils,
   css-select; it parses only our own built pages) and, already before this change, astro's `svgo`. The root OSV gate
   does not scan `site/package-lock.json` (#333); follow-up #344.
-- **Checks**: `npm run check` in `site/` passes (8 pages × 2 themes, 0 errors); root `npm run check` passes.
+- **Checks**: `npm run check` and `npm run check:links` in `site/` pass (8 pages × 2 themes, 0 errors); root
+  `npm run check` passes. Root `npm run check:full`: everything passes except one integration test, "drag and drop
+  reorders user presets", which fails the same way on `main` (#345); 1004 unit and 277 of 278 integration tests pass.
 
 ## #339 — Coverage from the webview renderers ✅
 
