@@ -78,12 +78,17 @@ function freePort() {
 }
 
 /**
- * The page's HTML as the server sends it, or undefined while the server does not answer.
+ * The page's HTML as the server sends it, or undefined while the server does not answer. The request is aborted at
+ * `deadline`, so a server that accepts the connection but never answers cannot hold the check.
  * @param {string} url
+ * @param {number} deadline A `Date.now()` time.
  */
-async function fetchText(url) {
+async function fetchText(url, deadline) {
   try {
-    return await (await fetch(url)).text();
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    });
+    return await response.text();
   } catch {
     return undefined;
   }
@@ -167,13 +172,15 @@ for (const [signal, exitCode] of /** @type {const} */ ([
 async function checkServer() {
   const deadline = Date.now() + START_TIMEOUT_MS;
   const first = /** @type {Page} */ (pages[0]);
-  while ((await fetchText(`${base}${first.path}`)) === undefined) {
+  while ((await fetchText(`${base}${first.path}`, deadline)) === undefined) {
     if (serverFailure !== undefined) throw new Error(serverFailure);
     if (Date.now() > deadline) throw new Error(`astro preview did not answer at ${base}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   for (const page of pages) {
-    const served = await fetchText(`${base}${page.path}`);
+    const served = await fetchText(`${base}${page.path}`, deadline);
+    if (served === undefined)
+      throw new Error(`astro preview did not answer ${base}${page.path} in time`);
     if (served !== readFileSync(join(PAGES, page.file), 'utf8')) {
       throw new Error(
         `${base}${page.path} does not serve dist/sunbeam/${page.file.split(sep).join('/')}`,
