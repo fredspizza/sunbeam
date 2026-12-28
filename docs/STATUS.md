@@ -930,7 +930,7 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
   `tabindex` on `section` for this (html-validate prefers the element to `role="region"`).
 - **`npm audit` in `site/`**: 9 High and 3 Moderate, all in development tools: pa11y-ci's `cheerio` (parse5, domutils,
   css-select; it parses only our own built pages) and, already before this change, astro's `svgo`. The root OSV gate
-  does not scan `site/package-lock.json` (#333).
+  does not scan `site/package-lock.json` (#333); follow-up #344.
 - **Checks**: `npm run check` in `site/` passes (8 pages × 2 themes, 0 errors); root `npm run check` passes.
 
 ## #339 — Coverage from the webview renderers ✅
