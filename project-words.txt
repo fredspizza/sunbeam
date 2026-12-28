@@ -109,3 +109,7 @@ xhigh
 xlink
 yerror
 YMWD
+domutils
+htmlcs
+htmlvalidate
+noninteractive

@@ -1,0 +1,6 @@
+# lychee on the built site, dist/ (#334). `npm run check` adds --offline (internal links and anchors only);
+# `npm run check:links` also checks external links.
+root_dir = "dist"
+index_files = ["index.html"]
+include_fragments = "full"
+no_progress = true

@@ -110,6 +110,9 @@ Where reality differs from the spec, follow reality and document it.
   `coverage/index.html`).
 - `npm run release`: full-history secret scan, `check:full`, VSIX and CycloneDX SBOM. Needs
   `brew install osv-scanner gitleaks`.
+- In `site/` (the website, its own package): `npm run check` (Prettier, `astro check`, ESLint with the Astro and
+  strict a11y rules, build, html-validate, offline lychee, pa11y-ci in both themes) | `npm run check:links` (adds
+  external links) | `npm run deploy` (both checks, then `wrangler deploy`). Needs `brew install lychee`.
 - F5 launches the Extension Development Host.
 
 ## Quality gate
@@ -117,6 +120,8 @@ Where reality differs from the spec, follow reality and document it.
 No CI pipeline yet. `npm run check:full` run locally is the quality gate; the lefthook hooks run the
 fast checks automatically, including gitleaks on staged changes. `check:full` fails on High or Critical vulnerabilities
 in production dependencies (OSV-Scanner) and below the c8 line and branch coverage floor (`npm run coverage`).
+The website has its own gate: run `npm run check` in `site/` after changing anything there; `npm run deploy` refuses
+to deploy when it or the external link check fails.
 
 ## Safety rules
 

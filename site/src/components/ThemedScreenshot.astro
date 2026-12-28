@@ -32,23 +32,50 @@ const { light, dark, alt, natural = false, framed = false } = Astro.props;
 // The two versions of a crop can differ by a few pixels; the narrower one sets the size for both.
 const cssWidth = Math.floor(Math.min(light.width, dark.width) / 2);
 const widths = natural ? [cssWidth, cssWidth * 2] : [640, 960, 1280, 1920, 2560];
-const sizes = natural ? `(min-width: ${cssWidth}px) ${cssWidth}px, 100vw` : '(min-width: 1280px) 1200px, 100vw';
+const sizes = natural
+  ? `(min-width: ${cssWidth}px) ${cssWidth}px, 100vw`
+  : '(min-width: 1280px) 1200px, 100vw';
 const style = natural ? `max-width: ${cssWidth}px` : undefined;
 ---
+
 <figure class:list={['themed-screenshot', { 'themed-screenshot--framed': framed }]} {style}>
-  <Image class="themed-screenshot__img themed-screenshot__img--light" src={light} {alt} {widths} {sizes} />
-  <Image class="themed-screenshot__img themed-screenshot__img--dark" src={dark} {alt} {widths} {sizes} />
+  <Image
+    class="themed-screenshot__img themed-screenshot__img--light"
+    src={light}
+    {alt}
+    {widths}
+    {sizes}
+  />
+  <Image
+    class="themed-screenshot__img themed-screenshot__img--dark"
+    src={dark}
+    {alt}
+    {widths}
+    {sizes}
+  />
 </figure>
 
 <style>
-  .themed-screenshot { margin: 0; }
+  .themed-screenshot {
+    margin: 0;
+  }
   .themed-screenshot--framed {
     overflow: hidden;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
   }
-  .themed-screenshot__img { display: block; width: 100%; height: auto; }
-  .themed-screenshot__img--dark { display: none; }
-  :global([data-theme='dark']) .themed-screenshot__img--light { display: none; }
-  :global([data-theme='dark']) .themed-screenshot__img--dark { display: block; }
+  .themed-screenshot__img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .themed-screenshot__img--dark {
+    display: none;
+  }
+  :global([data-theme='dark']) .themed-screenshot__img--light {
+    display: none;
+  }
+  :global([data-theme='dark']) .themed-screenshot__img--dark {
+    display: block;
+  }
 </style>

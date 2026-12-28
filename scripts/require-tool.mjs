@@ -13,6 +13,8 @@ import { realpathSync } from 'node:fs';
 const TOOLS = {
   'osv-scanner': 'brew install osv-scanner',
   gitleaks: 'brew install gitleaks',
+  // The website's link check (site/, #334).
+  lychee: 'brew install lychee',
 };
 
 /**
