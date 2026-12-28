@@ -201,6 +201,11 @@ export class SessionStore {
   /** Top-level sessions whose history is being replayed (`session/load`, v2 resume with replay). */
   private readonly replaying = new Set<string>();
   /**
+   * Sessions reconnected with a replay whose first live turn has not started (#352 review): until then, a subagent's
+   * own `replay_complete` ends its replay. Later markers are ignored, so they never move a live child's terminals.
+   */
+  private readonly childReplayOpen = new Set<string>();
+  /**
    * `send_file` items (#187) of sessions whose history is being replayed: the replay does not have them, so they go
    * back after their tool call when it is replayed (or at the end).
    */
@@ -372,6 +377,7 @@ export class SessionStore {
       this.replaying.delete(n);
       this.sentFilesStash.delete(n);
       this.delegationStash.delete(n);
+      this.childReplayOpen.delete(n);
     }
     this.schedule();
   }
@@ -492,7 +498,11 @@ export class SessionStore {
       for (const key of [...this.decoders.keys()])
         if (key.startsWith(`${id}|`)) this.decoders.delete(key);
       this.replaying.add(id);
-    } else this.markEarlierTerminals(s);
+      this.childReplayOpen.add(id);
+    } else {
+      this.childReplayOpen.delete(id);
+      this.markEarlierTerminals(s);
+    }
     this.recompute(id);
     this.changed(
       id,
@@ -974,6 +984,7 @@ export class SessionStore {
       let key = `${id} (earlier)`;
       for (let n = 2; node.terminals.has(key); n++) key = `${id} (earlier ${n})`;
       node.terminals.delete(id);
+      t.label ??= id;
       t.terminalId = key;
       t.earlier = true;
       node.terminals.set(key, t);
@@ -983,11 +994,7 @@ export class SessionStore {
     if (!moved.size) return;
     for (const tc of node.toolCalls.values())
       if (terminalIds(tc).some((id) => moved.has(id)))
-        tc.content = tc.content.map((c) => {
-          if (!isTerminalContent(c)) return c;
-          const key = moved.get(c.terminalId);
-          return key === undefined ? c : { ...c, terminalId: key };
-        });
+        tc.content = rekeyTerminals(tc.content, moved);
   }
 
   /**
@@ -1117,7 +1124,10 @@ export class SessionStore {
       }
       case 'ToolCallUpsert': {
         const existing = node.toolCalls.get(e.toolCallId);
-        const tc = mergeToolCall(e.replace ? undefined : existing, e.toolCallId, e.patch);
+        const patch = e.patch.content
+          ? { ...e.patch, content: relinkEarlier(node, existing, e.patch.content) }
+          : e.patch;
+        const tc = mergeToolCall(e.replace ? undefined : existing, e.toolCallId, patch);
         // Measured by the client, not reported by the agent: a full replacement keeps it.
         if (existing?.shellChanges && !tc.shellChanges) tc.shellChanges = existing.shellChanges;
         node.toolCalls.set(e.toolCallId, tc);
@@ -1132,7 +1142,7 @@ export class SessionStore {
         const tc = node.toolCalls.get(e.toolCallId) ?? mergeToolCall(undefined, e.toolCallId, {});
         if (!node.toolCalls.has(e.toolCallId))
           this.pushTranscript(node, { kind: 'toolCall', toolCallId: e.toolCallId });
-        tc.content = [...tc.content, e.content];
+        tc.content = [...tc.content, ...relinkEarlier(node, tc, [e.content])];
         node.toolCalls.set(e.toolCallId, tc);
         const filesChanged = this.tracker(id)?.onToolCall(tc) ?? false;
         if (filesChanged) this.changed(id, 'toolCalls', 'files');
@@ -1346,10 +1356,11 @@ export class SessionStore {
         // v2: the root's marker ends its replay. A child's own marker can come after the root's, so its replayed
         // terminals are marked stale here too (#351 review).
         if (node.kind === 'session') this.endReplay(id, true);
-        else {
+        else if (this.isReplayingTree(id) || this.childReplayOpen.has(this.rootOf(id)?.id ?? id)) {
           this.markEarlierTerminals(node);
           this.changed(id, 'transcript');
-        }
+        } else
+          this.options.logger.info(`Subagent ${id}: replay_complete outside a replay; ignored`);
         return;
       case 'Unknown':
         this.pushTranscript(node, { kind: 'unknown', variant: e.variant, raw: e.raw });
@@ -1675,6 +1686,7 @@ export class SessionStore {
    */
   private beginTurn(node: SessionNode): void {
     if (node.turnStart || this.isReplayingTree(node.id)) return;
+    if (node.kind === 'session') this.childReplayOpen.delete(node.id);
     node.turnStart = turnStart(node.plans, node.usage);
     // #88: suggestions answer the last turn; agents withdraw them on a new prompt, but not all do.
     if (node.promptSuggestions) {
@@ -1822,6 +1834,34 @@ function mergeToolCall(prev: ToolCall | undefined, toolCallId: string, p: ToolCa
 
 const isTerminalContent = (c: unknown): c is { type: 'terminal'; terminalId: string } =>
   isRecord(c) && c['type'] === 'terminal' && typeof c['terminalId'] === 'string';
+
+/** Content with the terminal IDs in `keys` replaced by their new keys. */
+function rekeyTerminals(content: unknown[], keys: ReadonlyMap<string, string>): unknown[] {
+  return content.map((c) => {
+    if (!isTerminalContent(c)) return c;
+    const key = keys.get(c.terminalId);
+    return key === undefined ? c : { ...c, terminalId: key };
+  });
+}
+
+/**
+ * Terminal content the agent sends again for a tool call whose terminal moved aside (#352 review), e.g. a resumed
+ * agent reporting the interrupted call as failed: the ID it was reported with still means the moved terminal, not
+ * the current connection's terminal of that ID. Other tool calls keep the IDs as sent.
+ */
+function relinkEarlier(
+  node: SessionNode,
+  existing: ToolCall | undefined,
+  content: unknown[],
+): unknown[] {
+  if (!existing) return content;
+  const keys = new Map<string, string>();
+  for (const key of terminalIds(existing)) {
+    const t = node.terminals.get(key);
+    if (t?.earlier && t.label !== undefined) keys.set(t.label, key);
+  }
+  return keys.size ? rekeyTerminals(content, keys) : content;
+}
 
 /** IDs of the terminals a tool call's content shows. */
 function terminalIds(tc: ToolCall): string[] {

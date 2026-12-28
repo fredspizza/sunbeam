@@ -382,7 +382,8 @@ function terminalBlock(
   const live = connected && !t?.stale;
   return {
     type: 'terminal',
-    terminalId,
+    // A terminal moved aside keeps the ID it was reported with (#352 review): its header and collapse key.
+    terminalId: t?.label ?? terminalId,
     command: t?.command,
     output: t?.output ?? '',
     running: noExit && live,

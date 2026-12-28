@@ -451,6 +451,8 @@ export interface TerminalState {
    * that shows it, so a v2 agent that reuses the ID starts a new terminal instead of taking over the old card.
    */
   earlier?: boolean | undefined;
+  /** The ID the terminal was reported with, once moved aside (#352): its card shows this, not the key. */
+  label?: string | undefined;
 }
 
 export type MessageRole = 'user' | 'agent' | 'thought';
