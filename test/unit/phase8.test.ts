@@ -431,6 +431,149 @@ suite('phase 8: pure parts', () => {
     }
   });
 
+  suite('terminals of an earlier agent process are stale, not running (#351)', () => {
+    const toolCall = (toolCallId: string, terminalId: string): InternalEvent => ({
+      type: 'ToolCallUpsert',
+      toolCallId,
+      replace: true,
+      patch: {
+        title: `Run ${terminalId}`,
+        kind: 'execute',
+        status: 'in_progress',
+        content: [{ type: 'terminal', terminalId }],
+      },
+    });
+    const block = (store: SessionStore, terminalId: string, nodeId = 's') => {
+      const node = store.get(nodeId);
+      assert.ok(node);
+      for (const i of chatItems(ctx(store), node)) {
+        if (i.kind !== 'tool') continue;
+        const b = i.blocks.find((x) => x.type === 'terminal' && x.terminalId === terminalId);
+        if (b?.type === 'terminal') return b;
+      }
+      assert.fail(`no card for ${terminalId}`);
+    };
+    const shows = (store: SessionStore, terminalId: string, nodeId = 's') => {
+      const b = block(store, terminalId, nodeId);
+      return b.running ? 'running' : b.detached ? 'detached' : `exit ${String(b.exitCode)}`;
+    };
+
+    test('a reconnect without replay: kept cards stop spinning; a live update revives one', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true });
+      store.apply('s', [toolCall('a', 'term-a'), toolCall('b', 'term-b')]);
+      store.terminalOutput('s', 'term-a', 'still going');
+      store.terminalOutput('s', 'term-b', 'done');
+      store.terminalExit('s', 'term-b', { exitCode: 0, signal: null });
+      assert.equal(shows(store, 'term-a'), 'running');
+      store.setConnected('s', false);
+      assert.equal(shows(store, 'term-a'), 'detached');
+      store.beginReconnect('s', 'keep');
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached', 'no spinner forever');
+      assert.equal(shows(store, 'term-b'), 'exit 0', 'a finished terminal keeps its status');
+      // The current connection reports the terminal again (e.g. a v2 agent): live once more.
+      store.apply('s', [{ type: 'TerminalUpsert', terminalId: 'term-a', canCancel: true }]);
+      assert.equal(shows(store, 'term-a'), 'running');
+    });
+
+    test('cards restored from the cache stay without a spinner once connected', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: false });
+      store.hydrate('s', {
+        items: [{ kind: 'toolCall', toolCallId: 'a' }],
+        toolCalls: [
+          {
+            toolCallId: 'a',
+            kind: 'execute',
+            status: 'in_progress',
+            content: [{ type: 'terminal', terminalId: 'term-a' }],
+            locations: [],
+          },
+        ],
+        plans: [],
+        interactions: [],
+        terminals: [{ terminalId: 'term-a', output: '', command: 'sleep 100' }],
+      });
+      store.beginReconnect('s', 'keep');
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached');
+    });
+
+    test('a v1 replay brings back only tool calls: their terminals are stale too (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 1 });
+      store.beginReconnect('s', 'replay');
+      store.apply('s', [toolCall('a', 'term-a')]);
+      store.endReplay('s', true);
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached', 'no terminal state, still no spinner');
+    });
+
+    test('a cache written before #115 has no terminals: restored cards are stale (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: false });
+      store.hydrate('s', {
+        items: [{ kind: 'toolCall', toolCallId: 'a' }],
+        toolCalls: [
+          {
+            toolCallId: 'a',
+            kind: 'execute',
+            status: 'completed',
+            content: [{ type: 'terminal', terminalId: 'term-a' }],
+            locations: [],
+          },
+        ],
+        plans: [],
+        interactions: [],
+      });
+      store.beginReconnect('s', 'keep');
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached');
+    });
+
+    test('a live tool call before its first terminal update still shows a spinner (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 2 });
+      store.apply('s', [toolCall('a', 'term-a')]);
+      assert.equal(shows(store, 'term-a'), 'running');
+    });
+
+    test('a subagent whose replay ends after its root: its terminals are stale (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 2 });
+      store.beginReconnect('s', 'replay');
+      store.apply('s', [{ type: 'ReplayComplete' }]);
+      store.setConnected('s', true);
+      store.apply('s', [{ type: 'SubagentUpsert', childId: 'c1', patch: { title: 'child' } }]);
+      store.apply('c1', [
+        toolCall('a', 'term-c'),
+        { type: 'TerminalUpsert', terminalId: 'term-c', command: 'sleep 100' },
+      ]);
+      store.apply('c1', [{ type: 'ReplayComplete' }]);
+      assert.equal(shows(store, 'term-c', 'c1'), 'detached');
+    });
+
+    test('a replay: terminals it leaves unfinished are stale after it ends, not during it', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true });
+      store.beginReconnect('s', 'replay');
+      store.apply('s', [
+        toolCall('a', 'term-a'),
+        { type: 'TerminalUpsert', terminalId: 'term-a', command: 'sleep 100' },
+      ]);
+      store.terminalOutput('s', 'term-a', 'replayed output');
+      assert.equal(store.get('s')?.terminals.get('term-a')?.stale, undefined);
+      store.endReplay('s', true);
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached');
+      store.apply('s', [
+        { type: 'TerminalUpsert', terminalId: 'term-a', exitStatus: { exitCode: 1, signal: null } },
+      ]);
+      assert.equal(shows(store, 'term-a'), 'exit 1', 'a live exit status still shows');
+    });
+  });
+
   test('status, context value, banner and composer for each connection issue', () => {
     const store = newStore();
     const s = store.addSession(record('s'), { connected: false });
