@@ -36,7 +36,7 @@ redirects, the 404 page), so it is the closest local check of the deployed site.
 
 1. `format:check`: Prettier, with prettier-plugin-astro for the Astro files.
 2. `typecheck`: `astro check`.
-3. `lint`: ESLint, as strict as the extension's, plus eslint-plugin-astro and its strict accessibility rules, and the
+3. `lint`: ESLint with the extension's rules, plus eslint-plugin-astro and its strict accessibility rules, and the
    copyright header on every TS, JS and Astro file (in an Astro file, as the first thing in the frontmatter).
 4. `build`.
 5. `validate:html`: html-validate on `dist/` (`.htmlvalidate.mjs`).
