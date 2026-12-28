@@ -137,6 +137,8 @@ export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
               command: t.command,
               cwd: t.cwd,
               exitStatus: t.exitStatus,
+              // Already moved aside: hydrating does not move it again (#352).
+              ...(t.earlier ? { earlier: true } : {}),
             });
         }
       }
@@ -170,6 +172,7 @@ function cachedTerminal(v: unknown): TerminalState | undefined {
     command: optStr(v['command']),
     cwd: optStr(v['cwd']),
     exitStatus,
+    ...(v['earlier'] === true ? { earlier: true } : {}),
   };
 }
 

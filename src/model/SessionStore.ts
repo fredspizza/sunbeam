@@ -440,7 +440,7 @@ export class SessionStore {
       s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'Not answered' });
     // Terminal headers only (#115 review): the command and exit status, without the output.
     for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
-    markStaleTerminals(s);
+    this.markEarlierTerminals(s);
     s.history = 'cache';
     this.changed(id, 'transcript', 'toolCalls', 'plans');
   }
@@ -492,7 +492,7 @@ export class SessionStore {
       for (const key of [...this.decoders.keys()])
         if (key.startsWith(`${id}|`)) this.decoders.delete(key);
       this.replaying.add(id);
-    } else markStaleTerminals(s);
+    } else this.markEarlierTerminals(s);
     this.recompute(id);
     this.changed(
       id,
@@ -533,10 +533,10 @@ export class SessionStore {
       s.transcript = [];
       s.history = undefined;
     }
-    // Replayed terminals (subagents' too) belong to the earlier process; live updates revive them (#351).
+    // Replayed terminals (subagents' too) belong to the earlier process (#351, #352).
     for (const n of this.subtree(id)) {
       const node = this.nodes.get(n);
-      if (node) markStaleTerminals(node);
+      if (node) this.markEarlierTerminals(node);
       if (n !== id) this.changed(n, 'transcript');
     }
     this.changed(id, 'transcript');
@@ -953,12 +953,50 @@ export class SessionStore {
     } else t.output = text;
   }
 
-  /** The terminal to update, created when new. An update means the current connection runs it (#351). */
+  /**
+   * Terminals without an exit status at a reconnect, after a replay or from the cache belong to an earlier agent
+   * process and will never finish (#351). Tool calls can show terminals the store has no state for: a v1 replay
+   * brings back only tool calls, and caches written before #115 have no terminals. Those get a stale entry too, or
+   * their cards would count as live (#351 review).
+   *
+   * A v2 agent picks its terminal IDs and a new process may number them from the start again, so every terminal of
+   * the earlier process moves aside to a new key, with the tool-call content that shows it (#352). A terminal ID the
+   * current connection reports is then a new terminal and leaves the old cards as they were.
+   */
+  private markEarlierTerminals(node: SessionNode): void {
+    for (const tc of node.toolCalls.values())
+      for (const id of terminalIds(tc))
+        if (!node.terminals.has(id)) node.terminals.set(id, { terminalId: id, output: '' });
+    const moved = new Map<string, string>();
+    for (const [id, t] of [...node.terminals]) {
+      if (t.exitStatus === undefined) t.stale = true;
+      if (t.earlier) continue;
+      let key = `${id} (earlier)`;
+      for (let n = 2; node.terminals.has(key); n++) key = `${id} (earlier ${n})`;
+      node.terminals.delete(id);
+      t.terminalId = key;
+      t.earlier = true;
+      node.terminals.set(key, t);
+      moved.set(id, key);
+      this.decoders.delete(`${node.id}|${id}`);
+    }
+    if (!moved.size) return;
+    for (const tc of node.toolCalls.values())
+      if (terminalIds(tc).some((id) => moved.has(id)))
+        tc.content = tc.content.map((c) => {
+          if (!isTerminalContent(c)) return c;
+          const key = moved.get(c.terminalId);
+          return key === undefined ? c : { ...c, terminalId: key };
+        });
+  }
+
+  /**
+   * The terminal to update, created when new. Terminals of an earlier agent process have moved to their own keys
+   * (#352), so an ID the current connection reports never updates one of them.
+   */
   private terminal(node: SessionNode, terminalId: string): TerminalState {
     let t = node.terminals.get(terminalId);
     if (!t) node.terminals.set(terminalId, (t = { terminalId, output: '' }));
-    else if (t.stale && !this.replaying.has(this.rootOf(node.id)?.id ?? node.id))
-      t.stale = undefined;
     return t;
   }
 
@@ -1309,7 +1347,7 @@ export class SessionStore {
         // terminals are marked stale here too (#351 review).
         if (node.kind === 'session') this.endReplay(id, true);
         else {
-          markStaleTerminals(node);
+          this.markEarlierTerminals(node);
           this.changed(id, 'transcript');
         }
         return;
@@ -1782,21 +1820,10 @@ function mergeToolCall(prev: ToolCall | undefined, toolCallId: string, p: ToolCa
   ) as unknown as ToolCall;
 }
 
-/**
- * Terminals without an exit status at a reconnect, after a replay or from the cache belong to an earlier agent process
- * and will never finish (#351). Tool calls can show terminals the store has no state for: a v1 replay brings back
- * only tool calls, and caches written before #115 have no terminals. Those get a stale entry too, or their cards would
- * count as live (#351 review).
- */
-function markStaleTerminals(s: {
-  terminals: Map<string, TerminalState>;
-  toolCalls: Map<string, ToolCall>;
-}): void {
-  for (const t of s.terminals.values()) if (t.exitStatus === undefined) t.stale = true;
-  for (const tc of s.toolCalls.values())
-    for (const c of tc.content) {
-      const id = isRecord(c) && c['type'] === 'terminal' ? c['terminalId'] : undefined;
-      if (typeof id === 'string' && !s.terminals.has(id))
-        s.terminals.set(id, { terminalId: id, output: '', stale: true });
-    }
+const isTerminalContent = (c: unknown): c is { type: 'terminal'; terminalId: string } =>
+  isRecord(c) && c['type'] === 'terminal' && typeof c['terminalId'] === 'string';
+
+/** IDs of the terminals a tool call's content shows. */
+function terminalIds(tc: ToolCall): string[] {
+  return tc.content.filter(isTerminalContent).map((c) => c.terminalId);
 }
