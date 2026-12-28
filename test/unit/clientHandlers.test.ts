@@ -228,6 +228,25 @@ suite('TerminalManager', function () {
     assert.throws(() => tm.output('s', terminalId), /Unknown terminal/);
   });
 
+  test('terminal IDs never repeat across managers (one per connection; #115 review)', async function () {
+    if (process.platform === 'win32') this.skip();
+    const other = new TerminalManager();
+    try {
+      const params = { sessionId: 's', command: '/bin/sh', args: ['-c', 'exit 0'] };
+      const a = tm.create(params, os.tmpdir()).terminalId;
+      const b = other.create(params, os.tmpdir()).terminalId;
+      assert.notEqual(
+        a,
+        b,
+        'a resumed session keeps its old cards, so a new connection must not reuse their IDs',
+      );
+      assert.notEqual(tm.create(params, os.tmpdir()).terminalId, a);
+      await other.waitForExit('s', b);
+    } finally {
+      other.dispose();
+    }
+  });
+
   test('a bare command line runs through the shell; output is truncated from the start', async function () {
     if (process.platform === 'win32') this.skip();
     const { terminalId } = tm.create(

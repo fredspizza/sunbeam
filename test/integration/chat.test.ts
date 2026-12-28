@@ -155,7 +155,7 @@ suite('Chat view (integration)', function () {
     assert.match(terminal?.text ?? '', /exit 0/);
     // The v1 terminal block's header is its command line, not its terminal ID (#115).
     assert.match(terminal?.text ?? '', /node -e 'process\.stdout\.write\(/);
-    assert.doesNotMatch(terminal?.text ?? '', /term-\d/);
+    assert.doesNotMatch(terminal?.text ?? '', /term-/);
   });
 
   test('a location link opens the file at the line', async () => {

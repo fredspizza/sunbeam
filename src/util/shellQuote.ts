@@ -9,9 +9,9 @@ export function quoteArg(arg: string): string {
 }
 
 /**
- * A command and its arguments as one display line (#115): the command as given (it may be a whole command line when
- * there are no arguments), each argument shell-quoted.
+ * A command and its arguments as one display line (#115). Without arguments the command is a whole command line, run
+ * through the shell, so it stays as given; with arguments it is one executable, quoted like them.
  */
 export function commandLine(command: string, args: readonly string[] = []): string {
-  return [command, ...args.map(quoteArg)].join(' ');
+  return args.length ? [command, ...args].map(quoteArg).join(' ') : command;
 }

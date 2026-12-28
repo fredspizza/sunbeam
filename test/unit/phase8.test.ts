@@ -365,6 +365,72 @@ suite('phase 8: pure parts', () => {
     assert.equal(commandText(call, node.terminals), t.command, 'the walkthrough lists the command');
   });
 
+  test('a restored cache keeps terminal headers, not their output (#115 review)', async () => {
+    const store = newStore();
+    store.addSession(record('s'), { connected: true });
+    store.apply('s', [
+      {
+        type: 'ToolCallUpsert',
+        toolCallId: 't',
+        replace: true,
+        patch: {
+          title: 'Run node',
+          kind: 'execute',
+          status: 'completed',
+          content: [{ type: 'terminal', terminalId: 'term-x-1' }],
+        },
+      },
+    ]);
+    store.terminalCreated('s', 'term-x-1', 'node -e 1', '/w');
+    store.terminalOutput('s', 'term-x-1', 'secret-ish output');
+    store.terminalExit('s', 'term-x-1', { exitCode: 0, signal: null });
+    store.terminalCreated('s', 'term-x-2', 'not shown by a cached call', '/w');
+    const node = store.get('s');
+    assert.ok(node);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-term-cache-'));
+    try {
+      const cache = new TranscriptCache(dir, new MemoryLogger(), 1);
+      cache.schedule('s', () => cacheSnapshot(node, 10));
+      await cache.flush();
+      const loaded = await cache.load('s');
+      assert.ok(loaded);
+      assert.deepEqual(loaded.terminals, [
+        {
+          terminalId: 'term-x-1',
+          output: '',
+          command: 'node -e 1',
+          cwd: '/w',
+          exitStatus: { exitCode: 0, signal: null },
+        },
+      ]);
+      const restored = newStore();
+      const r = restored.addSession(record('s'), { connected: false });
+      restored.hydrate('s', loaded);
+      const tool = chatItems(ctx(restored), r).find((i) => i.kind === 'tool');
+      const block = tool?.kind === 'tool' ? tool.blocks[0] : undefined;
+      assert.ok(block?.type === 'terminal');
+      assert.equal(block.command, 'node -e 1', 'the header is the command, not the terminal ID');
+      assert.equal(block.exitCode, 0);
+      assert.equal(block.output, '');
+      // Files written before have no terminals; malformed entries are dropped.
+      await fs.writeFile(
+        path.join(dir, (await fs.readdir(dir))[0] ?? ''),
+        JSON.stringify({
+          version: 2,
+          sessionId: 's',
+          savedAt: 'x',
+          items: [],
+          terminals: [{ terminalId: 1 }, null, { terminalId: 'ok', command: 3 }],
+        }),
+      );
+      assert.deepEqual((await cache.load('s'))?.terminals, [
+        { terminalId: 'ok', output: '', command: undefined, cwd: undefined, exitStatus: undefined },
+      ]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('status, context value, banner and composer for each connection issue', () => {
     const store = newStore();
     const s = store.addSession(record('s'), { connected: false });

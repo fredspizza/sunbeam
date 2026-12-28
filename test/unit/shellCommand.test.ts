@@ -125,5 +125,10 @@ suite('commandLine (#115)', () => {
     );
     assert.equal(commandLine('echo hi && ls'), 'echo hi && ls');
     assert.equal(commandLine('ls', []), 'ls');
+    assert.equal(
+      commandLine('/Applications/My App/bin/x', ['a']),
+      `'/Applications/My App/bin/x' a`,
+      'with args the command is one executable: quoted too (#115 review)',
+    );
   });
 });

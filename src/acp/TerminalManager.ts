@@ -4,6 +4,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { Emitter } from '../util/emitter';
 
@@ -74,6 +75,11 @@ export function truncateFromStart(
  */
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>();
+  /**
+   * Each connection has its own manager, and a v1 resume keeps the session's old terminal cards: IDs must not
+   * repeat across managers, or a new terminal would take over an old card (#115 review).
+   */
+  private readonly idPrefix = `term-${randomBytes(4).toString('hex')}-`;
   private nextId = 1;
   private readonly createEmitter = new Emitter<TerminalCreateEvent>();
   private readonly outputEmitter = new Emitter<TerminalOutputEvent>();
@@ -85,7 +91,7 @@ export class TerminalManager {
   constructor(private readonly baseEnv: NodeJS.ProcessEnv = process.env) {}
 
   create(params: CreateTerminalParams, defaultCwd: string): { terminalId: string } {
-    const id = `term-${this.nextId++}`;
+    const id = `${this.idPrefix}${this.nextId++}`;
     const env: NodeJS.ProcessEnv = { ...this.baseEnv };
     for (const e of params.env ?? []) env[e.name] = e.value;
     const cwd = params.cwd || defaultCwd;

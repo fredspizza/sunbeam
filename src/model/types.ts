@@ -773,4 +773,9 @@ export interface CachedHistory {
   toolCalls: ToolCall[];
   plans: Plan[];
   interactions: Interaction[];
+  /**
+   * The terminals the cached tool calls show, for their card headers (#115 review): command, cwd and exit status.
+   * Their output is not cached. Absent in files written before.
+   */
+  terminals?: TerminalState[] | undefined;
 }

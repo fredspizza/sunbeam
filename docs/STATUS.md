@@ -897,6 +897,19 @@ quoted like Codex argv commands; no header change for long commands (the full li
   update, card block, walkthrough command text), `shellCommand.test.ts` (`commandLine`); integration `chat.test.ts`
   checks the terminal header, and `chatWalkthrough.test.ts` now expects `node -e 'process.exit(2)'`, not
   `Run node`.
+- **Review round** (committee: Claude, Antigravity and Codex reviewers; all fixed):
+  - P1: IDs restarted at `term-1` on every connection, and a v1 resume in `keep` mode keeps the old cards. A new
+    terminal therefore took over an old card's entry, showing its command on the old card and mixing output into
+    it. The output mixing predates #115. Each `TerminalManager` now has a random prefix (`term-<8 hex>-<n>`).
+  - P2: with args the command is one executable (`spawn`, no shell), so `commandLine` now quotes it like the args. A
+    bare command line still stays as given.
+  - P2 (already true before #115, and for v2 terminals too): the transcript cache dropped `terminals`, so restored
+    cards showed the terminal ID. `cacheSnapshot` now keeps the headers (command, cwd, exit status, no output) of
+    the terminals that cached tool calls show; `TranscriptCache.load` validates them and `hydrate` restores them.
+    The new optional `terminals` field keeps the file at version 2, and older files load without it. Restored
+    cards stay without output, as before (decision: the output can be large and may hold secrets).
+  - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
+    round trip, hydrate and malformed entries (`phase8.test.ts`).
 
 ## #110 — Search Sessions shows results in the documented order ✅
 
