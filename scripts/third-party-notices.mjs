@@ -9,16 +9,18 @@
 //   node scripts/third-party-notices.mjs --check  fail if it is out of date (used by `package:check`)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { shippedInputs } from './bundles.mjs';
+import { shippedPackages } from './bundles.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const target = path.join(root, 'THIRD_PARTY_NOTICES.md');
 
-const packages = new Set();
-for (const input of await shippedInputs(root)) {
-  const match = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(input);
-  if (match) packages.add(match[1]);
-}
+// One section per shipped `name@version`: a package that ships twice (katex at the top level and nested under
+// mermaid) gets a section for each copy, with the licence text from that copy's folder (#337).
+const packages = [...(await shippedPackages(root)).values()].sort(
+  (a, b) =>
+    a.name.localeCompare(b.name, 'en') ||
+    a.version.localeCompare(b.version, 'en', { numeric: true }),
+);
 
 function licenseFiles(dir) {
   return readdirSync(dir)
@@ -38,17 +40,19 @@ const MODIFICATIONS = {
     '`scripts/gen-prompt-icons.mjs` (#140).',
 };
 
-const sections = [...packages].sort().map((name) => {
-  const dir = path.join(root, 'node_modules', name);
+const sections = packages.map(({ name, version, dir: relDir }) => {
+  const dir = path.join(root, relDir);
+  const nested = relDir !== `node_modules/${name}`;
   const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
   const repo = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
   const files = existsSync(dir) ? licenseFiles(dir) : [];
   if (!files.length) throw new Error(`${name}: no LICENSE/NOTICE file found in ${dir}`);
   const texts = files.map((f) => readFileSync(path.join(dir, f), 'utf8').trim()).join('\n\n');
   return [
-    `## ${name} ${pkg.version}`,
+    `## ${name} ${version}`,
     '',
-    `License: ${pkg.license ?? 'see below'}${repo ? `  \nRepository: ${repo.replace(/^git\+/, '')}` : ''}`,
+    `License: ${pkg.license ?? 'see below'}${repo ? `  \nRepository: ${repo.replace(/^git\+/, '')}` : ''}` +
+      (nested ? `  \nInstalled at: \`${relDir}\`` : ''),
     '',
     ...(MODIFICATIONS[name] ? [MODIFICATIONS[name], ''] : []),
     '```text',
@@ -71,10 +75,10 @@ if (process.argv.includes('--check')) {
     console.error('THIRD_PARTY_NOTICES.md is out of date — run `npm run notices`.');
     process.exit(1);
   }
-  console.log(`THIRD_PARTY_NOTICES.md is up to date (${packages.size} packages).`);
+  console.log(`THIRD_PARTY_NOTICES.md is up to date (${packages.length} package versions).`);
 } else {
   writeFileSync(target, content, 'utf8');
   console.log(
-    `Wrote THIRD_PARTY_NOTICES.md (${packages.size} packages: ${[...packages].sort().join(', ')}).`,
+    `Wrote THIRD_PARTY_NOTICES.md (${packages.length} package versions: ${packages.map((p) => `${p.name}@${p.version}`).join(', ')}).`,
   );
 }
