@@ -443,8 +443,8 @@ suite('phase 8: pure parts', () => {
         content: [{ type: 'terminal', terminalId }],
       },
     });
-    const block = (store: SessionStore, terminalId: string) => {
-      const node = store.get('s');
+    const block = (store: SessionStore, terminalId: string, nodeId = 's') => {
+      const node = store.get(nodeId);
       assert.ok(node);
       for (const i of chatItems(ctx(store), node)) {
         if (i.kind !== 'tool') continue;
@@ -453,8 +453,8 @@ suite('phase 8: pure parts', () => {
       }
       assert.fail(`no card for ${terminalId}`);
     };
-    const shows = (store: SessionStore, terminalId: string) => {
-      const b = block(store, terminalId);
+    const shows = (store: SessionStore, terminalId: string, nodeId = 's') => {
+      const b = block(store, terminalId, nodeId);
       return b.running ? 'running' : b.detached ? 'detached' : `exit ${String(b.exitCode)}`;
     };
 
@@ -498,6 +498,60 @@ suite('phase 8: pure parts', () => {
       store.beginReconnect('s', 'keep');
       store.setConnected('s', true);
       assert.equal(shows(store, 'term-a'), 'detached');
+    });
+
+    test('a v1 replay brings back only tool calls: their terminals are stale too (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 1 });
+      store.beginReconnect('s', 'replay');
+      store.apply('s', [toolCall('a', 'term-a')]);
+      store.endReplay('s', true);
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached', 'no terminal state, still no spinner');
+    });
+
+    test('a cache written before #115 has no terminals: restored cards are stale (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: false });
+      store.hydrate('s', {
+        items: [{ kind: 'toolCall', toolCallId: 'a' }],
+        toolCalls: [
+          {
+            toolCallId: 'a',
+            kind: 'execute',
+            status: 'completed',
+            content: [{ type: 'terminal', terminalId: 'term-a' }],
+            locations: [],
+          },
+        ],
+        plans: [],
+        interactions: [],
+      });
+      store.beginReconnect('s', 'keep');
+      store.setConnected('s', true);
+      assert.equal(shows(store, 'term-a'), 'detached');
+    });
+
+    test('a live tool call before its first terminal update still shows a spinner (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 2 });
+      store.apply('s', [toolCall('a', 'term-a')]);
+      assert.equal(shows(store, 'term-a'), 'running');
+    });
+
+    test('a subagent whose replay ends after its root: its terminals are stale (review)', () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true, protocolVersion: 2 });
+      store.beginReconnect('s', 'replay');
+      store.apply('s', [{ type: 'ReplayComplete' }]);
+      store.setConnected('s', true);
+      store.apply('s', [{ type: 'SubagentUpsert', childId: 'c1', patch: { title: 'child' } }]);
+      store.apply('c1', [
+        toolCall('a', 'term-c'),
+        { type: 'TerminalUpsert', terminalId: 'term-c', command: 'sleep 100' },
+      ]);
+      store.apply('c1', [{ type: 'ReplayComplete' }]);
+      assert.equal(shows(store, 'term-c', 'c1'), 'detached');
     });
 
     test('a replay: terminals it leaves unfinished are stale after it ends, not during it', () => {

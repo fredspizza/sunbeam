@@ -896,15 +896,32 @@ Branch: `fix/351-stale-terminal-spinner`. Decisions (user, recorded in #351): a 
   `terminal()` accessor clears it when the current connection updates that terminal, but not during a replay.
   `terminalBlock` treats a stale terminal like one seen while disconnected. The flag isn't cached: `hydrate` sets
   it again.
-- **Live v1 terminals**: `AcpConnection.handleExit` kills them (`releaseAll`), and their exit normally reaches the
-  store as `killed (SIGTERM)`. If it doesn't arrive, the `keep` reconnect now marks the card stale, so that path is
-  covered either way.
+- **Live v1 terminals**: `AcpConnection.handleExit` kills them (`releaseAll`), then fires `onDisconnected` straight
+  away. `SessionService` handles that by calling `detach(id)`, which removes the `onTerminalExit` listener before the
+  killed child's `close` arrives. So their exit (`killed (SIGTERM)`) is never stored, and `dispose()` loses it the same
+  way. The stale flag from the `keep` reconnect is the normal path for these cards: they show
+  `no exit status (disconnected)`.
 - **Tests**: unit `phase8.test.ts`. It covers a `keep` reconnect (no spinner, a finished card keeps its status, a
   live update revives a card), a restore from the cache, and a replay (not stale while replaying, stale after, a live
   exit status still shows). No integration test: none of the mock agent's resume paths leaves a terminal without an
   exit status, and the cache path needs a window reload.
+- **Review round** (committee: Claude and Antigravity reviewers; Codex hit its usage limit; all fixed):
+  - P1: `markStaleTerminals` marked only existing entries, and a card with no `TerminalState` counts as live. So a v1
+    `session/load` replay (it brings back only tool calls) and a cache written before #115 (no `terminals`) still
+    spun forever. `markStaleTerminals` now also goes through the node's tool calls and adds a stale entry for every
+    terminal they show without one. A live tool call before its first `terminal_update` stays live: marking only
+    runs at a reconnect, a restore or the end of a replay.
+  - P2: a v2 subagent's own `replay_complete` was ignored, so a subagent that replayed after its root's marker kept
+    live terminals. Its marker now marks its terminals stale. Whether agents send it in that order isn't confirmed.
+  - P3: the note on live v1 terminals above said their exit normally reaches the store; it doesn't (corrected).
+  - Tests (unit `phase8.test.ts`): v1 replay without terminal state, cache without terminals, a live tool call before
+    its first terminal update (still a spinner), a subagent replay that ends after its root. The first, second and
+    fourth failed on the previous code.
 - **Gate**: `check:full` hit one unrelated flaky failure, in the #122 plan toggle test of `chatWalkthrough.test.ts`: an
-  extra item arrived after the test's snapshot. The suite passed in isolation twice afterwards → #353.
+  extra item arrived after the test's snapshot. The suite passed in isolation twice afterwards → #353. After the
+  review fixes, `check:full` failed two other unrelated tests, Manage Presets "delete clears designations" (#237) and
+  Prompt Library "`//` lists the library" (#131). Both passed when rerun on their own → #355. All unit tests and every
+  other integration test passed.
 
 ## #115 — v1 client terminals show their command, not their terminal ID ✅
 
