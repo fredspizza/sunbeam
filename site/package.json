@@ -13,8 +13,12 @@
     "format:check": "prettier --check .",
     "typecheck": "astro check",
     "lint": "eslint .",
-    "check": "npm run format:check && npm run typecheck && npm run lint",
-    "deploy": "npm run check && wrangler deploy"
+    "validate:html": "html-validate \"dist/**/*.html\"",
+    "validate:links": "node ../scripts/require-tool.mjs lychee && lychee --offline \"dist/**/*.html\"",
+    "links:external": "node ../scripts/require-tool.mjs lychee && lychee \"dist/**/*.html\"",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run build && npm run validate:html && npm run validate:links",
+    "check:links": "npm run build && npm run links:external",
+    "deploy": "npm run check && npm run links:external && wrangler deploy"
   },
   "dependencies": {
     "@soliscode/webkit": "github:soliscode/soliscode-webkit#v1.0.0",
