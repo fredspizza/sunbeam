@@ -910,6 +910,9 @@ quoted like Codex argv commands; no header change for long commands (the full li
     cards stay without output, as before (decision: the output can be large and may hold secrets).
   - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
     round trip, hydrate and malformed entries (`phase8.test.ts`).
+- **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
+  spinner forever after a `keep` reconnect → #351; a v2 agent that reuses terminal IDs after a resume takes over old
+  cards → #352.
 
 ## #110 — Search Sessions shows results in the documented order ✅
 
