@@ -12,7 +12,7 @@
 // store the choice, and pa11y-ci shares one browser across pages, so each theme is a separate run of Chrome with that
 // color-scheme preference instead. Each page waits for the matching data-theme, so a theme that did not apply fails.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
@@ -25,6 +25,10 @@ const HOST = '127.0.0.1';
 /** The tools' own entry points, run with this Node instead of through npx. */
 const ASTRO = join(SITE, 'node_modules', 'astro', 'bin', 'astro.mjs');
 const PA11Y_CI = join(SITE, 'node_modules', 'pa11y-ci', 'bin', 'pa11y-ci.js');
+/** How long the preview server may take to answer. */
+const START_TIMEOUT_MS = 20000;
+/** The end of the server's stderr kept for the error message. */
+const STDERR_LIMIT = 4000;
 
 /** Blink's preferred color scheme values (PreferredColorScheme: kDark = 0, kLight = 1). */
 const THEMES = /** @type {const} */ ([
@@ -33,17 +37,26 @@ const THEMES = /** @type {const} */ ([
 ]);
 
 /**
- * Every built page, as a URL path: dist/sunbeam/docs/index.html → /sunbeam/docs/.
- * @returns {string[]}
+ * @typedef {object} Page
+ * @property {string} file The built file, relative to dist/sunbeam/.
+ * @property {string} path Its URL path: docs/index.html → /sunbeam/docs/, 404.html → /sunbeam/404.html.
  */
-function pagePaths() {
+
+/**
+ * Every built page; none when the site is not built.
+ * @returns {Page[]}
+ */
+function builtPages() {
+  if (!existsSync(PAGES)) return [];
   return readdirSync(PAGES, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.html'))
     .map((file) => {
-      const path = file.split(sep).join('/');
-      return `/sunbeam/${path.endsWith('index.html') ? path.slice(0, -'index.html'.length) : path}`;
+      const segments = file.split(sep);
+      // Only a file named exactly index.html stands for its folder (not reindex.html).
+      if (segments.at(-1) === 'index.html') segments[segments.length - 1] = '';
+      return { file, path: `/sunbeam/${segments.map(encodeURIComponent).join('/')}` };
     })
-    .sort();
+    .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**
@@ -52,11 +65,11 @@ function pagePaths() {
  */
 function freePort() {
   return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.on('error', reject);
-    server.listen(0, HOST, () => {
-      const address = server.address();
-      server.close(() => {
+    const probe = createServer();
+    probe.on('error', reject);
+    probe.listen(0, HOST, () => {
+      const address = probe.address();
+      probe.close(() => {
         if (address !== null && typeof address === 'object') resolve(address.port);
         else reject(new Error('No free port'));
       });
@@ -65,41 +78,19 @@ function freePort() {
 }
 
 /**
- * Waits until the server answers `url` with this build's page, so a different server is never tested.
+ * The page's HTML as the server sends it, or undefined while the server does not answer.
  * @param {string} url
- * @param {string} expected The built HTML of that page.
  */
-async function waitForBuild(url, expected) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    try {
-      const response = await fetch(url);
-      if ((await response.text()) === expected) return;
-      throw new Error(`${url} does not serve this build of the site`);
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('does not serve')) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+async function fetchText(url) {
+  try {
+    return await (await fetch(url)).text();
+  } catch {
+    return undefined;
   }
-  throw new Error(`astro preview did not start at ${url}`);
 }
 
-/**
- * Runs a Node script and resolves with its exit code.
- * @param {string[]} args
- * @returns {Promise<number>}
- */
-function runNode(args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { stdio: 'inherit' });
-    child.on('error', reject);
-    child.on('exit', (code) => {
-      resolve(code ?? 1);
-    });
-  });
-}
-
-const paths = pagePaths();
-if (paths.length === 0) {
+const pages = builtPages();
+if (pages.length === 0) {
   console.error(`No pages in ${relative(process.cwd(), PAGES)}; run npm run build first.`);
   process.exit(1);
 }
@@ -121,7 +112,7 @@ function configFor(theme, scheme) {
       chromeLaunchConfig: { args: [`--blink-settings=preferredColorScheme=${String(scheme)}`] },
       actions: [`wait for element html[data-theme="${theme}"] to be added`],
     },
-    urls: paths.map((path) => `${base}${path}`),
+    urls: pages.map((page) => `${base}${page.path}`),
   };
 }
 
@@ -131,25 +122,99 @@ const dir = mkdtempSync(join(tmpdir(), 'sunbeam-a11y-'));
 const server = spawn(
   process.execPath,
   [ASTRO, 'preview', '--ignore-lock', '--host', HOST, '--port', String(port)],
-  { cwd: SITE, stdio: 'ignore' },
+  { cwd: SITE, stdio: ['ignore', 'ignore', 'pipe'] },
 );
+let serverErrors = '';
+server.stderr.setEncoding('utf8');
+server.stderr.on('data', (/** @type {string} */ chunk) => {
+  serverErrors = (serverErrors + chunk).slice(-STDERR_LIMIT);
+});
+/** Set when the server stops or cannot start, so waiting ends at once. */
+let serverFailure = /** @type {string | undefined} */ (undefined);
+server.on('error', (error) => {
+  serverFailure = `astro preview could not start: ${error.message}`;
+});
+server.on('exit', (code, signal) => {
+  serverFailure = `astro preview exited (${signal ?? `code ${String(code)}`})`;
+});
+
+/** @type {import('node:child_process').ChildProcess | undefined} */
+let pa11y;
+let cleanedUp = false;
+/** Stops the server and pa11y-ci and removes the temporary folder; safe to call more than once. */
+function cleanup() {
+  if (cleanedUp) return;
+  cleanedUp = true;
+  pa11y?.kill();
+  server.kill();
+  rmSync(dir, { recursive: true, force: true });
+}
+// `finally` does not run when the process is stopped by a signal.
+for (const [signal, exitCode] of /** @type {const} */ ([
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+])) {
+  process.on(signal, () => {
+    cleanup();
+    process.exit(exitCode);
+  });
+}
+
+/**
+ * Waits until the server answers, then checks it serves this build: each page's URL must return that page's built
+ * HTML, so neither another server nor a fallback page (the 404) is tested in its place.
+ */
+async function checkServer() {
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  const first = /** @type {Page} */ (pages[0]);
+  while ((await fetchText(`${base}${first.path}`)) === undefined) {
+    if (serverFailure !== undefined) throw new Error(serverFailure);
+    if (Date.now() > deadline) throw new Error(`astro preview did not answer at ${base}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  for (const page of pages) {
+    const served = await fetchText(`${base}${page.path}`);
+    if (served !== readFileSync(join(PAGES, page.file), 'utf8')) {
+      throw new Error(
+        `${base}${page.path} does not serve dist/sunbeam/${page.file.split(sep).join('/')}`,
+      );
+    }
+  }
+}
+
+/**
+ * Runs pa11y-ci with a config file and resolves with its exit code.
+ * @param {string} configFile
+ * @returns {Promise<number>}
+ */
+function runPa11y(configFile) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [PA11Y_CI, '--config', configFile], { stdio: 'inherit' });
+    pa11y = child;
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      pa11y = undefined;
+      resolve(code ?? 1);
+    });
+  });
+}
 
 let code = 0;
 try {
-  await waitForBuild(`${base}/sunbeam/`, readFileSync(join(PAGES, 'index.html'), 'utf8'));
+  await checkServer();
   for (const [theme, scheme] of THEMES) {
     const configFile = join(dir, `pa11y-ci-${theme}.json`);
     writeFileSync(configFile, JSON.stringify(configFor(theme, scheme), null, 2));
-    console.log(`pa11y-ci: ${String(paths.length)} pages, ${theme} theme`);
+    console.log(`pa11y-ci: ${String(pages.length)} pages, ${theme} theme`);
     // Run both themes even when the first fails, so one run shows every problem.
-    const result = await runNode([PA11Y_CI, '--config', configFile]);
+    const result = await runPa11y(configFile);
     if (result !== 0) code = result;
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
+  if (serverErrors.trim() !== '') console.error(`astro preview stderr:\n${serverErrors.trim()}`);
   code = 1;
 } finally {
-  server.kill();
-  rmSync(dir, { recursive: true, force: true });
+  cleanup();
 }
 process.exit(code);
