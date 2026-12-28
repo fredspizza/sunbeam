@@ -15,8 +15,9 @@
     "lint": "eslint .",
     "validate:html": "html-validate \"dist/**/*.html\"",
     "validate:links": "node ../scripts/require-tool.mjs lychee && lychee --offline \"dist/**/*.html\"",
+    "a11y": "node scripts/a11y.mjs",
     "links:external": "node ../scripts/require-tool.mjs lychee && lychee \"dist/**/*.html\"",
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm run build && npm run validate:html && npm run validate:links",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run build && npm run validate:html && npm run validate:links && npm run a11y",
     "check:links": "npm run build && npm run links:external",
     "deploy": "npm run check && npm run links:external && wrangler deploy"
   },
@@ -34,10 +35,14 @@
     "eslint-plugin-jsx-a11y-x": "^0.2.1",
     "globals": "^17.15.1",
     "html-validate": "^11.30.0",
+    "pa11y-ci": "^5.0.0",
     "prettier": "^3.10.3",
     "prettier-plugin-astro": "^1.1.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
     "wrangler": "^4.176.0"
+  },
+  "allowScripts": {
+    "puppeteer@25.19.0": true
   }
 }

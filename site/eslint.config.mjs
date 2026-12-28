@@ -59,7 +59,13 @@ export default defineConfig(
   {
     files: ['**/*.astro'],
     languageOptions: { parserOptions: { projectService: false, project: true } },
-    rules: { '@typescript-eslint/no-unsafe-return': 'off' },
+    rules: {
+      '@typescript-eslint/no-unsafe-return': 'off',
+      // A wrapper that scrolls a wide table is a named <section> (a region) with tabindex="0", so keyboard users can
+      // scroll it (axe: scrollable-region-focusable). html-validate wants the native element over role="region", and
+      // this rule does not derive the role from it, so the exception names the tag.
+      'astro/jsx-a11y/no-noninteractive-tabindex': ['error', { roles: [], tags: ['section'] }],
+    },
   },
 
   // The same copyright header as the extension (#335), with the same options: see ../eslint.config.mjs for why the
