@@ -883,6 +883,29 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #351 — Terminals of an earlier agent process no longer spin forever ✅
+
+Branch: `fix/351-stale-terminal-spinner`. Decisions (user, recorded in #351): a stale card shows the existing
+`no exit status (disconnected)`; stale covers kept, cached and replayed terminals; a live update revives a card.
+
+- **Cause**: `terminalBlock` showed a spinner for every terminal without an exit status while the session was
+  connected. After a reconnect, a card from the earlier agent process (kept in `keep` mode, restored from the cache,
+  or replayed without an exit status) therefore spun forever.
+- **Fix**: `TerminalState.stale`. `SessionStore` sets it on every terminal without an exit status in three places:
+  `beginReconnect` in `keep` mode, `hydrate`, and `endReplay` (for the session and its subagents). The
+  `terminal()` accessor clears it when the current connection updates that terminal, but not during a replay.
+  `terminalBlock` treats a stale terminal like one seen while disconnected. The flag isn't cached: `hydrate` sets
+  it again.
+- **Live v1 terminals**: `AcpConnection.handleExit` kills them (`releaseAll`), and their exit normally reaches the
+  store as `killed (SIGTERM)`. If it doesn't arrive, the `keep` reconnect now marks the card stale, so that path is
+  covered either way.
+- **Tests**: unit `phase8.test.ts`. It covers a `keep` reconnect (no spinner, a finished card keeps its status, a
+  live update revives a card), a restore from the cache, and a replay (not stale while replaying, stale after, a live
+  exit status still shows). No integration test: none of the mock agent's resume paths leaves a terminal without an
+  exit status, and the cache path needs a window reload.
+- **Gate**: `check:full` hit one unrelated flaky failure, in the #122 plan toggle test of `chatWalkthrough.test.ts`: an
+  extra item arrived after the test's snapshot. The suite passed in isolation twice afterwards → #353.
+
 ## #115 — v1 client terminals show their command, not their terminal ID ✅
 
 Branch: `fix/115-v1-terminal-command`. Decisions (user, recorded in #115): `command` plus POSIX shell-quoted `args`,
@@ -911,8 +934,8 @@ quoted like Codex argv commands; no header change for long commands (the full li
   - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
     round trip, hydrate and malformed entries (`phase8.test.ts`).
 - **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
-  spinner forever after a `keep` reconnect → #351; a v2 agent that reuses terminal IDs after a resume takes over old
-  cards → #352.
+  spinner forever after a `keep` reconnect → #351 (fixed); a v2 agent that reuses terminal IDs after a resume takes
+  over old cards → #352.
 
 ## #110 — Search Sessions shows results in the documented order ✅
 

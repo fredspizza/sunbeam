@@ -440,6 +440,7 @@ export class SessionStore {
       s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'Not answered' });
     // Terminal headers only (#115 review): the command and exit status, without the output.
     for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
+    markStaleTerminals(s);
     s.history = 'cache';
     this.changed(id, 'transcript', 'toolCalls', 'plans');
   }
@@ -491,7 +492,7 @@ export class SessionStore {
       for (const key of [...this.decoders.keys()])
         if (key.startsWith(`${id}|`)) this.decoders.delete(key);
       this.replaying.add(id);
-    }
+    } else markStaleTerminals(s);
     this.recompute(id);
     this.changed(
       id,
@@ -531,6 +532,12 @@ export class SessionStore {
     } else {
       s.transcript = [];
       s.history = undefined;
+    }
+    // Replayed terminals (subagents' too) belong to the earlier process; live updates revive them (#351).
+    for (const n of this.subtree(id)) {
+      const node = this.nodes.get(n);
+      if (node) markStaleTerminals(node);
+      if (n !== id) this.changed(n, 'transcript');
     }
     this.changed(id, 'transcript');
   }
@@ -946,9 +953,12 @@ export class SessionStore {
     } else t.output = text;
   }
 
+  /** The terminal to update, created when new. An update means the current connection runs it (#351). */
   private terminal(node: SessionNode, terminalId: string): TerminalState {
     let t = node.terminals.get(terminalId);
     if (!t) node.terminals.set(terminalId, (t = { terminalId, output: '' }));
+    else if (t.stale && !this.replaying.has(this.rootOf(node.id)?.id ?? node.id))
+      t.stale = undefined;
     return t;
   }
 
@@ -1765,4 +1775,12 @@ function mergeToolCall(prev: ToolCall | undefined, toolCallId: string, p: ToolCa
   return Object.fromEntries(
     Object.entries(tc).filter(([, v]) => v !== undefined),
   ) as unknown as ToolCall;
+}
+
+/**
+ * Terminals without an exit status at a reconnect, after a replay or from the cache belong to an earlier agent process
+ * and will never finish (#351).
+ */
+function markStaleTerminals(s: { terminals: Map<string, TerminalState> }): void {
+  for (const t of s.terminals.values()) if (t.exitStatus === undefined) t.stale = true;
 }

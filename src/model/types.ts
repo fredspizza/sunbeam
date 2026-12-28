@@ -441,6 +441,12 @@ export interface TerminalState {
   /** Set once the command exited. */
   exitStatus?: TerminalExitStatus | undefined;
   canCancel?: boolean | undefined;
+  /**
+   * From an earlier agent process and without an exit status (#351): kept by a reconnect without replay, restored
+   * from the transcript cache or replayed. It will never finish, so its card shows no spinner. Cleared when the
+   * current connection reports the terminal again.
+   */
+  stale?: boolean | undefined;
 }
 
 export type MessageRole = 'user' | 'agent' | 'thought';
