@@ -883,6 +883,50 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #352 — A v2 agent that reuses terminal IDs no longer takes over old cards ✅
+
+Branch: `fix/352-v2-terminal-id-reuse`. Decisions (user, recorded in #352): a terminal ID that the new connection
+reports is always a new terminal, even when an earlier card with that ID has no exit status. This replaces #351's
+"a live update revives a card". The fix covers the places #351 marks terminals stale: cache, `keep` reconnect, and
+the end of a replay (including a subagent's own `replay_complete`).
+
+- **Cause**: v2 agents pick terminal IDs and the store keyed `node.terminals` by that ID alone. A new agent process
+  that numbers its terminals from `term-1` again updated the entry of an old card, which then showed the new command
+  and output.
+- **Fix**: `markStaleTerminals` became the `SessionStore.markEarlierTerminals` method, called from the same places.
+  As well as marking terminals without an exit status stale, it moves every terminal not yet moved to a key of its
+  own, `<id> (earlier)` (`(earlier 2)` and so on when taken). It also rewrites the `terminalId` of the tool-call
+  content that shows it, and drops its output decoder. `TerminalState.earlier` marks a moved entry, so it's never
+  moved twice. The transcript cache keeps the flag, and older caches move their entries on `hydrate`. Since an ID
+  the current connection reports can no longer reach an earlier entry, `terminal()` lost the #351 revive branch.
+- **Not verified**: whether any real v2 agent reuses terminal IDs across processes. The fix doesn't depend on it.
+  v1 client terminals have unique IDs since #115. Moving them aside is harmless: as #351 found, a v1 terminal
+  killed at a reconnect never reports its exit to the store.
+- **Tests**: unit `phase8.test.ts`. The #351 tests now find cards by tool call, and "a live update revives a card"
+  is gone. New cases reuse an ID after a `keep` reconnect (finished and stale cards keep their state; a new tool
+  call before its first update still spins), after a second reconnect (`(earlier 2)`, nothing moved twice), after a
+  cache round trip with a window reload, and after a replay. Integration `phase8.test.ts`: the new mock scenario
+  `terminal-reuse-v2.json` replays `term-1` (`make`, exit 2) on resume. After a window reload, a live prompt reuses
+  `term-1` (`npm test`, exit 0), and both cards keep their own command, output and exit status.
+- **Gate**: `check:full` failed one unrelated test, Prompt Library "`//` lists the library" (#131). It passed when
+  rerun on its own → #355 (flaky). All unit tests and every other integration test passed.
+- **Review round** (all fixed):
+  - P2: a patch replaces a tool call's content, so an agent that sent an earlier tool call's content again (e.g. a
+    resumed agent reporting the interrupted call as failed) linked the old card back to `term-1`. With no such
+    terminal yet, the card spun forever, the #351 symptom. `ToolCallUpsert` and `ToolCallContentChunk` now relink
+    the terminal content of an existing tool call: an ID that one of its terminals was moved from points to the
+    moved key again. New tool calls keep the IDs as sent. Trade-off: an agent that reruns an interrupted call under
+    the same tool call ID with a new terminal of the same ID would have its output go to a terminal no card shows.
+  - P3: a subagent's own `replay_complete` moved its terminals even outside a replay, so a live child's running
+    terminal would go stale. Its marker now only counts while the tree replays, or after a reconnect with replay
+    until the root's first live turn (`childReplayOpen`). Later markers are logged and ignored.
+  - P3: a moved terminal without a command showed its key (`term-1 (earlier)`) in the card header.
+    `TerminalState.label` keeps the ID it was reported with. It's cached, and `terminalBlock` shows it, so the
+    webview's collapse key no longer changes at a reconnect either.
+  - Tests (unit `phase8.test.ts`): content sent again (merged, replaced, and as a chunk) keeps the moved terminal,
+    and a new tool call still gets the new one. A child marker after the first live turn leaves its running
+    terminal alone. Cards show the reported ID, including a v1 replay stub and after the cache round trip.
+
 ## #351 — Terminals of an earlier agent process no longer spin forever ✅
 
 Branch: `fix/351-stale-terminal-spinner`. Decisions (user, recorded in #351): a stale card shows the existing
@@ -952,7 +996,7 @@ quoted like Codex argv commands; no header change for long commands (the full li
     round trip, hydrate and malformed entries (`phase8.test.ts`).
 - **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
   spinner forever after a `keep` reconnect → #351 (fixed); a v2 agent that reuses terminal IDs after a resume takes
-  over old cards → #352.
+  over old cards → #352 (fixed).
 
 ## #110 — Search Sessions shows results in the documented order ✅
 

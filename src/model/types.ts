@@ -443,10 +443,16 @@ export interface TerminalState {
   canCancel?: boolean | undefined;
   /**
    * From an earlier agent process and without an exit status (#351): kept by a reconnect without replay, restored
-   * from the transcript cache or replayed. It will never finish, so its card shows no spinner. Cleared when the
-   * current connection reports the terminal again.
+   * from the transcript cache or replayed. It will never finish, so its card shows no spinner.
    */
   stale?: boolean | undefined;
+  /**
+   * From an earlier agent process (#352), moved aside to its own key (`<id> (earlier)`) with the tool-call content
+   * that shows it, so a v2 agent that reuses the ID starts a new terminal instead of taking over the old card.
+   */
+  earlier?: boolean | undefined;
+  /** The ID the terminal was reported with, once moved aside (#352): its card shows this, not the key. */
+  label?: string | undefined;
 }
 
 export type MessageRole = 'user' | 'agent' | 'thought';

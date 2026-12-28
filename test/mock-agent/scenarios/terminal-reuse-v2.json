@@ -1,0 +1,79 @@
+{
+  "protocolVersions": [2],
+  "agentInfo": {
+    "name": "mock-terminal-reuse",
+    "title": "Mock Terminal Reuse v2",
+    "version": "2.0.0"
+  },
+  "replay": {
+    "v2": [
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call-old",
+        "title": "Run make",
+        "kind": "execute",
+        "status": "completed",
+        "content": [{ "type": "terminal", "terminalId": "term-1" }]
+      },
+      {
+        "sessionUpdate": "terminal_update",
+        "terminalId": "term-1",
+        "command": "make",
+        "cwd": "${cwd}"
+      },
+      {
+        "sessionUpdate": "terminal_output_chunk",
+        "terminalId": "term-1",
+        "data": "b2xkIG91dHB1dAo="
+      },
+      {
+        "sessionUpdate": "terminal_update",
+        "terminalId": "term-1",
+        "exitStatus": { "exitCode": 2 }
+      }
+    ]
+  },
+  "prompt": {
+    "v2": [
+      {
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-new",
+          "title": "Run npm test",
+          "kind": "execute",
+          "status": "in_progress",
+          "content": [{ "type": "terminal", "terminalId": "term-1" }]
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "terminal_update",
+          "terminalId": "term-1",
+          "command": "npm test",
+          "cwd": "${cwd}"
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "terminal_output_chunk",
+          "terminalId": "term-1",
+          "data": "bmV3IG91dHB1dAo="
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "terminal_update",
+          "terminalId": "term-1",
+          "exitStatus": { "exitCode": 0 }
+        }
+      },
+      {
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-new",
+          "status": "completed"
+        }
+      }
+    ]
+  }
+}
