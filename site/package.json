@@ -14,7 +14,7 @@
     "typecheck": "astro check",
     "lint": "eslint .",
     "validate:html": "html-validate \"dist/**/*.html\"",
-    "validate:links": "node ../scripts/require-tool.mjs lychee && node scripts/require-build.mjs && lychee --offline dist",
+    "validate:links": "node ../scripts/require-tool.mjs lychee && node scripts/require-build.mjs && lychee --offline dist && node scripts/link-case.mjs",
     "a11y": "node scripts/a11y.mjs",
     "links:external": "node ../scripts/require-tool.mjs lychee && node scripts/require-build.mjs && lychee dist",
     "check": "npm run format:check && npm run typecheck && npm run lint && npm run build && npm run validate:html && npm run validate:links && npm run a11y",

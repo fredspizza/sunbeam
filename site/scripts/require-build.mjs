@@ -5,7 +5,7 @@
 
 // @ts-check
 // Fails unless the site is built (#334). lychee passes on a missing or empty folder (0 links checked), so the link
-// scripts run this first.
+// scripts (and link-case.mjs after lychee) run this first.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
