@@ -12,6 +12,7 @@
 // A kill whose only reason is a failed loopback `listen` (`listen EACCES`) says nothing about the mutant: some Stryker
 // workers start refusing to listen and then fail every built-in MCP test, between about 100 and 1,800 mutants a run.
 // Those count as undecided, outside the score; without this the score moved between 77 % and 79 % on the same code.
+// Not in the file that listens (src/mcp/LoopbackMcpServer.ts): a mutant there can make the listen fail for real (#358).
 import { readFileSync } from 'node:fs';
 
 /** Fails below this score of covered code, in percent: a measured run, rounded down (#332). */
@@ -26,13 +27,16 @@ const report = JSON.parse(readFileSync(REPORT, 'utf8'));
 
 /** A kill by an environment error, not by an assertion about the mutant's behavior. */
 const ENVIRONMENT_KILL = /^listen E[A-Z]+$/;
+/** Where a listen error can be the mutant's own doing, so it stays a kill. */
+const LISTENS = 'src/mcp/LoopbackMcpServer.ts';
 
 /** @type {Record<string, number>} */
 const counts = {};
-for (const file of Object.values(report.files)) {
+for (const [name, file] of Object.entries(report.files)) {
+  const listens = name.replaceAll('\\', '/').endsWith(LISTENS);
   for (const mutant of file.mutants) {
     const status =
-      mutant.status === 'Killed' && ENVIRONMENT_KILL.test(mutant.statusReason ?? '')
+      mutant.status === 'Killed' && !listens && ENVIRONMENT_KILL.test(mutant.statusReason ?? '')
         ? 'Undecided (listen error)'
         : mutant.status;
     counts[status] = (counts[status] ?? 0) + 1;

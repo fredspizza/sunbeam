@@ -12,7 +12,7 @@
 // Kept fast for the release gate: only the src/ files a unit test imports (worked out from the esbuild bundle graph,
 // so the list follows the tests), no static mutants (each reruns every test), no string literal mutants (log text,
 // labels, messages) and no mutants inside logging calls (scripts/stryker/ignoreLogging.mjs). The suites that start
-// the mock agent (title has "mock agent") are left out: 150 tests that took 41 of the 50 s; the other 854 take 9 s.
+// the mock agent (title has "mock agent") are left out: 150 tests that took 41 of the 50 s; the other 858 take 12 s.
 // Code that only they reach counts as no coverage, outside the floor.
 import * as esbuild from 'esbuild';
 import { globSync } from 'node:fs';

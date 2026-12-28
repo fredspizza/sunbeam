@@ -898,13 +898,17 @@ not an error.
   and then fail every built-in MCP test, which Stryker counts as kills: 89 to 1,804 a run, so the raw score moved
   between 77.1 % and 79.3 % on the same code. A mutant counted as killed that way in `configTools.ts` (`ok: false` →
   `true` in the declined answer) passes its test when applied by hand. The check script leaves kills whose only
-  reason is `listen E…` out of the score and prints how many. Not caused by the command sandbox (also outside it), not
+  reason is `listen E…` out of the score and prints how many, except in `src/mcp/LoopbackMcpServer.ts`, where a
+  mutant can make the listen fail for real. Not caused by the command sandbox (also outside it), not
   by port exhaustion (that is `EADDRNOTAVAIL`), and not by servers the MCP suites leave open (none after 8 reruns in
   one process); #358 tracks the cause.
 - **Flaky initial run fixed** (#356): "File cards (#187) a thumbnail that left the cache…" failed Stryker's initial
   run twice. `ImageRegistry` holds one block per content through a `WeakRef`, and that was the cache's own copy, so a
   garbage collection after the cache let go of it lost the data although the test's holder still had it; reproduced
-  every time with a forced `gc()`. The test now registers the holder again, as a chat render does.
+  every time with a forced `gc()`. Fixed in the product: `ImageRegistry` now keeps a weak reference to every live
+  block per content key, so the data stays while any of them lives (a chat item that shows the image a file card's
+  cache let go of). New unit test with a real garbage collection (`v8.setFlagsFromString('--expose-gc')`); it fails
+  on the old registry.
 - **Kept fast** (the first full run was estimated at 4+ hours; it now takes 3 to 4 min on 18 cores):
   - The suites that start the mock agent are left out (`mochaOptions.grep: '^(?!.*mock agent)'`; "Harness probes"
     got "mock agent" in its title). They were 150 tests and 41 of the 50 s of the unit run; the other 858 take 12 s,
