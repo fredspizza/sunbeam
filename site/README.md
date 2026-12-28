@@ -40,7 +40,9 @@ redirects, the 404 page), so it is the closest local check of the deployed site.
    copyright header on every TS, JS and Astro file (in an Astro file, as the first thing in the frontmatter).
 4. `build`.
 5. `validate:html`: html-validate on `dist/` (`.htmlvalidate.mjs`).
-6. `validate:links`: lychee on `dist/`, offline: internal links and `#anchors` (`lychee.toml`).
+6. `validate:links`: lychee on `dist/`, offline: internal links and `#anchors` (`lychee.toml`); then
+   `scripts/link-case.mjs` checks internal links case-sensitively against `dist/`, as Cloudflare looks them up (macOS
+   does not tell `Docs/` from `docs/`).
 7. `a11y`: pa11y-ci, WCAG 2 AA (HTML_CodeSniffer and axe), on every built page in the light and the dark theme
    (`scripts/a11y.mjs`).
 

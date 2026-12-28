@@ -30,7 +30,7 @@ The website in `site/` has its own gate, `npm run check` in `site/` (#334); the 
 | c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **90 % lines** and **86 % branches** (measured 90.68 % / 86.62 %, rounded down). The test bundles and the dev webview bundles are built without tree shaking so dropped code cannot read as covered. Webview code runs in Chromium: in coverage runs the test VS Code runs its webviews in the workbench process (site isolation off) and `scripts/webviewCoverage.mjs` takes V8 precise coverage there over a loopback DevTools port after the last test (#339). Report: `coverage/index.html` (gitignored) (#331) |
 | CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
 | lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix` (both skip `site/`, which has its own, #334), then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
-| Website gate (`site/`) | `site/eslint.config.mjs`, `site/eslint/` (Astro wrappers for the header rule and `no-unsafe-return`), `site/.prettierrc.json`, `site/.htmlvalidate.mjs`, `site/lychee.toml`, `site/scripts/a11y.mjs`, `site/scripts/require-build.mjs` | `check` in `site/` (`format:check` → `typecheck` → `lint` → `build` → `validate:html` → `validate:links` → `a11y`); `check:links`; `deploy` | Prettier with prettier-plugin-astro; `astro check`; ESLint with the extension's rules plus eslint-plugin-astro and its strict jsx-a11y rules and the copyright header (also inside Astro frontmatter), `<script>` blocks included; html-validate (recommended) and offline lychee (internal links and anchors) on `dist/`; pa11y-ci, WCAG 2 AA with HTML_CodeSniffer and axe, on every built page in the light and the dark theme. `check:links` and `deploy` also check external links (#334) |
+| Website gate (`site/`) | `site/eslint.config.mjs`, `site/eslint/` (Astro wrappers for the header rule and `no-unsafe-return`), `site/.prettierrc.json`, `site/.htmlvalidate.mjs`, `site/lychee.toml`, `site/scripts/a11y.mjs`, `site/scripts/link-case.mjs`, `site/scripts/require-build.mjs` | `check` in `site/` (`format:check` → `typecheck` → `lint` → `build` → `validate:html` → `validate:links` → `a11y`); `check:links`; `deploy` | Prettier with prettier-plugin-astro; `astro check`; ESLint with the extension's rules plus eslint-plugin-astro and its strict jsx-a11y rules and the copyright header (also inside Astro frontmatter), `<script>` blocks included; html-validate (recommended), offline lychee (internal links and anchors) and a case-sensitive internal link check on `dist/`; pa11y-ci, WCAG 2 AA with HTML_CodeSniffer and axe, on every built page in the light and the dark theme. `check:links` and `deploy` also check external links (#334) |
 
 Decisions and deviations:
 
@@ -887,8 +887,9 @@ not an error.
 
 Branch: `chore/334-site-check`, part of #329. Decisions (user, recorded in #334): `npm run check` in `site/` checks
 links offline and a separate `check:links` adds external links, both run by `deploy`; pa11y-ci tests WCAG 2 AA on every
-page in both themes; the site's tooling is fully separate (root Prettier now ignores `site/`, root `check`, `check:full`
-and lefthook are unchanged); ESLint is as strict as the extension's.
+page in both themes; the site's tooling is fully separate (root Prettier now ignores `site/` and the lefthook Prettier
+and ESLint jobs skip it, see **Root hooks** below; root `check` and `check:full` are unchanged); ESLint is as strict as
+the extension's.
 
 - **Scripts** (`site/package.json`): `check` runs `format:check`, `typecheck` (`astro check`), `lint`, `build`,
   `validate:html`, `validate:links` and `a11y`, fail-fast. `check:links` builds and runs lychee online. `deploy` is
@@ -902,7 +903,9 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
   accepts. In `.astro` files: `project: true` (astro-eslint-parser has no `projectService`). Template markup is typed
   `error` in its TypeScript program, so `list.map((x) => <li>…)` reads as an unsafe return:
   `site/eslint/astroUnsafeReturn.mjs` runs `no-unsafe-return` and drops only reports whose returned value is a JSX
-  element or fragment (checked: a frontmatter function returning `JSON.parse(…)` still fails).
+  element or fragment, or only markup and primitives: both branches of `?:`, the right side of `&&`, both sides of
+  `||` and `??` (checked: `x ? <li/> : null`, `x && <li/>` and a block returning `<li/>` or `null` pass;
+  `x ? <li/> : JSON.parse(…)`, `JSON.parse(…) || <li/>` and a frontmatter function returning `JSON.parse(…)` fail).
 - **`<script>` blocks** in Astro files are linted as virtual `page.astro/N.ts` files without type information. The
   last config block sets that for them (an earlier `projectService: true` had turned it back on, the parse failed and
   eslint-plugin-astro dropped the error, so scripts always passed), with browser globals and no header rule; the header
@@ -926,6 +929,11 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
   missing anchor fail. External links all pass today (3 redirects). lychee checks 0 links and passes on a missing or
   empty folder, so the link scripts first run `site/scripts/require-build.mjs` (fails without
   `dist/sunbeam/index.html`).
+- **Link case**: lychee resolves links on the file system, so on macOS (case-insensitive) `/sunbeam/Docs/` passed,
+  while Cloudflare looks assets up by their exact path. `site/scripts/link-case.mjs`, part of `validate:links`,
+  compares every internal `href`, `src` and `srcset` URL with the exact file names in `dist/`, the way Cloudflare maps
+  them (`…/` → `…/index.html`, a path without the slash → its folder). Today: 187 links on 8 pages. Checked: a
+  wrong-case link and a missing image fail.
 - **pa11y-ci 5** (`site/scripts/a11y.mjs`): serves `dist/` with `astro preview` on a free 127.0.0.1 port and runs
   pa11y-ci per theme. The theme comes from `localStorage`, else the OS preference, and pa11y-ci shares one browser, so
   clicking the toggle would carry over to the next page. Each theme is a separate run of Chrome with
@@ -939,7 +947,8 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
   - A server that exits or cannot start ends the wait at once, with the end of its stderr. SIGINT and SIGTERM run the
     same cleanup as a normal exit (stop pa11y-ci and the server, remove the temporary folder). Without a build it
     prints "run npm run build first". Checked: a fake server that exits fails in 0.3 s with its error; SIGTERM to the
-    script alone leaves no process or folder behind.
+    script alone leaves no process or folder behind. Each request is aborted at the 20 s start deadline, so a server
+    that accepts connections and never answers fails after 20 s (checked with a fake one).
   - puppeteer's postinstall (the Chrome download) is approved in `allowScripts` (npm 11 asks before install scripts
     run). The entry is pinned to the version, so a puppeteer upgrade needs `npm install-scripts approve puppeteer`.
 - **Fixes the gate found**: the home page's agents note pulled itself over the section above with a negative margin,
@@ -957,7 +966,9 @@ and lefthook are unchanged); ESLint is as strict as the extension's.
 - **Review** (Claude, Antigravity, Codex): ten findings, all fixed in the second commit set: `<script>` blocks never
   linted; the root pre-commit hook using the site's ESLint config; `no-unsafe-return` off for whole Astro files; the
   `index.html` path mapping; the a11y script's silent 20 s wait, crash without a build and cleanup on signals; lychee
-  passing without a build; run-together words; the site ESLint missing some of the extension's rules.
+  passing without a build; run-together words; the site ESLint missing some of the extension's rules. Second round:
+  four findings, all fixed: conditional markup in templates failed `no-unsafe-return`; wrong-case links passed on
+  macOS; this section called lefthook unchanged; the a11y requests had no timeout.
 - **Checks**: `npm run check` and `npm run check:links` in `site/` pass (8 pages × 2 themes, 0 errors); root
   `npm run check` passes. Root `npm run check:full`: everything passes except one integration test, "drag and drop
   reorders user presets", which fails the same way on `main` (#345); 1004 unit and 277 of 278 integration tests pass.
