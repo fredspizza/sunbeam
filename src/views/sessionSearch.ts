@@ -54,22 +54,28 @@ export interface SearchPickContext {
 }
 
 /**
- * One row per hit: the snippet as label (with the kind's icon), the session (or `session › subagent`) and what
- * matched beside it, and the harness and `archived` below. `value` is the hit's index.
+ * One row per hit: the kind's icon as label, the snippet beside it, and the session (or `session › subagent`), what
+ * matched, the harness and `archived` below. `value` is the hit's index.
+ *
+ * The label holds no text on purpose (#110): VS Code sorts QuickPick rows by how well the typed text matches their
+ * labels (`QuickPick.sortByLabel` is still a proposed API), and rows whose labels do not match keep the order given.
+ * An icon-only label never matches, so the rows stay in `searchSessions` order.
  */
 export function searchPickItems(ctx: SearchPickContext, hits: readonly SearchHit[]): PickItem[] {
   return hits.map((hit, index) => {
     const kind = KINDS[hit.kind];
     const root = ctx.store.rootOf(hit.nodeId);
     const detail = [
+      escapeIcons(nodePath(ctx.store, hit.nodeId, ctx.titleOf)),
+      kind.label,
       root ? escapeIcons(ctx.harnessName(root.record.harnessId)) : undefined,
       root?.record.archived ? 'archived' : undefined,
     ].filter((p): p is string => !!p);
     return {
+      label: `$(${kind.icon})`,
       // Only the kind's icon is drawn as one: transcript text and titles are escaped.
-      label: `$(${kind.icon}) ${escapeIcons(hit.snippet)}`,
-      description: `${escapeIcons(nodePath(ctx.store, hit.nodeId, ctx.titleOf))} · ${kind.label}`,
-      ...(detail.length ? { detail: detail.join(' · ') } : {}),
+      description: escapeIcons(hit.snippet),
+      detail: detail.join(' · '),
       value: String(index),
     };
   });
