@@ -896,8 +896,10 @@ Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
   from the logged run but not confirmed from a failure.
 - The previous test now also waits for an agent item after the last user item (the turn's last item) before it
   continues. The no-placeholder assertion is unchanged, so it still catches a real placeholder item.
-- The suite passes on its own, both plain and under c8. The issue's acceptance, reliable passes under the full
-  `npm run coverage`, has not been run yet.
+- The suite passes on its own, both plain and under c8. The full `npm run coverage` passed (1022 unit and 279
+  integration tests; lines 90.73 %, branches 86.65 %). An earlier run had every test passing but recorded no webview
+  coverage (lines 74.95 %), likely because the Mac went to sleep and dropped the collector's DevTools connection →
+  #363.
 
 ## #355 — Two flaky integration tests under coverage; a resting pointer no longer selects a completion row ✅
 
