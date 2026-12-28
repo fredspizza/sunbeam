@@ -139,9 +139,17 @@ const sections = [
   .prose :global(.themed-screenshot) {
     margin: var(--space-6) 0;
   }
+  /*
+   * A wide table scrolls sideways in its wrapper. The wrapper is a named <section> (a region) with tabindex="0", so keyboard users
+   * can focus it and scroll with the arrow keys (axe: scrollable-region-focusable; #334).
+   */
   .prose :global(.table-wrap) {
     overflow-x: auto;
     margin: var(--space-6) 0;
+  }
+  .prose :global(.table-wrap:focus-visible) {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
   }
   .prose :global(table) {
     width: 100%;
