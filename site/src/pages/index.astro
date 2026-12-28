@@ -90,6 +90,7 @@ const agents = [
 
 const install = 'code --install-extension soliscode.sunbeam';
 ---
+
 <BaseLayout title="Sunbeam" description={PITCH}>
   <SiteHeader current="overview" />
 
@@ -100,8 +101,12 @@ const install = 'code --install-extension soliscode.sunbeam';
       lead={PITCH}
     >
       <Fragment slot="actions">
-        <Button size="lg" arrow href={MARKETPLACE}>Install from the Marketplace</Button>
-        <Button size="lg" variant="secondary" href={GITHUB}>Sunbeam on GitHub</Button>
+        <Button size="lg" arrow href={MARKETPLACE}>
+          Install from the Marketplace
+        </Button>
+        <Button size="lg" variant="secondary" href={GITHUB}>
+          Sunbeam on GitHub
+        </Button>
       </Fragment>
       <img
         slot="aside"
@@ -126,14 +131,12 @@ const install = 'code --install-extension soliscode.sunbeam';
     </Section>
 
     <Section id="features" tone="surface" eyebrow="Features" title="What Sunbeam does" columns={3}>
-      {
-        features.map((feature) => (
-          <FeatureCard title={feature.title}>
-            <Icon slot="icon" name={feature.icon} />
-            {feature.text}
-          </FeatureCard>
-        ))
-      }
+      {features.map((feature) => (
+        <FeatureCard title={feature.title}>
+          <Icon slot="icon" name={feature.icon} />
+          {feature.text}
+        </FeatureCard>
+      ))}
     </Section>
 
     <Section
@@ -142,34 +145,47 @@ const install = 'code --install-extension soliscode.sunbeam';
       title="Claude Agent, Codex, Antigravity, or any ACP agent."
       columns={4}
     >
-      {
-        agents.map((agent) => (
-          <FeatureCard title={agent.name}>
-            {agent.detail && `${agent.detail} `}
-            <code class="agent-detail">{agent.command}</code>
-            <Fragment slot="meta">
-              <Tag tone={agent.tag === 'Built in' ? 'brand' : 'neutral'}>{agent.tag}</Tag>
-            </Fragment>
-          </FeatureCard>
-        ))
-      }
+      {agents.map((agent) => (
+        <FeatureCard title={agent.name}>
+          {agent.detail && `${agent.detail} `}
+          <code class="agent-detail">{agent.command}</code>
+          <Fragment slot="meta">
+            <Tag tone={agent.tag === 'Built in' ? 'brand' : 'neutral'}>{agent.tag}</Tag>
+          </Fragment>
+        </FeatureCard>
+      ))}
     </Section>
     <div class="sc-container agents-note">
       <p>
-        Sunbeam talks to agents through the <TextLink href={ACP}>Agent Client Protocol</TextLink>. The built-in
-        harnesses are resolved from the ACP Registry. See <TextLink href={url('docs/harnesses/')}>Harnesses</TextLink>
+        Sunbeam talks to agents through the <TextLink href={ACP}>Agent Client Protocol</TextLink>.
+        The built-in harnesses are resolved from the ACP Registry. See{' '}
+        <TextLink href={url('docs/harnesses/')}>Harnesses</TextLink>
         for sign-in and custom agents.
       </p>
     </div>
 
-    <Section id="quick-start" tone="surface" eyebrow="Quick start" title="Up and running in a few steps." columns={2}>
+    <Section
+      id="quick-start"
+      tone="surface"
+      eyebrow="Quick start"
+      title="Up and running in a few steps."
+      columns={2}
+    >
       <div class="quick-start">
         <CodeBlock code={install} language="shell" />
         <ol class="steps">
           <li>Open a trusted folder in VS Code.</li>
-          <li>Open <strong>AI Sessions</strong> in the activity bar and run <strong>Sunbeam: New Session</strong>.</li>
-          <li>Pick a harness, a folder and, if you like, a new git worktree, then type a first prompt.</li>
-          <li>Each agent signs in its own way: the first session shows a picker with the agent's login methods.</li>
+          <li>
+            Open <strong>AI Sessions</strong> in the activity bar and run{' '}
+            <strong>Sunbeam: New Session</strong>.
+          </li>
+          <li>
+            Pick a harness, a folder and, if you like, a new git worktree, then type a first prompt.
+          </li>
+          <li>
+            Each agent signs in its own way: the first session shows a picker with the agent's login
+            methods.
+          </li>
         </ol>
         <p class="more">
           <TextLink href={url('docs/')}>Read the getting started guide</TextLink>
@@ -178,15 +194,21 @@ const install = 'code --install-extension soliscode.sunbeam';
       <div class="requirements">
         <h3>Requirements</h3>
         <ul>
-          <li><strong>VS Code 1.106 or later.</strong></li>
           <li>
-            A <strong>trusted workspace</strong>. The extension launches agent processes, so it does nothing in
-            Restricted Mode.
+            <strong>VS Code 1.106 or later.</strong>
           </li>
-          <li>Node.js on your <code>PATH</code> for the <code>npx</code> harnesses (Claude Agent, Codex).</li>
+          <li>
+            A <strong>trusted workspace</strong>. The extension launches agent processes, so it does
+            nothing in Restricted Mode.
+          </li>
+          <li>
+            Node.js on your <code>PATH</code> for the <code>npx</code> harnesses (Claude Agent,
+            Codex).
+          </li>
         </ul>
         <Callout title="No telemetry">
-          The extension collects and sends nothing. <TextLink href={url('docs/privacy/')}>Privacy</TextLink>
+          The extension collects and sends nothing.{' '}
+          <TextLink href={url('docs/privacy/')}>Privacy</TextLink>
         </Callout>
       </div>
     </Section>
@@ -194,10 +216,12 @@ const install = 'code --install-extension soliscode.sunbeam';
     <Section id="open-source" eyebrow="Open source" title="MIT licensed, built in the open.">
       <div class="open-source">
         <p>
-          Sunbeam is open source under the <TextLink href={LICENSE}>MIT License</TextLink>, © 2026 the Sunbeam
-          contributors. The code, issues and pull requests are on GitHub.
+          Sunbeam is open source under the <TextLink href={LICENSE}>MIT License</TextLink>, © 2026
+          the Sunbeam contributors. The code, issues and pull requests are on GitHub.
         </p>
-        <Button arrow href={GITHUB}>Go to GitHub</Button>
+        <Button arrow href={GITHUB}>
+          Go to GitHub
+        </Button>
       </div>
     </Section>
   </main>
@@ -218,13 +242,38 @@ const install = 'code --install-extension soliscode.sunbeam';
     line-height: 20px;
     overflow-wrap: anywhere;
   }
-  .agents-note { margin-top: calc(-1 * var(--space-8)); padding-bottom: var(--space-16); }
-  .agents-note p { margin: 0; max-width: var(--container-prose); font-size: 17px; line-height: 28px; color: var(--color-text-secondary); }
-  .quick-start, .requirements { min-width: 0; }
-  .steps { margin: var(--space-6) 0 0; padding-left: var(--space-6); }
-  .steps li, .requirements li { font-size: 17px; line-height: 28px; color: var(--color-text-primary); }
-  .steps li + li, .requirements li + li { margin-top: var(--space-2); }
-  .more { margin: var(--space-4) 0 0; }
+  .agents-note {
+    margin-top: calc(-1 * var(--space-8));
+    padding-bottom: var(--space-16);
+  }
+  .agents-note p {
+    margin: 0;
+    max-width: var(--container-prose);
+    font-size: 17px;
+    line-height: 28px;
+    color: var(--color-text-secondary);
+  }
+  .quick-start,
+  .requirements {
+    min-width: 0;
+  }
+  .steps {
+    margin: var(--space-6) 0 0;
+    padding-left: var(--space-6);
+  }
+  .steps li,
+  .requirements li {
+    font-size: 17px;
+    line-height: 28px;
+    color: var(--color-text-primary);
+  }
+  .steps li + li,
+  .requirements li + li {
+    margin-top: var(--space-2);
+  }
+  .more {
+    margin: var(--space-4) 0 0;
+  }
   .requirements h3 {
     margin: 0 0 var(--space-4);
     font-family: var(--font-display);
@@ -233,7 +282,10 @@ const install = 'code --install-extension soliscode.sunbeam';
     line-height: 30px;
     color: var(--color-heading-strong);
   }
-  .requirements ul { margin: 0 0 var(--space-6); padding-left: var(--space-6); }
+  .requirements ul {
+    margin: 0 0 var(--space-6);
+    padding-left: var(--space-6);
+  }
   .requirements code {
     font-family: var(--font-mono);
     font-size: 0.9em;
@@ -248,5 +300,11 @@ const install = 'code --install-extension soliscode.sunbeam';
     justify-content: space-between;
     gap: var(--space-6);
   }
-  .open-source p { margin: 0; max-width: var(--container-prose); font-size: 18px; line-height: 30px; color: var(--color-text-secondary); }
+  .open-source p {
+    margin: 0;
+    max-width: var(--container-prose);
+    font-size: 18px;
+    line-height: 30px;
+    color: var(--color-text-secondary);
+  }
 </style>

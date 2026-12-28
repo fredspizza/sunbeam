@@ -8,9 +8,22 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 // From the README's "Settings" table. `plain` defaults are prose, the rest are values shown as code.
 const settings = [
-  { id: 'sunbeam.harnesses', def: '[]', what: 'Override built-in harnesses or add custom command harnesses' },
-  { id: 'sunbeam.registryUrl', def: 'ACP Registry v1', plain: true, what: 'Registry JSON used to resolve the built-in harnesses' },
-  { id: 'sunbeam.experimental.protocolV2', def: 'false', what: 'Request ACP v2 (preview); falls back to v1' },
+  {
+    id: 'sunbeam.harnesses',
+    def: '[]',
+    what: 'Override built-in harnesses or add custom command harnesses',
+  },
+  {
+    id: 'sunbeam.registryUrl',
+    def: 'ACP Registry v1',
+    plain: true,
+    what: 'Registry JSON used to resolve the built-in harnesses',
+  },
+  {
+    id: 'sunbeam.experimental.protocolV2',
+    def: 'false',
+    what: 'Request ACP v2 (preview); falls back to v1',
+  },
   {
     id: 'sunbeam.reconnectOnStartup',
     def: 'true',
@@ -55,23 +68,35 @@ const settings = [
   },
 ];
 ---
-<DocsLayout title="Settings" description="Every Sunbeam setting, with its default and what it does." slug="docs/settings/">
-  <p>Change these in VS Code's Settings editor (search for "sunbeam") or in your <code>settings.json</code>.</p>
+
+<DocsLayout
+  title="Settings"
+  description="Every Sunbeam setting, with its default and what it does."
+  slug="docs/settings/"
+>
+  <p>
+    Change these in VS Code's Settings editor (search for "sunbeam") or in your{' '}
+    <code>settings.json</code>.
+  </p>
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr>
+        <tr>
+          <th scope="col">Setting</th>
+          <th scope="col">Default</th>
+          <th scope="col">What it does</th>
+        </tr>
       </thead>
       <tbody>
-        {
-          settings.map((s) => (
-            <tr>
-              <th scope="row"><code>{s.id}</code></th>
-              <td>{s.plain ? s.def : <code>{s.def}</code>}</td>
-              <td>{s.what}</td>
-            </tr>
-          ))
-        }
+        {settings.map((s) => (
+          <tr>
+            <th scope="row">
+              <code>{s.id}</code>
+            </th>
+            <td>{s.plain ? s.def : <code>{s.def}</code>}</td>
+            <td>{s.what}</td>
+          </tr>
+        ))}
       </tbody>
     </table>
   </div>
