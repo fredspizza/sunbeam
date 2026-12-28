@@ -5,6 +5,8 @@
 
 // esbuild options for the shipped bundles, shared by scripts/build.mjs, scripts/third-party-notices.mjs and
 // scripts/sbom.mjs.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import * as esbuild from 'esbuild';
 
 /** @param {boolean} production @returns {import('esbuild').BuildOptions} */
@@ -172,4 +174,32 @@ export async function shippedInputs(root) {
     }
   }
   return inputs;
+}
+
+/**
+ * Every shipped package version, keyed by `name@version`. Each input resolves to its innermost package folder and that
+ * folder's package-lock.json entry, so a nested copy (node_modules/mermaid/node_modules/katex) counts as its own
+ * package with its own version (#337). When one version is installed in several folders, `dir` is the first in sort
+ * order.
+ * @param {string} root
+ * @returns {Promise<Map<string, { name: string, version: string, dir: string }>>}
+ */
+export async function shippedPackages(root) {
+  /** @type {{ packages: Record<string, { name?: string, version?: string }> }} */
+  const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  const dirs = new Set();
+  for (const input of await shippedInputs(root)) {
+    const match = /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/.exec(input);
+    if (match) dirs.add(match[0].slice(match[0].indexOf('node_modules/')));
+  }
+  const packages = new Map();
+  for (const dir of [...dirs].sort()) {
+    const entry = lock.packages[dir];
+    if (entry === undefined) throw new Error(`${dir}: not in package-lock.json`);
+    const name = entry.name ?? dir.slice(dir.lastIndexOf('node_modules/') + 'node_modules/'.length);
+    const version = String(entry.version);
+    const id = `${name}@${version}`;
+    if (!packages.has(id)) packages.set(id, { name, version, dir });
+  }
+  return packages;
 }

@@ -79,6 +79,7 @@ refspec
 reparent
 reparenting
 rsvg
+sankey
 scriptable
 sess
 Seti

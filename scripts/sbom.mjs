@@ -9,28 +9,15 @@
 // type-only packages and tree-shaken modules are not listed, and writes sunbeam-<version>.cdx.json next to the VSIX.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { shippedInputs } from './bundles.mjs';
+import { shippedPackages } from './bundles.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const raw = path.join(root, 'out', 'sbom.raw.cdx.json');
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const target = path.join(root, `sunbeam-${version}.cdx.json`);
 
-/** @type {{ packages: Record<string, { name?: string, version?: string }> }} */
-const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-
-// `name@version` of every shipped package. The lockfile key is the input path up to its innermost package folder,
-// so a nested copy (node_modules/mermaid/node_modules/katex) gets its own version.
-const shipped = new Set();
-for (const input of await shippedInputs(root)) {
-  const match = /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/.exec(input);
-  if (!match) continue;
-  const key = match[0].slice(match[0].indexOf('node_modules/'));
-  const entry = lock.packages[key];
-  if (entry === undefined) throw new Error(`${key}: not in package-lock.json`);
-  const name = entry.name ?? key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
-  shipped.add(`${name}@${String(entry.version)}`);
-}
+// `name@version` of every shipped package, a nested copy (node_modules/mermaid/node_modules/katex) with its own version.
+const shipped = new Set((await shippedPackages(root)).keys());
 
 /**
  * @typedef {{ 'bom-ref': string, group?: string, name: string, version?: string, components?: unknown[] }} Component
