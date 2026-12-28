@@ -322,7 +322,10 @@ of temporary sessions stop the agent without an error too.
 View title actions: New Session, Search Sessions, Group By ▸, Filter ▸, Show Archived toggle, Refresh.
 **Search Sessions** (#77): a QuickPick that searches the titles and chats (messages, thoughts, tool-call titles and
 paths, subagent messages, notices, compaction summaries) of every session, archived ones and subagents included, from
-the last `/clear` on; picking a match opens its chat scrolled to it.
+the last `/clear` on; picking a match opens its chat scrolled to it. Results list sessions with the latest activity
+first; within a session, its title match, then its own transcript and then each subagent's, newest first. Each row
+shows the kind of match as an icon, the snippet beside it, and `session › subagent · <kind> · <harness>` (and
+`archived`) below. The label is only the icon so that VS Code keeps this order (#110).
 
 ### 6.2 Session Info Panel (secondary side bar, TreeView `sunbeam.info`)
 

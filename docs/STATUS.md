@@ -883,6 +883,22 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #110 — Search Sessions shows results in the documented order ✅
+
+Branch: `fix/110-search-order`. Decisions (user, recorded in #110): icon-only row labels; acceptance by unit test only
+(an extension cannot read the order VS Code draws).
+
+- **Cause**: with a typed query, VS Code sorts QuickPick rows by label match (`compareEntries` in VS Code's
+  `quickInputList.ts`): rows whose label matches come first, ranked by score. Rows
+  without a label match compare equal and keep the order given. `QuickPick.sortByLabel`, which turns the sort off, is
+  still a proposed API (`vscode.proposed.quickPickSortByLabel.d.ts`, checked 2026-12-28), so it can't be used.
+- **Fix** (`searchPickItems`, `src/views/sessionSearch.ts`): the label is the kind's icon only, which never matches.
+  The snippet moves to the description, and `session › subagent · <kind> · <harness> · archived` to the detail.
+  VS Code still highlights the match in the description and detail (`matchOnDescription` / `matchOnDetail`).
+- **Overview §6.1** now describes the order and the row layout.
+- **Tests**: unit `test/unit/sessionSearch.test.ts` checks the new layout, that every label is icon-only and that the
+  rows keep `searchSessions` order; integration `test/integration/sessionSearch.test.ts` expectations updated.
+
 ## #334 — Website quality gate ✅
 
 Branch: `chore/334-site-check`, part of #329. Decisions (user, recorded in #334): `npm run check` in `site/` checks
@@ -4153,8 +4169,9 @@ skipped, since the chat cannot show them.
   icon, so a shell `$(date)` in a tool title showed as a glyph. `escapeIcons` puts a backslash before icon-shaped
   `$(…)` in snippets, titles, harness names and the echoed query (VS Code's `iconNameExpression` /
   `iconModifierExpression`, checked in the 1.106 and 1.150 builds); `$(npm bin)` is not icon-shaped and stays as is.
-- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon and a
-  one-line snippet around the match, `session › subagent · <kind>` beside it, harness and `archived` below. Items are
+- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon as
+  label, a one-line snippet around the match beside it, `session › subagent · <kind> · <harness>` and `archived`
+  below (layout changed by #110; it was snippet as label, `session › subagent · <kind>` beside it). Items are
   `alwaysShow`, so our matching (all words, anywhere), not VS Code's fuzzy label filter, decides what is listed.
 - **Opening at the match**: `ChatPanels.open(id, { scrollToItem })` with a `TranscriptTarget` (`targetOf` / `findTarget`
   in `transcriptSearch.ts`). The chat finds the entry by object, else by `messageId` / `toolCallId` / `compactionId`,
@@ -4184,7 +4201,7 @@ skipped, since the chat cannot show them.
   these tests flaky. The chat's test report
   gained `scroll.highlighted`.
 
-Open: VS Code re-sorts the QuickPick rows by label match, so the documented order is not what users see (#110).
+VS Code re-sorted the QuickPick rows by label match, so the documented order was not what users saw: fixed by #110.
 
 `npm run check:full` passed: 347 unit tests, 120 integration tests, the packaging gate and the VSIX smoke test. An
 earlier run failed the #107 git merge-base test ("an empty list after push"), which is intermittent (it passed alone
