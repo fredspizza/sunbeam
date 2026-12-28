@@ -190,6 +190,8 @@ suite('TerminalManager', function () {
     if (process.platform === 'win32') this.skip();
     const cwd = await fs.realpath(os.tmpdir());
     const outputs: string[] = [];
+    const creates: unknown[] = [];
+    const sub = tm.onCreate((e) => creates.push(e));
     tm.onOutput((e) => outputs.push(e.chunk));
     const { terminalId } = tm.create(
       {
@@ -200,6 +202,21 @@ suite('TerminalManager', function () {
       },
       cwd,
     );
+    sub.dispose();
+    assert.deepEqual(
+      creates,
+      [
+        {
+          sessionId: 's',
+          terminalId,
+          command: '/bin/sh',
+          args: ['-c', 'echo "$FOO $(pwd)"; echo err >&2; exit 3'],
+          cwd,
+        },
+      ],
+      'the create event carries command, args and the effective cwd, never env (#115)',
+    );
+    assert.equal(outputs.length, 0, 'the create event comes before any output');
     const exit = await tm.waitForExit('s', terminalId);
     assert.equal(exit.exitCode, 3);
     const out = tm.output('s', terminalId);
@@ -209,6 +226,25 @@ suite('TerminalManager', function () {
     assert.ok(outputs.join('').includes('bar'));
     tm.release('s', terminalId);
     assert.throws(() => tm.output('s', terminalId), /Unknown terminal/);
+  });
+
+  test('terminal IDs never repeat across managers (one per connection; #115 review)', async function () {
+    if (process.platform === 'win32') this.skip();
+    const other = new TerminalManager();
+    try {
+      const params = { sessionId: 's', command: '/bin/sh', args: ['-c', 'exit 0'] };
+      const a = tm.create(params, os.tmpdir()).terminalId;
+      const b = other.create(params, os.tmpdir()).terminalId;
+      assert.notEqual(
+        a,
+        b,
+        'a resumed session keeps its old cards, so a new connection must not reuse their IDs',
+      );
+      assert.notEqual(tm.create(params, os.tmpdir()).terminalId, a);
+      await other.waitForExit('s', b);
+    } finally {
+      other.dispose();
+    }
   });
 
   test('a bare command line runs through the shell; output is truncated from the start', async function () {

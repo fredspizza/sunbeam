@@ -5,6 +5,7 @@
 
 import { isRecord } from '../model/adapters/common';
 import { type ToolCall } from '../model/types';
+import { quoteArg } from '../util/shellQuote';
 import { type CodeSegment } from './webview/protocol';
 
 // Shell tool calls in the chat (#112): the agent's description as the card title, the command as highlighted
@@ -36,10 +37,6 @@ export function shellCommand(tc: ToolCall): string | undefined {
   const shell = basename(argv[0] ?? '');
   if (argv.length === 3 && SHELLS.has(shell) && /^-\w*c$/.test(argv[1] ?? '')) return argv[2];
   return argv.map(quoteArg).join(' ');
-}
-
-function quoteArg(arg: string): string {
-  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
 function basename(p: string): string {

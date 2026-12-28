@@ -883,6 +883,37 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #115 — v1 client terminals show their command, not their terminal ID ✅
+
+Branch: `fix/115-v1-terminal-command`. Decisions (user, recorded in #115): `command` plus POSIX shell-quoted `args`,
+quoted like Codex argv commands; no header change for long commands (the full line, as for v2 terminals).
+
+- **Fix**: `TerminalManager` fires `onCreate` (session, terminal ID, command, args, effective cwd; never env) before any
+  output. `AcpConnection.onTerminalCreate` passes it on. `SessionService` formats the line with `commandLine`
+  (`src/util/shellQuote.ts`, which now also holds `quoteArg` from `shellCommand.ts`), and the new
+  `SessionStore.terminalCreated` stores it with the cwd. The terminal card header and the #73 walkthrough
+  (`commandText`) read `TerminalState.command` already, so neither changed.
+- **Tests**: unit `clientHandlers.test.ts` (the create event, without env, before output), `phase8.test.ts` (store
+  update, card block, walkthrough command text), `shellCommand.test.ts` (`commandLine`); integration `chat.test.ts`
+  checks the terminal header, and `chatWalkthrough.test.ts` now expects `node -e 'process.exit(2)'`, not
+  `Run node`.
+- **Review round** (committee: Claude, Antigravity and Codex reviewers; all fixed):
+  - P1: IDs restarted at `term-1` on every connection, and a v1 resume in `keep` mode keeps the old cards. A new
+    terminal therefore took over an old card's entry, showing its command on the old card and mixing output into
+    it. The output mixing predates #115. Each `TerminalManager` now has a random prefix (`term-<8 hex>-<n>`).
+  - P2: with args the command is one executable (`spawn`, no shell), so `commandLine` now quotes it like the args. A
+    bare command line still stays as given.
+  - P2 (already true before #115, and for v2 terminals too): the transcript cache dropped `terminals`, so restored
+    cards showed the terminal ID. `cacheSnapshot` now keeps the headers (command, cwd, exit status, no output) of
+    the terminals that cached tool calls show; `TranscriptCache.load` validates them and `hydrate` restores them.
+    The new optional `terminals` field keeps the file at version 2, and older files load without it. Restored
+    cards stay without output, as before (decision: the output can be large and may hold secrets).
+  - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
+    round trip, hydrate and malformed entries (`phase8.test.ts`).
+- **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
+  spinner forever after a `keep` reconnect → #351; a v2 agent that reuses terminal IDs after a resume takes over old
+  cards → #352.
+
 ## #110 — Search Sessions shows results in the documented order ✅
 
 Branch: `fix/110-search-order`. Decisions (user, recorded in #110): icon-only row labels; acceptance by unit test only
@@ -4081,7 +4112,7 @@ to the subagents it started. Out of scope: the notification line (#113) and the 
   full command (up to 2000 characters) as the tooltip. A walkthrough with more than 8 rows starts collapsed.
   Subagents alone don't make a turn "did work", since their own chats have their walkthroughs.
 - **Found**: v1 client terminals never pass their command to the store (`TerminalState.command` stays empty), so
-  their cards show the terminal ID and the walkthrough falls back to the tool title → #115.
+  their cards show the terminal ID and the walkthrough falls back to the tool title → #115 (fixed).
 - **Tests**: unit `test/unit/turnSummary.test.ts` (turn range, command text and outcome, builder, v1 / v2 / subagent
   / replay store flows, steer, cost and context formatting, chat item, file resolution, message validation); the
   chat view-model test and the v1 golden store dump now include the walkthrough. Integration

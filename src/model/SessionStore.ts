@@ -438,6 +438,8 @@ export class SessionStore {
     for (const p of cached.plans) s.plans.set(p.planId, p);
     for (const i of cached.interactions)
       s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'Not answered' });
+    // Terminal headers only (#115 review): the command and exit status, without the output.
+    for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
     s.history = 'cache';
     this.changed(id, 'transcript', 'toolCalls', 'plans');
   }
@@ -907,6 +909,16 @@ export class SessionStore {
         }
       }
     }
+  }
+
+  /** A client terminal (v1 `terminal/create`) started: its command line and cwd, for its card header (#115). */
+  terminalCreated(sessionId: string, terminalId: string, command: string, cwd: string): void {
+    const node = this.nodes.get(sessionId);
+    if (!node) return;
+    const t = this.terminal(node, terminalId);
+    t.command = command;
+    t.cwd = cwd;
+    this.changed(sessionId, 'transcript');
   }
 
   /** Output of a client terminal (v1 `terminal/create`), streamed into the chat. */
