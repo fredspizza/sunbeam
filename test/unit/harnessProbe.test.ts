@@ -135,7 +135,7 @@ function probeRig(
   return r;
 }
 
-suite('Harness probes (#212)', function () {
+suite('Harness probes (#212, mock agent)', function () {
   this.timeout(20_000);
   let dir: string;
   let rig: ProbeRig | undefined;

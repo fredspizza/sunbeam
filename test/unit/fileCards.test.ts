@@ -1331,6 +1331,9 @@ suite('File cards (#187)', () => {
       clock = 10 * 60_000;
       for (const f of files.slice(1)) cache.thumbnail(f, [dir], 1e6);
       await settle();
+      // The chat renders its item again, which registers its block (#356): the registry holds one block per content
+      // weakly, and that was the cache's own copy, which may be collected once the cache lets go of it.
+      assert.equal(registry.key(holder), key);
       assert.equal(cache.thumbnail(files[0]!, [dir], 1e6), key, 'shown at once');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
