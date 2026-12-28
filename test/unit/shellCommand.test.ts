@@ -12,6 +12,7 @@ import {
   shellTitle,
 } from '../../src/chat/shellCommand';
 import { type ToolCall } from '../../src/model/types';
+import { commandLine } from '../../src/util/shellQuote';
 
 function tc(rawInput: unknown, kind = 'execute'): ToolCall {
   return { toolCallId: 't', kind, content: [], locations: [], rawInput };
@@ -113,5 +114,16 @@ suite('shellCommand (#112)', () => {
       { lang: 'ruby', text: 'puts 1\n' },
       { lang: 'bash', text: 'B' },
     ]);
+  });
+});
+
+suite('commandLine (#115)', () => {
+  test('joins a command and its shell-quoted args; a bare command line stays as given', () => {
+    assert.equal(
+      commandLine('node', ['-e', 'a b', "it's", 'x.js']),
+      `node -e 'a b' 'it'\\''s' x.js`,
+    );
+    assert.equal(commandLine('echo hi && ls'), 'echo hi && ls');
+    assert.equal(commandLine('ls', []), 'ls');
   });
 });

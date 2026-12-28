@@ -21,6 +21,15 @@ export interface TerminalExit {
   signal: string | null;
 }
 
+/** A terminal was created (#115). Carries no env: its values may be secrets. */
+export interface TerminalCreateEvent {
+  sessionId: string;
+  terminalId: string;
+  command: string;
+  args: readonly string[];
+  cwd: string;
+}
+
 export interface TerminalOutputEvent {
   sessionId: string;
   terminalId: string;
@@ -66,8 +75,10 @@ export function truncateFromStart(
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>();
   private nextId = 1;
+  private readonly createEmitter = new Emitter<TerminalCreateEvent>();
   private readonly outputEmitter = new Emitter<TerminalOutputEvent>();
   private readonly exitEmitter = new Emitter<TerminalExitEvent>();
+  readonly onCreate = this.createEmitter.event;
   readonly onOutput = this.outputEmitter.event;
   readonly onExit = this.exitEmitter.event;
 
@@ -129,6 +140,14 @@ export class TerminalManager {
       finish({ exitCode: code, signal });
     });
     this.terminals.set(id, term);
+    // Fired before any output: data and exit events of the child are asynchronous.
+    this.createEmitter.fire({
+      sessionId: params.sessionId,
+      terminalId: id,
+      command: params.command,
+      args: params.args ?? [],
+      cwd,
+    });
     return { terminalId: id };
   }
 
@@ -202,6 +221,7 @@ export class TerminalManager {
 
   dispose(): void {
     this.releaseAll();
+    this.createEmitter.dispose();
     this.outputEmitter.dispose();
     this.exitEmitter.dispose();
   }

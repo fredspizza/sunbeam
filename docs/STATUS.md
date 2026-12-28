@@ -883,6 +883,21 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #115 — v1 client terminals show their command, not their terminal ID ✅
+
+Branch: `fix/115-v1-terminal-command`. Decisions (user, recorded in #115): `command` plus POSIX shell-quoted `args`,
+quoted like Codex argv commands; no header change for long commands (the full line, as for v2 terminals).
+
+- **Fix**: `TerminalManager` fires `onCreate` (session, terminal ID, command, args, effective cwd; never env) before any
+  output. `AcpConnection.onTerminalCreate` passes it on. `SessionService` formats the line with `commandLine`
+  (`src/util/shellQuote.ts`, which now also holds `quoteArg` from `shellCommand.ts`), and the new
+  `SessionStore.terminalCreated` stores it with the cwd. The terminal card header and the #73 walkthrough
+  (`commandText`) read `TerminalState.command` already, so neither changed.
+- **Tests**: unit `clientHandlers.test.ts` (the create event, without env, before output), `phase8.test.ts` (store
+  update, card block, walkthrough command text), `shellCommand.test.ts` (`commandLine`); integration `chat.test.ts`
+  checks the terminal header, and `chatWalkthrough.test.ts` now expects `node -e 'process.exit(2)'`, not
+  `Run node`.
+
 ## #110 — Search Sessions shows results in the documented order ✅
 
 Branch: `fix/110-search-order`. Decisions (user, recorded in #110): icon-only row labels; acceptance by unit test only
@@ -4081,7 +4096,7 @@ to the subagents it started. Out of scope: the notification line (#113) and the 
   full command (up to 2000 characters) as the tooltip. A walkthrough with more than 8 rows starts collapsed.
   Subagents alone don't make a turn "did work", since their own chats have their walkthroughs.
 - **Found**: v1 client terminals never pass their command to the store (`TerminalState.command` stays empty), so
-  their cards show the terminal ID and the walkthrough falls back to the tool title → #115.
+  their cards show the terminal ID and the walkthrough falls back to the tool title → #115 (fixed).
 - **Tests**: unit `test/unit/turnSummary.test.ts` (turn range, command text and outcome, builder, v1 / v2 / subagent
   / replay store flows, steer, cost and context formatting, chat item, file resolution, message validation); the
   chat view-model test and the v1 golden store dump now include the walkthrough. Integration

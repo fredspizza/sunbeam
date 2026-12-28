@@ -190,6 +190,8 @@ suite('TerminalManager', function () {
     if (process.platform === 'win32') this.skip();
     const cwd = await fs.realpath(os.tmpdir());
     const outputs: string[] = [];
+    const creates: unknown[] = [];
+    const sub = tm.onCreate((e) => creates.push(e));
     tm.onOutput((e) => outputs.push(e.chunk));
     const { terminalId } = tm.create(
       {
@@ -200,6 +202,21 @@ suite('TerminalManager', function () {
       },
       cwd,
     );
+    sub.dispose();
+    assert.deepEqual(
+      creates,
+      [
+        {
+          sessionId: 's',
+          terminalId,
+          command: '/bin/sh',
+          args: ['-c', 'echo "$FOO $(pwd)"; echo err >&2; exit 3'],
+          cwd,
+        },
+      ],
+      'the create event carries command, args and the effective cwd, never env (#115)',
+    );
+    assert.equal(outputs.length, 0, 'the create event comes before any output');
     const exit = await tm.waitForExit('s', terminalId);
     assert.equal(exit.exitCode, 3);
     const out = tm.output('s', terminalId);

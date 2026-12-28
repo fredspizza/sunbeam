@@ -23,6 +23,7 @@ import { type InternalEvent } from '../../src/model/events';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
+import { commandText } from '../../src/model/turnSummary';
 import {
   emptySessionData,
   type SessionLive,
@@ -30,6 +31,7 @@ import {
   type SubagentNode,
 } from '../../src/model/types';
 import { Limiter } from '../../src/util/limiter';
+import { commandLine } from '../../src/util/shellQuote';
 import { importItems } from '../../src/views/newSessionPresentation';
 import { issueLabel, sessionContextValue, statusOf } from '../../src/views/sessionPresentation';
 import {
@@ -324,6 +326,43 @@ suite('phase 8: pure parts', () => {
     assert.ok(t);
     assert.equal(t.output, '456789ABCD');
     assert.equal(t.truncated, true);
+  });
+
+  test('a v1 client terminal shows its command line in the card and the walkthrough (#115)', () => {
+    const store = newStore();
+    const s = store.addSession(record('s'), { connected: true });
+    store.apply('s', [
+      {
+        type: 'ToolCallUpsert',
+        toolCallId: 't',
+        replace: true,
+        patch: {
+          title: 'Run node',
+          kind: 'execute',
+          status: 'in_progress',
+          content: [{ type: 'terminal', terminalId: 'term-1' }],
+        },
+      },
+    ]);
+    store.terminalCreated('s', 'term-1', commandLine('node', ['-e', "console.log('hi')"]), '/w');
+    store.terminalCreated('missing', 'term-1', 'ignored', '/w');
+    const t = store.get('s')?.terminals.get('term-1');
+    assert.ok(t);
+    assert.equal(t.command, `node -e 'console.log('\\''hi'\\'')'`);
+    assert.equal(t.cwd, '/w');
+    const tool = chatItems(ctx(store), s).find((i) => i.kind === 'tool');
+    const block = tool?.kind === 'tool' ? tool.blocks[0] : undefined;
+    assert.ok(block?.type === 'terminal');
+    assert.equal(
+      block.command,
+      t.command,
+      'the card header shows the command, not the terminal ID',
+    );
+    const node = store.get('s');
+    assert.ok(node);
+    const call = node.toolCalls.get('t');
+    assert.ok(call);
+    assert.equal(commandText(call, node.terminals), t.command, 'the walkthrough lists the command');
   });
 
   test('status, context value, banner and composer for each connection issue', () => {

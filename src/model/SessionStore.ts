@@ -909,6 +909,16 @@ export class SessionStore {
     }
   }
 
+  /** A client terminal (v1 `terminal/create`) started: its command line and cwd, for its card header (#115). */
+  terminalCreated(sessionId: string, terminalId: string, command: string, cwd: string): void {
+    const node = this.nodes.get(sessionId);
+    if (!node) return;
+    const t = this.terminal(node, terminalId);
+    t.command = command;
+    t.cwd = cwd;
+    this.changed(sessionId, 'transcript');
+  }
+
   /** Output of a client terminal (v1 `terminal/create`), streamed into the chat. */
   terminalOutput(sessionId: string, terminalId: string, chunk: string): void {
     const node = this.nodes.get(sessionId);

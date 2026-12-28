@@ -17,6 +17,7 @@ import { Emitter, type Disposable } from '../util/emitter';
 import { Limiter } from '../util/limiter';
 import { type InternalEvent } from './events';
 import { errorMessage, type Logger } from '../util/logger';
+import { commandLine } from '../util/shellQuote';
 import { createAdapter, type ProtocolAdapter } from './adapters/adapters';
 import {
   agentRefusesNewConversation,
@@ -886,7 +887,11 @@ export class SessionService {
       connection.onDidWriteFile((e) => {
         store.recordFileWrite(e.sessionId, e.path);
       }),
-      // v1 client terminals (`terminal/create`): stream their output into the chat.
+      // v1 client terminals (`terminal/create`): show their command and stream their output into the chat.
+      connection.onTerminalCreate((e) => {
+        if (store.rootOf(e.sessionId)?.id === id)
+          store.terminalCreated(e.sessionId, e.terminalId, commandLine(e.command, e.args), e.cwd);
+      }),
       connection.onTerminalOutput((e) => {
         if (store.rootOf(e.sessionId)?.id === id)
           store.terminalOutput(e.sessionId, e.terminalId, e.chunk);
