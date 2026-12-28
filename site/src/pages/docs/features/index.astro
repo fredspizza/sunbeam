@@ -63,8 +63,7 @@ import chatDark from '../../../assets/chat-dark.png';
   <p>
     <strong>Review</strong> asks the agent to review the uncommitted changes, the branch against its
     base, one commit or a file, and shows the findings as cards with file links and a fix button on
-    each. Tick several and
-    <strong>Fix Selected</strong>, or <strong>Fix All</strong> in one prompt.
+    each. Tick several and <strong>Fix Selected</strong>, or <strong>Fix All</strong> in one prompt.
   </p>
   <ThemedScreenshot
     light={chatLight}
@@ -78,15 +77,14 @@ import chatDark from '../../../assets/chat-dark.png';
   <p>
     Type <code>//</code> at the start of the prompt box to pick a saved prompt; Enter sends it, Tab
     puts it in the box. Prompts can differ per agent (Claude, Codex, Antigravity …) and use
-    variables such as <code>{'{{branch}}'}</code>,<code>{'{{commit}}'}</code> and{' '}
+    variables such as <code>{'{{branch}}'}</code>, <code>{'{{commit}}'}</code> and{' '}
     <code>{'{{file}}'}</code>.
   </p>
   <p>
     Sunbeam ships review prompts (used by the Review actions) and prompts for common slash commands
     (<code>/debug</code>, <code>/grill-me</code>, <code>/security-review</code> …) that you can
-    edit. A<code>/command</code> the agent does not offer sends the prompt of the same name instead
-    (setting
-    <code>sunbeam.prompts.slashCommandFallback</code>). Manage them in the{' '}
+    edit. A <code>/command</code> the agent does not offer sends the prompt of the same name instead
+    (setting <code>sunbeam.prompts.slashCommandFallback</code>). Manage them in the{' '}
     <strong>Prompt Library</strong> view; your prompts sync with Settings Sync, and a repository can
     share its own in <code>.sunbeam/prompts/</code>.
   </p>
@@ -95,17 +93,15 @@ import chatDark from '../../../assets/chat-dark.png';
   <p>
     <strong>Fix with Sunbeam</strong> on errors and warnings (the lightbulb),{' '}
     <strong>Add to Chat</strong> on changed files in Source Control (their diff),{' '}
-    <strong>Resolve Merge Conflicts with Sunbeam</strong> and
-    <strong>Fix Test with Sunbeam</strong> attach the context to a session's chat and draft the
-    prompt; you press Send.
+    <strong>Resolve Merge Conflicts with Sunbeam</strong> and <strong>Fix Test with Sunbeam</strong>{' '}
+    attach the context to a session's chat and draft the prompt; you press Send.
   </p>
 
   <h2>New Session</h2>
   <p>
     A form with every option on one page: harness, start options, folder, optionally a{' '}
-    <strong>new git worktree</strong>
-    on its own branch, a title (default: the folder name; the agent never changes it) and a first
-    prompt.
+    <strong>new git worktree</strong> on its own branch, a title (default: the folder name; the
+    agent never changes it) and a first prompt.
   </p>
   <p>
     <strong>New Session from This One…</strong> on a closed session opens the form prefilled and

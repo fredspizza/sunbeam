@@ -109,8 +109,7 @@ const customHarness = `"sunbeam.harnesses": [
   </ul>
   <p>
     Changes go to <code>sunbeam.harnesses</code> in your user settings. An added registry agent is
-    an entry like
-    <code>{'{ "id": "opencode", "registryId": "opencode" }'}</code>.
+    an entry like <code>{'{ "id": "opencode", "registryId": "opencode" }'}</code>.
   </p>
 
   <h2>Custom and local-model harnesses</h2>
@@ -120,11 +119,11 @@ const customHarness = `"sunbeam.harnesses": [
   <CodeBlock code={customHarness} language="jsonc" filename="settings.json" />
   <p>
     Commands run without a shell. <code>args</code> and <code>env</code> support{' '}
-    <code>{'${env:NAME}'}</code>,<code>{'${userHome}'}</code>, <code>{'${workspaceFolder}'}</code>{' '}
+    <code>{'${env:NAME}'}</code>, <code>{'${userHome}'}</code>, <code>{'${workspaceFolder}'}</code>{' '}
     and <code>{'${cwd}'}</code>.
   </p>
   <p>
-    To set what a harness's new sessions start with, see
+    To set what a harness's new sessions start with, see{' '}
     <TextLink href={url('docs/presets/')}>Presets and start options</TextLink>.
   </p>
 </DocsLayout>
