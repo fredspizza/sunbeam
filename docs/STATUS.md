@@ -895,7 +895,12 @@ Branch: `fix/337-notices-nested-versions`.
   each shipped input to its innermost package folder and lockfile entry and returns one entry per `name@version`. The
   notices have one section per entry (84, as many as the SBOM), sorted by name, then version, with the licence text
   from that copy's folder. A nested copy adds an `Installed at:` line naming its folder. When one version is
-  installed in several folders, the first in sort order is read.
+  installed in several folders, the least nested folder is read (then the first in sort order), so a top-level copy
+  wins.
+- **Review** (three findings, all fixed): `shippedPackages` throws when a shipped folder's installed `package.json`
+  version differs from the lockfile (a stale `node_modules` would otherwise pass `package:check` under the lockfile's
+  version; checked by bumping the nested katex's installed version), when a lockfile entry has no version, and sorts
+  folders by nesting depth before path so a nested copy never wins over a top-level one of the same version.
 - **Finding**: the license differs, not just the version: the nested `d3-array` 2.12.1, `d3-path` 1.0.9 and
   `d3-shape` 1.3.7 (under `d3-sankey`) are BSD-3-Clause, the top-level ones ISC. Before this fix the
   notices showed only the ISC text.

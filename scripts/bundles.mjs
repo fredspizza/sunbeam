@@ -179,8 +179,10 @@ export async function shippedInputs(root) {
 /**
  * Every shipped package version, keyed by `name@version`. Each input resolves to its innermost package folder and that
  * folder's package-lock.json entry, so a nested copy (node_modules/mermaid/node_modules/katex) counts as its own
- * package with its own version (#337). When one version is installed in several folders, `dir` is the first in sort
- * order.
+ * package with its own version (#337). When one version is installed in several folders, `dir` is the least nested one
+ * (then the first in sort order), so a top-level copy wins. Throws when a folder has no lockfile version, or when the
+ * installed package.json disagrees with the lockfile (a stale node_modules: the bundle would ship other code than the
+ * version listed).
  * @param {string} root
  * @returns {Promise<Map<string, { name: string, version: string, dir: string }>>}
  */
@@ -193,11 +195,24 @@ export async function shippedPackages(root) {
     if (match) dirs.add(match[0].slice(match[0].indexOf('node_modules/')));
   }
   const packages = new Map();
-  for (const dir of [...dirs].sort()) {
+  /** @param {string} dir */
+  const depth = (dir) => dir.split('node_modules/').length;
+  const sorted = [...dirs].sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : a > b ? 1 : 0));
+  for (const dir of sorted) {
     const entry = lock.packages[dir];
     if (entry === undefined) throw new Error(`${dir}: not in package-lock.json`);
+    const { version } = entry;
+    if (typeof version !== 'string' || !version) {
+      throw new Error(`${dir}: no version in package-lock.json`);
+    }
     const name = entry.name ?? dir.slice(dir.lastIndexOf('node_modules/') + 'node_modules/'.length);
-    const version = String(entry.version);
+    /** @type {{ version?: unknown }} */
+    const installed = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
+    if (installed.version !== version) {
+      throw new Error(
+        `${dir}: installed version ${String(installed.version)} does not match package-lock.json (${version}); run \`npm ci\`.`,
+      );
+    }
     const id = `${name}@${version}`;
     if (!packages.has(id)) packages.set(id, { name, version, dir });
   }
