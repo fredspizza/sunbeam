@@ -211,6 +211,18 @@ suite('Chat view, turn walkthrough (integration, #73)', function () {
       'second prompt shown',
     );
     await waitFor(() => api.store.get(sessionId)?.state === 'idle', 10_000, 'turn ended');
+    // The store goes idle before the webview renders the turn's last item, its reply: wait for it, or the next
+    // test's snapshot of the item ids misses it under a slow run (#353).
+    await waitFor(
+      () => {
+        const list = items();
+        return list
+          .slice(list.findLastIndex((i) => i.kind === 'user') + 1)
+          .some((i) => i.kind === 'agent');
+      },
+      10_000,
+      'second reply shown',
+    );
     assert.ok(walkthroughs().length > 0);
     assert.ok(
       walkthroughs().every((w) => w.hidden === true),

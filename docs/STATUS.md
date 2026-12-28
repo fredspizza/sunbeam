@@ -884,6 +884,23 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
+
+Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
+
+- The plan toggle test snapshots the chat's item ids and expects the same list after hiding the plans (no
+  placeholder). The test before it sends a second prompt and waited only for the second user item and the store's
+  `idle` state. A logged run showed the second turn renders a user item followed by an agent reply, and nothing more
+  (no second walkthrough or plan card 1.5 s later). The store goes idle before the webview renders that reply. The
+  failing run logged only the extra item's id (`i178`), not its kind, so the late reply is the likely cause, inferred
+  from the logged run but not confirmed from a failure.
+- The previous test now also waits for an agent item after the last user item (the turn's last item) before it
+  continues. The no-placeholder assertion is unchanged, so it still catches a real placeholder item.
+- The suite passes on its own, both plain and under c8. The full `npm run coverage` passed (1022 unit and 279
+  integration tests; lines 90.73 %, branches 86.65 %). An earlier run had every test passing but recorded no webview
+  coverage (lines 74.95 %), likely because the Mac went to sleep and dropped the collector's DevTools connection →
+  #363.
+
 ## #355 — Two flaky integration tests under coverage; a resting pointer no longer selects a completion row ✅
 
 Branch: `fix/355-flaky-preset-prompt-tests`. Decision (user, recorded in #355): fix the product as well as the test.
