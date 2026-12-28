@@ -4,10 +4,10 @@
   "src": ["src"],
   "all": true,
   "include": ["**/src/**/*.ts"],
-  "exclude": ["**/*.d.ts", "**/src/chat/webview/**", "**/src/views/newSession/webview/**"],
+  "exclude": ["**/*.d.ts"],
   "exclude-after-remap": true,
   "reporter": ["text-summary", "html", "json-summary"],
-  "lines": 92,
+  "lines": 90,
   "branches": 86,
   "functions": 0,
   "statements": 0

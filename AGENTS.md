@@ -105,8 +105,9 @@ Where reality differs from the spec, follow reality and document it.
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) |
   `npm run check:full` (`check` + vulnerability scan + tests with coverage + packaging gate). Tools and configs:
   `docs/STATUS.md` → Tooling.
-- `npm run coverage`: build, then the unit and integration tests under c8; fails below the line and branch floor in
-  `.c8rc.json` (report in `coverage/index.html`).
+- `npm run coverage`: build, then the unit and integration tests under c8 (webview coverage comes over a loopback
+  DevTools port, `scripts/webviewCoverage.mjs`); fails below the line and branch floor in `.c8rc.json` (report in
+  `coverage/index.html`).
 - `npm run release`: full-history secret scan, `check:full`, VSIX and CycloneDX SBOM. Needs
   `brew install osv-scanner gitleaks`.
 - F5 launches the Extension Development Host.
