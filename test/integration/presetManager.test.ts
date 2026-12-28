@@ -537,8 +537,20 @@ suite('Manage Presets (integration, #237)', function () {
       10_000,
       'deleted',
     );
+    // The designations are written after the preset (#355): the panel already hides the stale review entry then.
+    await waitFor(
+      () =>
+        config().get('defaultPreset') === null &&
+        JSON.stringify(config().get('reviewPresets')) ===
+          JSON.stringify([{ harness: 'mock-other' }]),
+      10_000,
+      'designations cleared in the settings',
+    );
     const r = await until(
-      (x) => !row(x, 'mock-presets/sonnet-fast') && x.reviewLabels.length === 1,
+      (x) =>
+        !row(x, 'mock-presets/sonnet-fast') &&
+        x.reviewLabels.length === 1 &&
+        x.defaultLabel.startsWith('None'),
       'row gone, designations cleared',
     );
     assert.equal(r.editing, '', 'its editor closed');

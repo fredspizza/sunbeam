@@ -84,6 +84,12 @@ suite('Chat slash-command completion (integration)', function () {
     api.chat.testKey(sessionId, 'ArrowDown');
     await waitFor(() => popup()?.selected === 1, 5000, 'ArrowDown');
     assert.match(popup()!.details, /Review a pull request/);
+    // A pointer resting where a row appears does not select it (#355); moving it does.
+    api.chat.testHover(sessionId, '#suggest-2', true);
+    api.chat.testKey(sessionId, 'ArrowDown');
+    await waitFor(() => popup()?.selected === 2, 5000, 'ArrowDown after a resting pointer');
+    api.chat.testKey(sessionId, 'ArrowUp');
+    await waitFor(() => popup()?.selected === 1, 5000, 'back up');
     api.chat.testHover(sessionId, '#suggest-2');
     await waitFor(() => popup()?.selected === 2, 5000, 'hover');
     assert.match(popup()!.details, /Show a preview/);
