@@ -899,6 +899,11 @@ Branch: `fix/355-flaky-preset-prompt-tests`. Decision (user, recorded in #355): 
   Chromium sends for a pointer that rests while the list appears under it have no movement, so they no longer select.
   `testHover` takes `still` to send those events. The completion test checks that a resting pointer doesn't change the
   selection, and the Prompt Library test checks that the first row is selected.
+- **Review** (two findings, both fixed): the resting-pointer check hovered the row below the selection, so the old
+  behavior's in-between state could satisfy it; it now rests on row 0 while row 1 is selected, so the old behavior never
+  reaches the awaited row. A move within the row the pointer last selected (`lastHoverRow`, reset when the list is
+  rebuilt) no longer takes the selection back from the arrow keys, as `mouseenter` did before. Both checks fail with
+  their behavior removed (checked by hand).
 
 ## #337 — Third-party notices list every shipped version of a package ✅
 
