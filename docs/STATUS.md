@@ -926,6 +926,137 @@ not an error.
 - Stopping a run mid-way leaves Stryker's test workers and the sandbox's mock agents running; kill them by path and
   remove `.stryker-tmp/` and `reports/`.
 
+## #352 — A v2 agent that reuses terminal IDs no longer takes over old cards ✅
+
+Branch: `fix/352-v2-terminal-id-reuse`. Decisions (user, recorded in #352): a terminal ID that the new connection
+reports is always a new terminal, even when an earlier card with that ID has no exit status. This replaces #351's
+"a live update revives a card". The fix covers the places #351 marks terminals stale: cache, `keep` reconnect, and
+the end of a replay (including a subagent's own `replay_complete`).
+
+- **Cause**: v2 agents pick terminal IDs and the store keyed `node.terminals` by that ID alone. A new agent process
+  that numbers its terminals from `term-1` again updated the entry of an old card, which then showed the new command
+  and output.
+- **Fix**: `markStaleTerminals` became the `SessionStore.markEarlierTerminals` method, called from the same places.
+  As well as marking terminals without an exit status stale, it moves every terminal not yet moved to a key of its
+  own, `<id> (earlier)` (`(earlier 2)` and so on when taken). It also rewrites the `terminalId` of the tool-call
+  content that shows it, and drops its output decoder. `TerminalState.earlier` marks a moved entry, so it's never
+  moved twice. The transcript cache keeps the flag, and older caches move their entries on `hydrate`. Since an ID
+  the current connection reports can no longer reach an earlier entry, `terminal()` lost the #351 revive branch.
+- **Not verified**: whether any real v2 agent reuses terminal IDs across processes. The fix doesn't depend on it.
+  v1 client terminals have unique IDs since #115. Moving them aside is harmless: as #351 found, a v1 terminal
+  killed at a reconnect never reports its exit to the store.
+- **Tests**: unit `phase8.test.ts`. The #351 tests now find cards by tool call, and "a live update revives a card"
+  is gone. New cases reuse an ID after a `keep` reconnect (finished and stale cards keep their state; a new tool
+  call before its first update still spins), after a second reconnect (`(earlier 2)`, nothing moved twice), after a
+  cache round trip with a window reload, and after a replay. Integration `phase8.test.ts`: the new mock scenario
+  `terminal-reuse-v2.json` replays `term-1` (`make`, exit 2) on resume. After a window reload, a live prompt reuses
+  `term-1` (`npm test`, exit 0), and both cards keep their own command, output and exit status.
+- **Gate**: `check:full` failed one unrelated test, Prompt Library "`//` lists the library" (#131). It passed when
+  rerun on its own → #355 (flaky). All unit tests and every other integration test passed.
+- **Review round** (all fixed):
+  - P2: a patch replaces a tool call's content, so an agent that sent an earlier tool call's content again (e.g. a
+    resumed agent reporting the interrupted call as failed) linked the old card back to `term-1`. With no such
+    terminal yet, the card spun forever, the #351 symptom. `ToolCallUpsert` and `ToolCallContentChunk` now relink
+    the terminal content of an existing tool call: an ID that one of its terminals was moved from points to the
+    moved key again. New tool calls keep the IDs as sent. Trade-off: an agent that reruns an interrupted call under
+    the same tool call ID with a new terminal of the same ID would have its output go to a terminal no card shows.
+  - P3: a subagent's own `replay_complete` moved its terminals even outside a replay, so a live child's running
+    terminal would go stale. Its marker now only counts while the tree replays, or after a reconnect with replay
+    until the root's first live turn (`childReplayOpen`). Later markers are logged and ignored.
+  - P3: a moved terminal without a command showed its key (`term-1 (earlier)`) in the card header.
+    `TerminalState.label` keeps the ID it was reported with. It's cached, and `terminalBlock` shows it, so the
+    webview's collapse key no longer changes at a reconnect either.
+  - Tests (unit `phase8.test.ts`): content sent again (merged, replaced, and as a chunk) keeps the moved terminal,
+    and a new tool call still gets the new one. A child marker after the first live turn leaves its running
+    terminal alone. Cards show the reported ID, including a v1 replay stub and after the cache round trip.
+
+## #351 — Terminals of an earlier agent process no longer spin forever ✅
+
+Branch: `fix/351-stale-terminal-spinner`. Decisions (user, recorded in #351): a stale card shows the existing
+`no exit status (disconnected)`; stale covers kept, cached and replayed terminals; a live update revives a card.
+
+- **Cause**: `terminalBlock` showed a spinner for every terminal without an exit status while the session was
+  connected. After a reconnect, a card from the earlier agent process (kept in `keep` mode, restored from the cache,
+  or replayed without an exit status) therefore spun forever.
+- **Fix**: `TerminalState.stale`. `SessionStore` sets it on every terminal without an exit status in three places:
+  `beginReconnect` in `keep` mode, `hydrate`, and `endReplay` (for the session and its subagents). The
+  `terminal()` accessor clears it when the current connection updates that terminal, but not during a replay.
+  `terminalBlock` treats a stale terminal like one seen while disconnected. The flag isn't cached: `hydrate` sets
+  it again.
+- **Live v1 terminals**: `AcpConnection.handleExit` kills them (`releaseAll`), then fires `onDisconnected` straight
+  away. `SessionService` handles that by calling `detach(id)`, which removes the `onTerminalExit` listener before the
+  killed child's `close` arrives. So their exit (`killed (SIGTERM)`) is never stored, and `dispose()` loses it the same
+  way. The stale flag from the `keep` reconnect is the normal path for these cards: they show
+  `no exit status (disconnected)`.
+- **Tests**: unit `phase8.test.ts`. It covers a `keep` reconnect (no spinner, a finished card keeps its status, a
+  live update revives a card), a restore from the cache, and a replay (not stale while replaying, stale after, a live
+  exit status still shows). No integration test: none of the mock agent's resume paths leaves a terminal without an
+  exit status, and the cache path needs a window reload.
+- **Review round** (committee: Claude and Antigravity reviewers; Codex hit its usage limit; all fixed):
+  - P1: `markStaleTerminals` marked only existing entries, and a card with no `TerminalState` counts as live. So a v1
+    `session/load` replay (it brings back only tool calls) and a cache written before #115 (no `terminals`) still
+    spun forever. `markStaleTerminals` now also goes through the node's tool calls and adds a stale entry for every
+    terminal they show without one. A live tool call before its first `terminal_update` stays live: marking only
+    runs at a reconnect, a restore or the end of a replay.
+  - P2: a v2 subagent's own `replay_complete` was ignored, so a subagent that replayed after its root's marker kept
+    live terminals. Its marker now marks its terminals stale. Whether agents send it in that order isn't confirmed.
+  - P3: the note on live v1 terminals above said their exit normally reaches the store; it doesn't (corrected).
+  - Tests (unit `phase8.test.ts`): v1 replay without terminal state, cache without terminals, a live tool call before
+    its first terminal update (still a spinner), a subagent replay that ends after its root. The first, second and
+    fourth failed on the previous code.
+- **Gate**: `check:full` hit one unrelated flaky failure, in the #122 plan toggle test of `chatWalkthrough.test.ts`: an
+  extra item arrived after the test's snapshot. The suite passed in isolation twice afterwards → #353. After the
+  review fixes, `check:full` failed two other unrelated tests, Manage Presets "delete clears designations" (#237) and
+  Prompt Library "`//` lists the library" (#131). Both passed when rerun on their own → #355. All unit tests and every
+  other integration test passed.
+
+## #115 — v1 client terminals show their command, not their terminal ID ✅
+
+Branch: `fix/115-v1-terminal-command`. Decisions (user, recorded in #115): `command` plus POSIX shell-quoted `args`,
+quoted like Codex argv commands; no header change for long commands (the full line, as for v2 terminals).
+
+- **Fix**: `TerminalManager` fires `onCreate` (session, terminal ID, command, args, effective cwd; never env) before any
+  output. `AcpConnection.onTerminalCreate` passes it on. `SessionService` formats the line with `commandLine`
+  (`src/util/shellQuote.ts`, which now also holds `quoteArg` from `shellCommand.ts`), and the new
+  `SessionStore.terminalCreated` stores it with the cwd. The terminal card header and the #73 walkthrough
+  (`commandText`) read `TerminalState.command` already, so neither changed.
+- **Tests**: unit `clientHandlers.test.ts` (the create event, without env, before output), `phase8.test.ts` (store
+  update, card block, walkthrough command text), `shellCommand.test.ts` (`commandLine`); integration `chat.test.ts`
+  checks the terminal header, and `chatWalkthrough.test.ts` now expects `node -e 'process.exit(2)'`, not
+  `Run node`.
+- **Review round** (committee: Claude, Antigravity and Codex reviewers; all fixed):
+  - P1: IDs restarted at `term-1` on every connection, and a v1 resume in `keep` mode keeps the old cards. A new
+    terminal therefore took over an old card's entry, showing its command on the old card and mixing output into
+    it. The output mixing predates #115. Each `TerminalManager` now has a random prefix (`term-<8 hex>-<n>`).
+  - P2: with args the command is one executable (`spawn`, no shell), so `commandLine` now quotes it like the args. A
+    bare command line still stays as given.
+  - P2 (already true before #115, and for v2 terminals too): the transcript cache dropped `terminals`, so restored
+    cards showed the terminal ID. `cacheSnapshot` now keeps the headers (command, cwd, exit status, no output) of
+    the terminals that cached tool calls show; `TranscriptCache.load` validates them and `hydrate` restores them.
+    The new optional `terminals` field keeps the file at version 2, and older files load without it. Restored
+    cards stay without output, as before (decision: the output can be large and may hold secrets).
+  - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
+    round trip, hydrate and malformed entries (`phase8.test.ts`).
+- **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
+  spinner forever after a `keep` reconnect → #351 (fixed); a v2 agent that reuses terminal IDs after a resume takes
+  over old cards → #352 (fixed).
+
+## #110 — Search Sessions shows results in the documented order ✅
+
+Branch: `fix/110-search-order`. Decisions (user, recorded in #110): icon-only row labels; acceptance by unit test only
+(an extension cannot read the order VS Code draws).
+
+- **Cause**: with a typed query, VS Code sorts QuickPick rows by label match (`compareEntries` in VS Code's
+  `quickInputList.ts`): rows whose label matches come first, ranked by score. Rows
+  without a label match compare equal and keep the order given. `QuickPick.sortByLabel`, which turns the sort off, is
+  still a proposed API (`vscode.proposed.quickPickSortByLabel.d.ts`, checked 2026-12-28), so it can't be used.
+- **Fix** (`searchPickItems`, `src/views/sessionSearch.ts`): the label is the kind's icon only, which never matches.
+  The snippet moves to the description, and `session › subagent · <kind> · <harness> · archived` to the detail.
+  VS Code still highlights the match in the description and detail (`matchOnDescription` / `matchOnDetail`).
+- **Overview §6.1** now describes the order and the row layout.
+- **Tests**: unit `test/unit/sessionSearch.test.ts` checks the new layout, that every label is icon-only and that the
+  rows keep `searchSessions` order; integration `test/integration/sessionSearch.test.ts` expectations updated.
+
 ## #334 — Website quality gate ✅
 
 Branch: `chore/334-site-check`, part of #329. Decisions (user, recorded in #334): `npm run check` in `site/` checks
@@ -4108,7 +4239,7 @@ to the subagents it started. Out of scope: the notification line (#113) and the 
   full command (up to 2000 characters) as the tooltip. A walkthrough with more than 8 rows starts collapsed.
   Subagents alone don't make a turn "did work", since their own chats have their walkthroughs.
 - **Found**: v1 client terminals never pass their command to the store (`TerminalState.command` stays empty), so
-  their cards show the terminal ID and the walkthrough falls back to the tool title → #115.
+  their cards show the terminal ID and the walkthrough falls back to the tool title → #115 (fixed).
 - **Tests**: unit `test/unit/turnSummary.test.ts` (turn range, command text and outcome, builder, v1 / v2 / subagent
   / replay store flows, steer, cost and context formatting, chat item, file resolution, message validation); the
   chat view-model test and the v1 golden store dump now include the walkthrough. Integration
@@ -4196,8 +4327,9 @@ skipped, since the chat cannot show them.
   icon, so a shell `$(date)` in a tool title showed as a glyph. `escapeIcons` puts a backslash before icon-shaped
   `$(…)` in snippets, titles, harness names and the echoed query (VS Code's `iconNameExpression` /
   `iconModifierExpression`, checked in the 1.106 and 1.150 builds); `$(npm bin)` is not icon-shaped and stays as is.
-- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon and a
-  one-line snippet around the match, `session › subagent · <kind>` beside it, harness and `archived` below. Items are
+- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon as
+  label, a one-line snippet around the match beside it, `session › subagent · <kind> · <harness>` and `archived`
+  below (layout changed by #110; it was snippet as label, `session › subagent · <kind>` beside it). Items are
   `alwaysShow`, so our matching (all words, anywhere), not VS Code's fuzzy label filter, decides what is listed.
 - **Opening at the match**: `ChatPanels.open(id, { scrollToItem })` with a `TranscriptTarget` (`targetOf` / `findTarget`
   in `transcriptSearch.ts`). The chat finds the entry by object, else by `messageId` / `toolCallId` / `compactionId`,
@@ -4227,7 +4359,7 @@ skipped, since the chat cannot show them.
   these tests flaky. The chat's test report
   gained `scroll.highlighted`.
 
-Open: VS Code re-sorts the QuickPick rows by label match, so the documented order is not what users see (#110).
+VS Code re-sorted the QuickPick rows by label match, so the documented order was not what users saw: fixed by #110.
 
 `npm run check:full` passed: 347 unit tests, 120 integration tests, the packaging gate and the VSIX smoke test. An
 earlier run failed the #107 git merge-base test ("an empty list after push"), which is intermittent (it passed alone

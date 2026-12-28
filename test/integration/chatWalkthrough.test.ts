@@ -83,7 +83,8 @@ suite('Chat view, turn walkthrough (integration, #73)', function () {
       /Walkthrough · 1 file changed · 1 command \(1 failed\) · 1 step done · \+\$0\.12/,
     );
     assert.match(card.text, /Files changed\s*walk\.txt M/);
-    assert.match(card.text, /Commands\s*Run node exit 2/);
+    // A v1 client terminal: its command line, not the tool title (#115).
+    assert.match(card.text, /Commands\s*node -e 'process\.exit\(2\)' exit 2/);
     assert.match(card.text, /Steps completed\s*Edit walk\.txt/);
     assert.doesNotMatch(card.text, /Run the checks/, 'only steps completed in this turn');
     assert.match(card.text, /Cost \+\$0\.12 · Context 54k \/ 200k \(\+14k\)/);

@@ -378,16 +378,19 @@ function terminalBlock(
   connected: boolean,
 ): ToolBlock {
   const noExit = t?.exitStatus === undefined;
+  // A stale terminal (an earlier agent process, #351) reads like one seen while disconnected.
+  const live = connected && !t?.stale;
   return {
     type: 'terminal',
-    terminalId,
+    // A terminal moved aside keeps the ID it was reported with (#352 review): its header and collapse key.
+    terminalId: t?.label ?? terminalId,
     command: t?.command,
     output: t?.output ?? '',
-    running: noExit && connected,
+    running: noExit && live,
     exitCode: t?.exitStatus?.exitCode,
     signal: t?.exitStatus?.signal,
     ...(t?.truncated ? { truncated: true } : {}),
-    ...(noExit && !connected ? { detached: true } : {}),
+    ...(noExit && !live ? { detached: true } : {}),
   };
 }
 

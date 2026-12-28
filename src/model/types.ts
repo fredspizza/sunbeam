@@ -441,6 +441,18 @@ export interface TerminalState {
   /** Set once the command exited. */
   exitStatus?: TerminalExitStatus | undefined;
   canCancel?: boolean | undefined;
+  /**
+   * From an earlier agent process and without an exit status (#351): kept by a reconnect without replay, restored
+   * from the transcript cache or replayed. It will never finish, so its card shows no spinner.
+   */
+  stale?: boolean | undefined;
+  /**
+   * From an earlier agent process (#352), moved aside to its own key (`<id> (earlier)`) with the tool-call content
+   * that shows it, so a v2 agent that reuses the ID starts a new terminal instead of taking over the old card.
+   */
+  earlier?: boolean | undefined;
+  /** The ID the terminal was reported with, once moved aside (#352): its card shows this, not the key. */
+  label?: string | undefined;
 }
 
 export type MessageRole = 'user' | 'agent' | 'thought';
@@ -773,4 +785,9 @@ export interface CachedHistory {
   toolCalls: ToolCall[];
   plans: Plan[];
   interactions: Interaction[];
+  /**
+   * The terminals the cached tool calls show, for their card headers (#115 review): command, cwd and exit status.
+   * Their output is not cached. Absent in files written before.
+   */
+  terminals?: TerminalState[] | undefined;
 }
