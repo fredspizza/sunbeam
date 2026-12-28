@@ -890,12 +890,14 @@ Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
 
 - The plan toggle test snapshots the chat's item ids and expects the same list after hiding the plans (no
   placeholder). The test before it sends a second prompt and waited only for the second user item and the store's
-  `idle` state. A logged run showed the second turn renders a user item followed by an agent reply. The store goes idle
-  before the webview renders that reply. Under the slower coverage run, the reply arrived after the snapshot and
-  showed up as the extra item.
+  `idle` state. A logged run showed the second turn renders a user item followed by an agent reply, and nothing more
+  (no second walkthrough or plan card 1.5 s later). The store goes idle before the webview renders that reply. The
+  failing run logged only the extra item's id (`i178`), not its kind, so the late reply is the likely cause, inferred
+  from the logged run but not confirmed from a failure.
 - The previous test now also waits for an agent item after the last user item (the turn's last item) before it
   continues. The no-placeholder assertion is unchanged, so it still catches a real placeholder item.
-- The suite passes on its own, both plain and under c8.
+- The suite passes on its own, both plain and under c8. The issue's acceptance, reliable passes under the full
+  `npm run coverage`, has not been run yet.
 
 ## #355 — Two flaky integration tests under coverage; a resting pointer no longer selects a completion row ✅
 
