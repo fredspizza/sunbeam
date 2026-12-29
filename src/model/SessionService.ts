@@ -359,6 +359,13 @@ export class SessionService {
           this.drainQueue(c.sessionId);
         if (c.keys.includes('state')) this.noteTurn(c.sessionId);
       }),
+      // #317: an answer goes to the agent at once; save it without waiting for both debounce windows. Not during a
+      // reconnect attempt (#317 review): a failed load cancels its open requests after `endReplay` emptied the
+      // transcript and before `rehydrate` refilled it, which would write an empty cache. A reconnect that succeeds
+      // schedules its own write.
+      store.onDidCloseRequest((id) => {
+        if (!store.isReplaying(id) && !this.attempts.has(id)) this.scheduleCache(id, true);
+      }),
     );
   }
 
@@ -526,13 +533,16 @@ export class SessionService {
     void queues.flush().then(send);
   }
 
-  private scheduleCache(id: string): void {
+  /** `now`: write at once instead of at the end of the debounce window (#317). */
+  private scheduleCache(id: string, now = false): void {
     const { store, transcripts } = this.options;
     const node = store.getSession(id);
     if (!node || !transcripts) return;
     const limit = this.options.cacheItems?.() ?? DEFAULT_TRANSCRIPT_CACHE_ITEMS;
     if (limit <= 0) return;
-    transcripts.schedule(id, () => cacheSnapshot(node, limit));
+    const snapshot = () => cacheSnapshot(node, limit);
+    if (now) void transcripts.writeNow(id, snapshot);
+    else transcripts.schedule(id, snapshot);
   }
 
   /** Reconnects running and waiting for a launch slot. */

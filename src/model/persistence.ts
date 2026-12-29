@@ -213,6 +213,17 @@ export class TranscriptCache {
     this.timers.set(sessionId, t);
   }
 
+  /**
+   * Writes the snapshot now instead of at the end of the debounce window (after a write already running), and
+   * drops the scheduled one: used when a request is answered, so a crash right after keeps the outcome (#317).
+   */
+  writeNow(sessionId: string, snapshot: () => CachedHistory): Promise<void> {
+    const t = this.timers.get(sessionId);
+    if (t) clearTimeout(t);
+    this.latest.set(sessionId, snapshot);
+    return this.track(sessionId);
+  }
+
   /** Drops a scheduled write (e.g. a replay that failed half-way must not overwrite the cache). */
   cancel(sessionId: string): void {
     const t = this.timers.get(sessionId);

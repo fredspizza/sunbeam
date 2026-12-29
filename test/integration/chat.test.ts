@@ -293,7 +293,7 @@ suite('Chat view (integration)', function () {
     );
   });
 
-  test('cached elicitation cards expand: answers, declined and legacy (#95)', async () => {
+  test('cached elicitation cards expand: answers, declined, legacy and unrecorded (#95, #317)', async () => {
     const id = 'cached-elicitation';
     const now = new Date().toISOString();
     api.store.addSession(
@@ -325,7 +325,7 @@ suite('Chat view (integration)', function () {
       ...extra,
     });
     api.store.hydrate(id, {
-      items: ['q1', 'q2', 'q3', 'q4'].map((key) => ({ kind: 'interaction' as const, key })),
+      items: ['q1', 'q2', 'q3', 'q4', 'q5'].map((key) => ({ kind: 'interaction' as const, key })),
       toolCalls: [],
       plans: [],
       interactions: [
@@ -339,16 +339,18 @@ suite('Chat view (integration)', function () {
           outcome: 'Accepted',
           detail: { kind: 'elicitation', mode: 'url', message: 'Sign in', url: 'https://x.test/a' },
         },
+        // #317: still open when the cache was written: its outcome is unknown, not "no answers".
+        card('q5', {}),
       ],
     });
     try {
       api.chat.open(id);
       await waitFor(
-        () => items(id).filter((i) => i.kind === 'elicitation').length === 4,
+        () => items(id).filter((i) => i.kind === 'elicitation').length === 5,
         10_000,
         'cached cards',
       );
-      for (const key of ['q1', 'q2', 'q3', 'q4'])
+      for (const key of ['q1', 'q2', 'q3', 'q4', 'q5'])
         await click(`[data-key="${key}"] .elicitation-qa > summary`, id);
       await waitFor(
         () => items(id).every((i) => i.kind !== 'elicitation' || i.expanded === true),
@@ -360,6 +362,8 @@ suite('Chat view (integration)', function () {
       assert.match(cards[1]?.text ?? '', /Suite\s*—.*No answers \(Declined\)/s);
       assert.match(cards[2]?.text ?? '', /Suite\s*—.*Answers not recorded/s);
       assert.match(cards[3]?.text ?? '', /Sign in.*https:\/\/x\.test\/a/s);
+      assert.match(cards[4]?.text ?? '', /No answer recorded.*Suite\s*—.*Answers not recorded/s);
+      assert.doesNotMatch(cards[4]?.text ?? '', /No answers/);
       // A transcript update re-renders the chat; the cards stay open.
       api.store.apply(id, [
         { type: 'MessageUpsert', role: 'agent', messageId: 'later', text: 'Later message' },
