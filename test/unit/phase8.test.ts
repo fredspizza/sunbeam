@@ -250,13 +250,102 @@ suite('phase 8: pure parts', () => {
     assert.equal(s.modifiedFiles.size, 0, 'cached tool calls add no modified files (#41)');
     assert.ok(s.plans.has('p'), 'cached plans are kept for the chat');
     assert.equal(s.currentPlanId, undefined, 'but are not the current plan (#43)');
-    assert.equal(s.interactions.get('permission-1')?.outcome, 'Not answered');
+    assert.equal(
+      s.interactions.get('permission-1')?.outcome,
+      'No answer recorded',
+      'the cache cannot tell that the user did not answer (#317)',
+    );
     const items = chatItems(ctx(store), s);
     assert.equal(items[0]?.kind, 'divider');
     assert.ok(items.some((i) => i.kind === 'tool'));
     // Hydrating again (already has a transcript) changes nothing.
     store.hydrate('s', { items: [], toolCalls: [], plans: [], interactions: [] });
     assert.equal(s.transcript.length, 6);
+  });
+
+  test('an answered or cancelled request writes the cache at once, not after the debounce (#317)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-317-'));
+    const logger = new MemoryLogger();
+    // Both debounce windows far beyond the test: only the immediate write can produce the file in time.
+    const store = new SessionStore({ logger, debounceMs: 60_000 });
+    const cache = new TranscriptCache(dir, logger, 60_000);
+    const service = new SessionService({
+      store,
+      logger,
+      records: new RecordPersistence(
+        { get: () => undefined, update: () => Promise.resolve() },
+        60_000,
+      ),
+      transcripts: cache,
+      connections: { connect: () => Promise.reject(new Error('not used')) },
+    });
+    const inner = new ScriptedBroker();
+    inner.permissionAnswer = 'wait';
+    const broker = new TrackingBroker(store, inner);
+    broker.setInner(inner);
+    store.addSession(record('s'), { connected: true });
+    const request = {
+      sessionId: 's',
+      title: 'Run tests?',
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' as const }],
+      raw: {},
+    };
+    /** The saved outcomes once the file holds `n` cards; fails long before the 60 s debounce would write. */
+    const saved = async (n: number): Promise<string[]> => {
+      const deadline = Date.now() + 2000;
+      for (;;) {
+        const cards = (await cache.load('s'))?.interactions ?? [];
+        if (cards.length >= n && cards.every((i) => i.outcome)) return cards.map((i) => i.outcome!);
+        if (Date.now() > deadline) throw new Error(`cache not written: ${JSON.stringify(cards)}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+    try {
+      const answered = broker.requestPermission(request, new AbortController().signal);
+      await waitFor(() => inner.permissions.length === 1, 1000, 'the request');
+      assert.equal(
+        await cache.load('s'),
+        undefined,
+        'an open request alone waits for the debounce',
+      );
+      inner.answerWaiting('yes');
+      assert.deepEqual(await answered, { outcome: 'selected', optionId: 'yes' });
+      assert.deepEqual(await saved(1), ['Allow']);
+
+      const abort = new AbortController();
+      const cancelled = broker.requestPermission(request, abort.signal);
+      await waitFor(() => inner.permissions.length === 2, 1000, 'the second request');
+      abort.abort();
+      assert.deepEqual(await cancelled, { outcome: 'cancelled' });
+      assert.deepEqual(await saved(2), ['Allow', 'Cancelled']);
+    } finally {
+      await service.dispose();
+      store.dispose();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a cache written before #317 restores "Not answered" as "No answer recorded" (#317 review)', () => {
+    const store = newStore();
+    store.addSession(record('s'), { connected: false });
+    const card = (key: string, outcome?: string) => ({
+      key,
+      sessionId: 's',
+      createdAt: '',
+      ...(outcome === undefined ? {} : { outcome }),
+      detail: { kind: 'permission' as const, title: 'Run?', options: [] },
+    });
+    store.hydrate('s', {
+      items: ['a', 'b', 'c'].map((key) => ({ kind: 'interaction' as const, key })),
+      toolCalls: [],
+      plans: [],
+      interactions: [card('a', 'Not answered'), card('b'), card('c', 'Allow')],
+    });
+    const s = store.getSession('s')!;
+    assert.deepEqual(
+      ['a', 'b', 'c'].map((k) => s.interactions.get(k)?.outcome),
+      ['No answer recorded', 'No answer recorded', 'Allow'],
+    );
   });
 
   test('requests after a restart leave the cached cards alone (#315)', async () => {
@@ -1003,6 +1092,8 @@ function window(
   ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
   /** Startup commands marked `rerunOnReconnect` (#302: none may run after an abandoned reconnect). */
   rerun: string[] = [],
+  /** #317 review: the transcript cache's debounce; long to see only immediate writes. */
+  cacheDebounceMs = 1,
 ): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -1043,7 +1134,7 @@ function window(
       },
       1,
     ),
-    transcripts: new TranscriptCache(cacheDir, logger, 1),
+    transcripts: new TranscriptCache(cacheDir, logger, cacheDebounceMs),
     connections: {
       ...(ensureHarnessReady ? { ensureHarnessReady } : {}),
       connect: async (harnessId, cwd, forSession, variant, options) => {
@@ -1499,6 +1590,51 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.equal(failed.record.launchVariant, undefined);
     assert.equal(after.store.get(none.id)?.state, 'unknown');
   });
+
+  // #317 review: a load refused while one of its requests is open cancels that request after the abandoned replay
+  // emptied the transcript. Its immediate cache write must not replace the cached history with nothing.
+  for (const retry of [false, true])
+    test(`a load refused with a request open keeps the cached history${retry ? ', also after the registry retry' : ''} (#317)`, async () => {
+      const kv = new Map<string, unknown>();
+      const variants: VariantScenarios = retry
+        ? { refused: { local: 'reconnect-load-refused', registry: 'reconnect-load-refused' } }
+        : {};
+      const harness = retry ? 'refused' : 'reconnect-load-refused';
+      const before = open(kv, undefined, undefined, variants);
+      before.preferred = 'registry';
+      const s = await before.service.startSession(harness, dir);
+      await before.service.prompt(s.id, 'hello');
+      // Recorded before #150: a local refusal is tried once more with the registry binary.
+      if (retry) before.store.updateRecord(s.id, { launchVariant: undefined });
+      await closeWindow(before);
+      const cached = ['user:hello', 'agent:live answer'];
+      const cachedTexts = async () =>
+        ((await new TranscriptCache(cacheDir, new MemoryLogger()).load(s.id))?.items ?? []).flatMap(
+          (t) => (t.kind === 'message' ? [`${t.role}:${t.text}`] : []),
+        );
+      assert.deepEqual(await cachedTexts(), cached);
+
+      // Debounced writes far beyond the test: only an immediate write could change the file.
+      const after = window(kv, cacheDir, 3, undefined, variants, undefined, [], 60_000);
+      rigs.push(after);
+      after.broker.permissionAnswer = 'wait';
+      await after.service.restore();
+      assert.equal(await after.service.reconnect(s.id), 'failed');
+      assert.equal(
+        after.broker.permissions.length,
+        retry ? 2 : 1,
+        'each load asked before it failed',
+      );
+      assert.deepEqual(after.variants, retry ? ['local', 'registry'] : ['-']);
+      // Room for a stray immediate write to land.
+      await new Promise((r) => setTimeout(r, 200));
+      assert.deepEqual(await cachedTexts(), cached, 'the cache file keeps the history');
+      assert.deepEqual(
+        texts(after.store, s.id).filter((t) => !t.startsWith('—')),
+        cached,
+        'the chat shows the cached history again',
+      );
+    });
 
   test('a successful reconnect clears a remembered failure (#152)', async () => {
     const kv = new Map<string, unknown>();

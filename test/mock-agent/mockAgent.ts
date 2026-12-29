@@ -170,6 +170,11 @@ export interface Scenario {
    * with this text in `data.details` (`${sessionId}` is expanded).
    */
   resumeError?: string | undefined;
+  /**
+   * #317 review: v1 `session/load` asks for this permission (without waiting for the answer), waits `delayMs` (default
+   * 200) and then fails with -32603 and `error` in `data.details`, after replaying `replay.v1`.
+   */
+  loadRefusedWithPermission?: { permission: Json; error: string; delayMs?: number } | undefined;
   /** Ignores `session/cancel`: a prompt waiting for a cancel never ends (an agent that hangs, #29). */
   ignoreCancel?: boolean | undefined;
   /** #212: never answers `initialize` (v1): an agent that hangs while starting. */
@@ -814,6 +819,18 @@ const v1Agent = v1
         sessionId: params.sessionId,
         update: update as v1.SessionUpdate,
       });
+    }
+    const refusal = scenario.loadRefusedWithPermission;
+    if (refusal) {
+      // Left open: the client cancels it when it closes the connection after the refusal.
+      client
+        .request('session/request_permission', {
+          sessionId: params.sessionId,
+          ...refusal.permission,
+        })
+        .catch(() => undefined);
+      await sleep(refusal.delayMs ?? 200);
+      throw v1.RequestError.internalError({ details: refusal.error });
     }
     return {};
   })

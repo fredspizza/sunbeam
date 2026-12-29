@@ -1,3 +1,7 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
 import { type SessionStore } from '../model/SessionStore';
 import { type SessionLive } from '../model/types';
 
