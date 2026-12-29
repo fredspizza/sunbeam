@@ -860,7 +860,7 @@ const noticeText = h('span');
 /** #316: dismisses a notice that stays (`sticky`). */
 const noticeDismiss = h(
   'button',
-  { class: 'composer-notice-dismiss', type: 'button', hidden: true },
+  { class: 'composer-notice-dismiss', type: 'button', title: 'Dismiss this notice', hidden: true },
   'Dismiss',
 );
 const notice = h(
@@ -2062,9 +2062,9 @@ function renderedComposer(): RenderedComposer {
       Math.abs(steerBox.top - sendBox.top) < 4,
     rowBelowInput: rowBox ? rowBox.top >= box.bottom - 1 : false,
     endAtRight: lastTool ? sendBox.left > lastTool.right && sendBox.right >= box.right - 1 : false,
-    // Buttons beside the input, outside the row, the queue and the attachment chips.
+    // Buttons beside the input, outside the row, the queue, the attachment chips and a notice's Dismiss (#316).
     others: [...composer.querySelectorAll('button')].filter(
-      (b) => !b.closest('.button-row, .queue, .attachments, .suggest'),
+      (b) => !b.closest('.button-row, .queue, .attachments, .suggest, .composer-notice'),
     ).length,
   };
 }
