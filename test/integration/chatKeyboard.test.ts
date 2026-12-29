@@ -228,6 +228,7 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     await waitFor(() => rendered()?.attachments.length === 1, 10_000, 'attachment chip');
     assert.match(rendered()!.attachments[0]!, /:2-3$/);
     assert.equal(api.chat.isOpen(other), false, 'the other session was not used');
+    assert.deepEqual(offered, [], 'no picker');
   });
 
   test('Alt+K follows the file across sibling worktrees, asks only among matches, else goes to the last active chat (#314)', async () => {
