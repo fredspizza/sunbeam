@@ -1,0 +1,33 @@
+{
+  "protocolVersions": [1],
+  "agentInfo": { "name": "mock-load-refused", "title": "Mock Load Refused", "version": "1.0.0" },
+  "agentCapabilities": {
+    "loadSession": true,
+    "sessionCapabilities": { "close": {} }
+  },
+  "replay": {
+    "v1": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "earlier prompt" }
+      }
+    ]
+  },
+  "loadRefusedWithPermission": {
+    "permission": {
+      "toolCall": { "toolCallId": "load-call", "title": "Run during load" },
+      "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+    },
+    "error": "session could not be loaded"
+  },
+  "prompt": {
+    "v1": [
+      {
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "live answer" }
+        }
+      }
+    ]
+  }
+}

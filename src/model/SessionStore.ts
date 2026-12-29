@@ -449,8 +449,15 @@ export class SessionStore {
     for (const tc of cached.toolCalls) s.toolCalls.set(tc.toolCallId, tc);
     // Cached plans are for the chat only: the Session Info panel shows live plans (#43).
     for (const p of cached.plans) s.plans.set(p.planId, p);
+    // Before #317 the fallback was "Not answered", and caches written since a restore saved it as the outcome.
     for (const i of cached.interactions)
-      s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'No answer recorded' });
+      s.interactions.set(i.key, {
+        ...i,
+        outcome:
+          i.outcome === undefined || i.outcome === 'Not answered'
+            ? 'No answer recorded'
+            : i.outcome,
+      });
     // Terminal headers only (#115 review): the command and exit status, without the output.
     for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
     this.markEarlierTerminals(s);

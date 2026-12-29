@@ -1010,7 +1010,10 @@ function answeredElicitation(
       h(
         'div',
         { class: 'muted' },
-        outcome === 'Accepted' ? 'Answers not recorded.' : `No answers (${outcome}).`,
+        // "No answer recorded": a card restored from the cache without its outcome (`SessionStore.hydrate`, #317).
+        outcome === 'Accepted' || outcome === 'No answer recorded'
+          ? 'Answers not recorded.'
+          : `No answers (${outcome}).`,
       ),
     );
   return collapsible(ctx, `${item.id}/answers`, false, summary, body, 'elicitation-qa');

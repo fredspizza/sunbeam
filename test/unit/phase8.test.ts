@@ -324,6 +324,29 @@ suite('phase 8: pure parts', () => {
     }
   });
 
+  test('a cache written before #317 restores "Not answered" as "No answer recorded" (#317 review)', () => {
+    const store = newStore();
+    store.addSession(record('s'), { connected: false });
+    const card = (key: string, outcome?: string) => ({
+      key,
+      sessionId: 's',
+      createdAt: '',
+      ...(outcome === undefined ? {} : { outcome }),
+      detail: { kind: 'permission' as const, title: 'Run?', options: [] },
+    });
+    store.hydrate('s', {
+      items: ['a', 'b', 'c'].map((key) => ({ kind: 'interaction' as const, key })),
+      toolCalls: [],
+      plans: [],
+      interactions: [card('a', 'Not answered'), card('b'), card('c', 'Allow')],
+    });
+    const s = store.getSession('s')!;
+    assert.deepEqual(
+      ['a', 'b', 'c'].map((k) => s.interactions.get(k)?.outcome),
+      ['No answer recorded', 'No answer recorded', 'Allow'],
+    );
+  });
+
   test('transcript cache reads version 1 files and ignores garbage', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-p8-'));
     const cache = new TranscriptCache(dir, new MemoryLogger(), 1);
@@ -994,6 +1017,8 @@ function window(
   ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
   /** Startup commands marked `rerunOnReconnect` (#302: none may run after an abandoned reconnect). */
   rerun: string[] = [],
+  /** #317 review: the transcript cache's debounce; long to see only immediate writes. */
+  cacheDebounceMs = 1,
 ): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -1034,7 +1059,7 @@ function window(
       },
       1,
     ),
-    transcripts: new TranscriptCache(cacheDir, logger, 1),
+    transcripts: new TranscriptCache(cacheDir, logger, cacheDebounceMs),
     connections: {
       ...(ensureHarnessReady ? { ensureHarnessReady } : {}),
       connect: async (harnessId, cwd, forSession, variant, options) => {
@@ -1490,6 +1515,51 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     assert.equal(failed.record.launchVariant, undefined);
     assert.equal(after.store.get(none.id)?.state, 'unknown');
   });
+
+  // #317 review: a load refused while one of its requests is open cancels that request after the abandoned replay
+  // emptied the transcript. Its immediate cache write must not replace the cached history with nothing.
+  for (const retry of [false, true])
+    test(`a load refused with a request open keeps the cached history${retry ? ', also after the registry retry' : ''} (#317)`, async () => {
+      const kv = new Map<string, unknown>();
+      const variants: VariantScenarios = retry
+        ? { refused: { local: 'reconnect-load-refused', registry: 'reconnect-load-refused' } }
+        : {};
+      const harness = retry ? 'refused' : 'reconnect-load-refused';
+      const before = open(kv, undefined, undefined, variants);
+      before.preferred = 'registry';
+      const s = await before.service.startSession(harness, dir);
+      await before.service.prompt(s.id, 'hello');
+      // Recorded before #150: a local refusal is tried once more with the registry binary.
+      if (retry) before.store.updateRecord(s.id, { launchVariant: undefined });
+      await closeWindow(before);
+      const cached = ['user:hello', 'agent:live answer'];
+      const cachedTexts = async () =>
+        ((await new TranscriptCache(cacheDir, new MemoryLogger()).load(s.id))?.items ?? []).flatMap(
+          (t) => (t.kind === 'message' ? [`${t.role}:${t.text}`] : []),
+        );
+      assert.deepEqual(await cachedTexts(), cached);
+
+      // Debounced writes far beyond the test: only an immediate write could change the file.
+      const after = window(kv, cacheDir, 3, undefined, variants, undefined, [], 60_000);
+      rigs.push(after);
+      after.broker.permissionAnswer = 'wait';
+      await after.service.restore();
+      assert.equal(await after.service.reconnect(s.id), 'failed');
+      assert.equal(
+        after.broker.permissions.length,
+        retry ? 2 : 1,
+        'each load asked before it failed',
+      );
+      assert.deepEqual(after.variants, retry ? ['local', 'registry'] : ['-']);
+      // Room for a stray immediate write to land.
+      await new Promise((r) => setTimeout(r, 200));
+      assert.deepEqual(await cachedTexts(), cached, 'the cache file keeps the history');
+      assert.deepEqual(
+        texts(after.store, s.id).filter((t) => !t.startsWith('—')),
+        cached,
+        'the chat shows the cached history again',
+      );
+    });
 
   test('a successful reconnect clears a remembered failure (#152)', async () => {
     const kv = new Map<string, unknown>();
