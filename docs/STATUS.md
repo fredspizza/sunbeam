@@ -884,6 +884,17 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #315 — A new permission request no longer takes over an old card after a restart
+
+Branch: `fix/315-request-keys`. Request keys came from a counter that restarted with the extension, while cached cards
+keep their keys. After a reload that resumes with the cached transcript, the first new request reused an old card's
+key: the old card turned into the new request, and its title and answer were lost, in the cache too.
+
+- **Fix (`src/model/TrackingBroker.ts`):** the key is `<kind>-<random UUID>`, for permissions and elicitations. Existing
+  caches need no migration: a new key can't match an old `permission-1`.
+- **Tests:** `phase8.test.ts` restarts the store, the broker and the cache over one folder and checks the cards, the
+  refused old keys and the saved cache. The golden dumps number the random keys in order of appearance.
+
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
 Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.

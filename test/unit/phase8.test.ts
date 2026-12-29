@@ -26,6 +26,7 @@ import { TrackingBroker } from '../../src/model/TrackingBroker';
 import { commandText } from '../../src/model/turnSummary';
 import {
   emptySessionData,
+  type Interaction,
   type SessionLive,
   type SessionRecord,
   type SubagentNode,
@@ -256,6 +257,80 @@ suite('phase 8: pure parts', () => {
     // Hydrating again (already has a transcript) changes nothing.
     store.hydrate('s', { items: [], toolCalls: [], plans: [], interactions: [] });
     assert.equal(s.transcript.length, 6);
+  });
+
+  test('requests after a restart leave the cached cards alone (#315)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-p8-'));
+    // Like a window reload: everything is new except the cache folder.
+    const start = () => {
+      const store = newStore();
+      store.addSession(record('s'), { connected: true });
+      return {
+        store,
+        broker: new TrackingBroker(store, new ScriptedBroker()),
+        cache: new TranscriptCache(dir, new MemoryLogger(), 1),
+      };
+    };
+    const askBoth = ({ broker }: ReturnType<typeof start>, title: string) => {
+      const { signal } = new AbortController();
+      const options = [
+        { optionId: 'yes', name: 'Allow', kind: 'allow_once' as const },
+        { optionId: 'no', name: 'Reject', kind: 'reject_once' as const },
+      ];
+      const answers = [
+        broker.requestPermission({ sessionId: 's', title, options, raw: {} }, signal),
+        broker.elicit({ sessionId: 's', mode: 'form', message: title, raw: {} }, signal),
+      ];
+      const [permission, elicitation] = broker.pendingKeys;
+      assert.ok(permission && elicitation);
+      return { permission, elicitation, answered: Promise.all(answers) };
+    };
+    const cards = (interactions: Iterable<Interaction>) =>
+      [...interactions].map(({ detail, outcome }) => [
+        detail.kind === 'permission' ? detail.title : detail.message,
+        outcome,
+      ]);
+    const save = async ({ store, cache }: ReturnType<typeof start>) => {
+      cache.schedule('s', () => cacheSnapshot(store.getSession('s')!, 500));
+      await cache.flush();
+    };
+
+    const before = start();
+    const old = askBoth(before, 'Archive old logs');
+    before.broker.answerPermission(old.permission, 'yes');
+    before.broker.answerElicitation(old.elicitation, { action: 'decline' });
+    await old.answered;
+    await save(before);
+    before.store.dispose();
+
+    const after = start();
+    after.store.hydrate('s', (await after.cache.load('s'))!);
+    after.store.beginReconnect('s', 'keep');
+    const fresh = askBoth(after, 'Delete the release');
+    const session = after.store.getSession('s')!;
+    const oldCards = [
+      ['Archive old logs', 'Allow'],
+      ['Archive old logs', 'Declined'],
+    ];
+    assert.deepEqual(cards(session.interactions.values()), [
+      ...oldCards,
+      ['Delete the release', undefined],
+      ['Delete the release', undefined],
+    ]);
+    assert.equal(after.broker.answerPermission(old.permission, 'yes'), false, 'old key refused');
+    assert.equal(after.broker.answerElicitation(old.elicitation, { action: 'decline' }), false);
+
+    after.broker.answerPermission(fresh.permission, 'no');
+    after.broker.answerElicitation(fresh.elicitation, { action: 'decline' });
+    await fresh.answered;
+    await save(after);
+    assert.deepEqual(cards((await after.cache.load('s'))!.interactions), [
+      ...oldCards,
+      ['Delete the release', 'Reject'],
+      ['Delete the release', 'Declined'],
+    ]);
+    after.store.dispose();
+    await fs.rm(dir, { recursive: true, force: true });
   });
 
   test('transcript cache reads version 1 files and ignores garbage', async () => {
