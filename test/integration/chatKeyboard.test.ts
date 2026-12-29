@@ -33,7 +33,21 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
   >;
   const { showQuickPick, showInformationMessage } = window;
 
-  // Here rather than in the test that replaces them: a teardown also runs after a timeout.
+  /** The session ids each picker offered (it picks the last one), and the notices shown, in the current test. */
+  let offered: string[][];
+  let notices: unknown[];
+  setup(() => {
+    offered = [];
+    notices = [];
+    window.showQuickPick = (items: { id: string }[]) => {
+      offered.push(items.map((i) => i.id));
+      return Promise.resolve(items.at(-1));
+    };
+    window.showInformationMessage = (message: unknown) => {
+      notices.push(message);
+      return Promise.resolve(undefined);
+    };
+  });
   teardown(() => {
     Object.assign(window, { showQuickPick, showInformationMessage });
   });
@@ -220,16 +234,6 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-selection-')));
     const repo = path.join(base, 'repo');
     const opened: string[] = [];
-    const offered: string[][] = [];
-    const notices: unknown[] = [];
-    window.showQuickPick = (items: { id: string }[]) => {
-      offered.push(items.map((i) => i.id));
-      return Promise.resolve(items.at(-1));
-    };
-    window.showInformationMessage = (message: unknown) => {
-      notices.push(message);
-      return Promise.resolve(undefined);
-    };
     try {
       await fs.mkdir(repo);
       await fs.writeFile(path.join(repo, 'shared.txt'), 'from A');
