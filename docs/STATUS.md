@@ -944,6 +944,10 @@ prompts go above the unsent composer draft.
   in flight and one not sent yet; a draft no chat panel took is kept over two reloads; orphan entries pruned.
   Integration `chatImages.test.ts`: the composer order, the handed draft confirmed, and the notice kept past 8 s
   until an edit.
+- `npm run check:full` passed after the review fixes: 1044 unit and 280 integration tests; lines 90.78 %, branches
+  86.75 %. A first run failed: the new Dismiss button had no tooltip (#108) and counted as a button beside the input;
+  three more chat tests failed only because the first left its permission card unanswered. A missing copyright header
+  in `src/chat/selectionTarget.ts` (from main) also failed ESLint and is added.
 
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
