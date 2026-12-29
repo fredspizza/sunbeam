@@ -222,6 +222,7 @@ export class SessionStore {
   private readonly recordEmitter = new Emitter<SessionRecord>();
   private readonly toolCallEmitter = new Emitter<ToolCallChange>();
   private readonly quotaSourceEmitter = new Emitter<QuotaSourceChange>();
+  private readonly closeRequestEmitter = new Emitter<string>();
   /** Debounced, per-session change keys. */
   readonly onDidChangeSession = this.sessionEmitter.event;
   /** Debounced: something in the session tree changed. */
@@ -232,6 +233,11 @@ export class SessionStore {
   readonly onDidUpdateToolCall = this.toolCallEmitter.event;
   /** Immediate: see `QuotaSourceChange` (#183). */
   readonly onDidChangeQuotaSource = this.quotaSourceEmitter.event;
+  /**
+   * Immediate: a request card of this session got its outcome (answered or cancelled). Fired before the answer
+   * reaches the agent, so the transcript cache can save it at once (#317).
+   */
+  readonly onDidCloseRequest = this.closeRequestEmitter.event;
 
   private readonly debounceMs: number;
   private readonly maxTranscript: number;
@@ -429,7 +435,8 @@ export class SessionStore {
   /**
    * Shows a session's cached transcript (phase 8) while it is disconnected: the items, the tool calls, plans
    * and request cards they refer to. Requests that were still pending when the cache was written can no longer
-   * be answered. Cached tool calls add no modified files and cached plans no current plan: the Session Info
+   * be answered; they show "No answer recorded", not "Not answered": the answer may have reached the agent after
+   * the last write (#317). Cached tool calls add no modified files and cached plans no current plan: the Session Info
    * panel shows only this session run (#41, #43).
    */
   hydrate(id: string, cached: CachedHistory): void {
@@ -443,7 +450,7 @@ export class SessionStore {
     // Cached plans are for the chat only: the Session Info panel shows live plans (#43).
     for (const p of cached.plans) s.plans.set(p.planId, p);
     for (const i of cached.interactions)
-      s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'Not answered' });
+      s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'No answer recorded' });
     // Terminal headers only (#115 review): the command and exit status, without the output.
     for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
     this.markEarlierTerminals(s);
@@ -902,6 +909,7 @@ export class SessionStore {
         }
         this.recompute(node.id);
         this.changedWithAncestors(node.id, 'pending', 'state', 'transcript');
+        if (interaction) this.closeRequestEmitter.fire(node.id);
         return;
       }
     }
@@ -1803,6 +1811,7 @@ export class SessionStore {
     this.recordEmitter.dispose();
     this.toolCallEmitter.dispose();
     this.quotaSourceEmitter.dispose();
+    this.closeRequestEmitter.dispose();
   }
 }
 

@@ -884,6 +884,24 @@ not an error.
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
 
+## #317 — A permission answered just before a crash keeps its outcome ✅
+
+Branch: `fix/317-permission-outcome-cache`. Decisions recorded on #317.
+
+- **Immediate write on answer:** `SessionStore.removePending` fires a new immediate event, `onDidCloseRequest`, when a
+  request card gets its outcome (answered, declined or cancelled). It fires before the answer reaches the agent.
+  `SessionService` then calls `TranscriptCache.writeNow` for that session, which drops the scheduled write and writes
+  after any write already running. As with the debounced path, nothing is written during a replay or when
+  `sunbeam.transcript.cacheItems` is 0. Before, the outcome reached the file up to about 1 s later (the store's
+  50 ms plus the cache's 1 s debounce), so a crash in that gap lost it. Now the gap is the time of one file write.
+  Saving before sending the answer was rejected: it delays every answer and can record one the agent never got.
+- **Restored label:** a cached card without an outcome now shows "No answer recorded" instead of "Not answered". The
+  cache only shows that no answer was saved, not that the user did not answer.
+- **Tests:** a phase 8 unit test answers and cancels a request through `TrackingBroker` with both debounce windows at
+  60 s and checks that the file holds each outcome within 2 s. It fails without the new event. The hydrate test
+  expects the new label. The 150 ms host kill from the issue is not automated; the unit test covers the write it
+  depends on.
+
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
 Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
@@ -3069,9 +3087,9 @@ Branch: `feature/200-archived-tab-icon`. Decisions by the user on 2026-12-12; re
 Branch: `feature/162-permission-tool-cards`. The scope grew from "collapse answered permission cards" to
 "treat them like tool cards". Decisions by the user on 2026-12-12 are recorded on #162.
 
-- **Shown tool calls:** an answered permission (any outcome, including cancelled or "Not answered") is a compact card
-  in the tool-card style, collapsed by default. It takes one line: shield, title cut with an ellipsis (full title on
-  hover) and outcome. It expands to the tool title, description and input summary (`collapsible`, key
+- **Shown tool calls:** an answered permission (any outcome, including cancelled or "No answer recorded", #317) is a
+  compact card in the tool-card style, collapsed by default. It takes one line: shield, title cut with an ellipsis
+  (full title on hover) and outcome. It expands to the tool title, description and input summary (`collapsible`, key
   `<id>/details`). When there are no details it is a plain row without a chevron.
 - **Hidden tool calls:** in `toolGroups.ts`, permission requests join the run and no longer split it. Answered ones
   fold whatever the outcome, and pending ones keep their card, like failed tool calls. The line counts them
@@ -6164,7 +6182,7 @@ The store's 50 ms coalescing holds: about 35 tree refreshes for about 3,600 upda
 5. **Queued reconnects show as reconnecting** (`sync~spin`), so the panel shows the whole batch in progress; the
    status bar counts them.
 6. **The cache stores referenced tool calls, plans and cards** (format version 2), otherwise a cached transcript
-   would show messages only. Request cards that were still open show "Not answered".
+   would show messages only. Request cards that were still open show "Not answered" ("No answer recorded" since #317).
 7. **Terminal cap in characters** (1 MiB default), not bytes: the store holds decoded text. v1 client terminals still
    use their own byte limit (`outputByteLimit`) for what the agent receives.
 8. **`api.simulateReload()`** is part of the extension API as a test seam. VS Code cannot reload the extension host

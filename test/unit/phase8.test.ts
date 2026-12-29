@@ -249,13 +249,79 @@ suite('phase 8: pure parts', () => {
     assert.equal(s.modifiedFiles.size, 0, 'cached tool calls add no modified files (#41)');
     assert.ok(s.plans.has('p'), 'cached plans are kept for the chat');
     assert.equal(s.currentPlanId, undefined, 'but are not the current plan (#43)');
-    assert.equal(s.interactions.get('permission-1')?.outcome, 'Not answered');
+    assert.equal(
+      s.interactions.get('permission-1')?.outcome,
+      'No answer recorded',
+      'the cache cannot tell that the user did not answer (#317)',
+    );
     const items = chatItems(ctx(store), s);
     assert.equal(items[0]?.kind, 'divider');
     assert.ok(items.some((i) => i.kind === 'tool'));
     // Hydrating again (already has a transcript) changes nothing.
     store.hydrate('s', { items: [], toolCalls: [], plans: [], interactions: [] });
     assert.equal(s.transcript.length, 6);
+  });
+
+  test('an answered or cancelled request writes the cache at once, not after the debounce (#317)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-317-'));
+    const logger = new MemoryLogger();
+    // Both debounce windows far beyond the test: only the immediate write can produce the file in time.
+    const store = new SessionStore({ logger, debounceMs: 60_000 });
+    const cache = new TranscriptCache(dir, logger, 60_000);
+    const service = new SessionService({
+      store,
+      logger,
+      records: new RecordPersistence(
+        { get: () => undefined, update: () => Promise.resolve() },
+        60_000,
+      ),
+      transcripts: cache,
+      connections: { connect: () => Promise.reject(new Error('not used')) },
+    });
+    const inner = new ScriptedBroker();
+    inner.permissionAnswer = 'wait';
+    const broker = new TrackingBroker(store, inner);
+    broker.setInner(inner);
+    store.addSession(record('s'), { connected: true });
+    const request = {
+      sessionId: 's',
+      title: 'Run tests?',
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' as const }],
+      raw: {},
+    };
+    /** The saved outcomes once the file holds `n` cards; fails long before the 60 s debounce would write. */
+    const saved = async (n: number): Promise<string[]> => {
+      const deadline = Date.now() + 2000;
+      for (;;) {
+        const cards = (await cache.load('s'))?.interactions ?? [];
+        if (cards.length >= n && cards.every((i) => i.outcome)) return cards.map((i) => i.outcome!);
+        if (Date.now() > deadline) throw new Error(`cache not written: ${JSON.stringify(cards)}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+    try {
+      const answered = broker.requestPermission(request, new AbortController().signal);
+      await waitFor(() => inner.permissions.length === 1, 1000, 'the request');
+      assert.equal(
+        await cache.load('s'),
+        undefined,
+        'an open request alone waits for the debounce',
+      );
+      inner.answerWaiting('yes');
+      assert.deepEqual(await answered, { outcome: 'selected', optionId: 'yes' });
+      assert.deepEqual(await saved(1), ['Allow']);
+
+      const abort = new AbortController();
+      const cancelled = broker.requestPermission(request, abort.signal);
+      await waitFor(() => inner.permissions.length === 2, 1000, 'the second request');
+      abort.abort();
+      assert.deepEqual(await cancelled, { outcome: 'cancelled' });
+      assert.deepEqual(await saved(2), ['Allow', 'Cancelled']);
+    } finally {
+      await service.dispose();
+      store.dispose();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('transcript cache reads version 1 files and ignores garbage', async () => {
