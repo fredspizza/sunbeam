@@ -925,6 +925,8 @@ prompts go above the unsent composer draft.
   and with the transcript cache off; a prompt sent before the reload does not come back; a crash during the send; a
   draft no chat panel took is kept over two reloads; orphan entries pruned. Integration `chatImages.test.ts`: the
   composer order and notice.
+- `npm run check:full` passed: 1036 unit and 280 integration tests; lines 90.77 %, branches 86.76 %. On the way, a
+  missing copyright header in `src/chat/selectionTarget.ts` (from main) failed ESLint and is added.
 
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
