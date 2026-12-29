@@ -27,6 +27,16 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
   const config = () => vscode.workspace.getConfiguration('sunbeam');
   const rendered = () => api.chat.rendered(sessionId);
   const session = () => api.store.getSession(sessionId);
+  const window = vscode.window as unknown as Record<
+    'showQuickPick' | 'showInformationMessage',
+    unknown
+  >;
+  const { showQuickPick, showInformationMessage } = window;
+
+  // Here rather than in the test that replaces them: a teardown also runs after a timeout.
+  teardown(() => {
+    Object.assign(window, { showQuickPick, showInformationMessage });
+  });
 
   async function type(text: string): Promise<void> {
     api.chat.testInput(sessionId, text);
@@ -210,11 +220,6 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-selection-')));
     const repo = path.join(base, 'repo');
     const opened: string[] = [];
-    const window = vscode.window as unknown as Record<
-      'showQuickPick' | 'showInformationMessage',
-      unknown
-    >;
-    const { showQuickPick, showInformationMessage } = window;
     const offered: string[][] = [];
     const notices: unknown[] = [];
     window.showQuickPick = (items: { id: string }[]) => {
@@ -288,7 +293,6 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
       );
       assert.deepEqual(notices, [], 'no notice on any path');
     } finally {
-      Object.assign(window, { showQuickPick, showInformationMessage });
       for (const id of opened) await api.sessions.close(id);
       await fs.rm(base, { recursive: true, force: true });
     }
