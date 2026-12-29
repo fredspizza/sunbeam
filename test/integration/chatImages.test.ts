@@ -166,11 +166,7 @@ suite('Chat images (integration, #59)', function () {
     await waitFor(() => rendered(id)?.input === 'unsent draft', 10_000, 'draft typed');
     api.store.restoreSavedPrompts(id, [
       { text: 'first queued', attachments: [] },
-      {
-        text: 'second queued',
-        attachments: [],
-        notices: ['shot.png was not kept when the window closed: attach it again.'],
-      },
+      { text: 'second queued', attachments: [], droppedImages: ['shot.png'] },
     ]);
     await waitFor(
       () => rendered(id)?.input === 'first queued\n\nsecond queued\n\nunsent draft',
@@ -182,6 +178,20 @@ suite('Chat images (integration, #59)', function () {
       'shot.png was not kept when the window closed: attach it again.',
     );
     assert.equal(api.store.getSession(id)?.restoredDraft, undefined, 'taken by the chat panel');
+    // The composer's draft (#281) holds it now: the store's saved copy goes.
+    await waitFor(
+      () => api.store.getSession(id)?.handedDraft === undefined,
+      10_000,
+      'handed draft confirmed',
+    );
+    // Stays (no 8 s timeout) until the text is edited.
+    await new Promise((res) => setTimeout(res, 8500));
+    assert.equal(
+      rendered(id)?.composerNotice,
+      'shot.png was not kept when the window closed: attach it again.',
+    );
+    api.chat.testInput(id, 'edited');
+    await waitFor(() => rendered(id)?.composerNotice === '', 10_000, 'notice hidden on edit');
   });
 
   test('a paste with text and an image pastes the text only (#145)', async () => {

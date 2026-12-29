@@ -24,6 +24,7 @@ import {
   MAYBE_SENT_NOTICE,
   QUEUED_PROMPTS_KEY,
   QueuePersistence,
+  restoreNotices,
 } from '../../src/model/queuePersistence';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
@@ -1190,13 +1191,80 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
       const draft = after.store.takeRestoredDraft(s.id);
       assert.equal(draft?.text, 'first queued\n\nsecond queued', 'in their original order');
       assert.deepEqual(draft.attachments, [file, selection], 'the image is left out');
-      assert.deepEqual(draft.notices, [
-        'shot.png was not kept when the window closed: attach it again.',
-      ]);
-      // Taken by a chat panel: the composer has it now (#281 keeps its text), the saved copy goes.
+      assert.deepEqual(draft.droppedImages, ['shot.png']);
+      // Taken by a chat panel: saved until the composer's own draft (#281) holds it, then the saved copy goes.
+      await new Promise((res) => setTimeout(res, 0));
+      assert.equal(
+        (kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown[]>)[s.id]?.length,
+        1,
+        'kept while handed',
+      );
+      after.store.confirmHandedDraft(s.id, draft.id);
       await new Promise((res) => setTimeout(res, 0));
       assert.equal((kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown>)[s.id], undefined);
     });
+
+  test('#316: a draft handed to a composer that never saved it comes back after a reload', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-resume', dir);
+    await before.service.prompt(s.id, 'hello');
+    before.store.setPromptInFlight(s.id, true);
+    await before.service.submit(s.id, 'queued');
+    await before.service.cancel(s.id).catch(() => undefined);
+    assert.equal(before.store.takeRestoredDraft(s.id)?.text, 'queued', 'taken, never confirmed');
+    await closeWindow(before);
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(after.store.takeRestoredDraft(s.id)?.text, 'queued');
+  });
+
+  test('#316: a never-prompted session started fresh on reconnect takes its restored prompts along', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-resume', dir);
+    // A replacement (Reset, /clear) that holds the handed-over queue before its first prompt ran.
+    before.store.setPromptInFlight(s.id, true);
+    await before.service.submit(s.id, 'handed over');
+    assert.equal(before.store.getSession(s.id)?.record.neverPrompted, true);
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(await after.service.reconnect(s.id), 'startedFresh');
+    const fresh = after.store.topLevel().find((t) => t.id !== s.id)!;
+    assert.equal(after.store.getSession(s.id), undefined);
+    assert.equal(after.store.takeRestoredDraft(fresh.id)?.text, 'handed over');
+    await new Promise((res) => setTimeout(res, 0));
+    const saved = kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown[]>;
+    assert.equal(saved[s.id], undefined);
+    assert.equal(saved[fresh.id]?.length, 1, 'kept until the new composer saved it');
+  });
+
+  test('#316: a window closing in order keeps a prompt not sent yet as queued, a sent one not at all', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const [a, b] = [
+      await before.service.startSession('reconnect-resume', dir),
+      await before.service.startSession('reconnect-resume', dir),
+    ];
+    for (const s of [a, b]) {
+      await before.service.prompt(s.id, 'hello');
+      before.store.setPromptInFlight(s.id, true);
+      await before.service.submit(s.id, `queued ${s.id === a.id ? 'a' : 'b'}`);
+      before.store.takeQueuedPrompt(s.id, undefined, { sending: true });
+    }
+    // a: its turn runs (the request is out); b: it still waits for its mark to be stored.
+    before.store.setPromptInFlight(b.id, false);
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(after.store.takeRestoredDraft(a.id), undefined, 'sent: not back');
+    const draft = after.store.takeRestoredDraft(b.id);
+    assert.equal(draft?.text, 'queued b');
+    assert.equal(draft.maybeSent, undefined, 'never sent: no note');
+  });
 
   test('#316: a queued prompt sent before the reload does not come back', async () => {
     const kv = new Map<string, unknown>();
@@ -1233,15 +1301,16 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     before.store.setPromptInFlight(s.id, true);
     await before.service.submit(s.id, 'maybe sent');
     await before.service.submit(s.id, 'still queued');
-    // The crash falls between the prompt leaving the queue and its request going out.
+    // A crash while the prompt is being sent: no orderly shutdown, only what was stored.
     before.store.takeQueuedPrompt(s.id, undefined, { sending: true });
-    await closeWindow(before);
+    await new Promise((res) => setTimeout(res, 0));
 
     const after = open(kv);
     await after.service.restore();
     const draft = after.store.takeRestoredDraft(s.id);
     assert.equal(draft?.text, 'maybe sent\n\nstill queued');
-    assert.deepEqual(draft.notices, [MAYBE_SENT_NOTICE]);
+    assert.equal(draft.maybeSent, true);
+    assert.deepEqual(restoreNotices(draft), [MAYBE_SENT_NOTICE]);
   });
 
   test('#316: saved prompts of a deleted session are dropped; a draft no panel took survives reloads', async () => {

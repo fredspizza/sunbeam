@@ -1441,6 +1441,26 @@ summary:focus-visible {
   color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground));
 }
 
+/* #316: a notice that stays until dismissed. */
+.composer-notice-dismiss {
+  margin-left: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.composer-notice-dismiss:hover {
+  text-decoration: underline;
+}
+
+.composer-notice-dismiss:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
 .composer.drop-target {
   outline: 1px dashed var(--vscode-focusBorder);
   outline-offset: -2px;

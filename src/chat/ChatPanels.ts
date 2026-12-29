@@ -57,6 +57,7 @@ import { type PromptTarget } from './promptEditor';
 import { VscodeSerializedTabs } from './vscodeSerializedTabs';
 import { isString, parseWebviewMessage } from './webviewMessages';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from './imageAttachments';
+import { restoreNotices } from '../model/queuePersistence';
 import {
   imageDataUri,
   imageMimeForName,
@@ -689,8 +690,11 @@ class ChatPanel implements vscode.Disposable {
     }
   }
 
-  /** Puts a prompt back into the composer: its text above what is typed, its attachments as chips. */
-  private restoreInput(prompt: QueuedPrompt): void {
+  /**
+   * Puts a prompt back into the composer: its text above what is typed, its attachments as chips. `handed` (#316):
+   * the store keeps it saved until the webview reports its composer draft with this id.
+   */
+  private restoreInput(prompt: QueuedPrompt, handed = false): void {
     // Images pass the same checks as pasted ones (#59): merged queued prompts can bring back more than the limit,
     // and the agent may no longer accept images (it reconnected with other options).
     let images = this.imageCount();
@@ -713,20 +717,24 @@ class ChatPanel implements vscode.Disposable {
       }
       this.addAttachment(a);
     }
-    this.post({ type: 'restoreInput', text: prompt.text });
-    // #316: what a window reload left out, or a prompt that may have been sent already.
+    const restoreId = handed && prompt.text.trim() !== '' ? prompt.id : undefined;
+    this.post({ type: 'restoreInput', text: prompt.text, ...(restoreId ? { restoreId } : {}) });
+    // Nothing for the webview's draft to save: the saved copy may go now.
+    if (handed && !restoreId) this.deps.store.confirmHandedDraft(this.sessionId, prompt.id);
+    // #316: what a window reload left out, or a prompt that may have been sent already: shown until dismissed.
+    const restored = restoreNotices(prompt);
     const notices = [
-      ...(prompt.notices ?? []),
+      ...restored,
       ...(dropped.length ? [imagesNotRestoredNotice(dropped, reason)] : []),
     ];
-    if (notices.length) this.notice(notices.join(' '));
+    if (notices.length) this.notice(notices.join(' '), restored.length > 0);
   }
 
   /** Queued prompts handed back by a cancel or a disconnect, once the webview can show them. */
   private takeRestoredDraft(): void {
     if (!this.ready) return;
     const draft = this.deps.store.takeRestoredDraft(this.sessionId);
-    if (draft) this.restoreInput(draft);
+    if (draft) this.restoreInput(draft, true);
   }
 
   /**
@@ -836,6 +844,8 @@ class ChatPanel implements vscode.Disposable {
         return;
       case 'draft':
         this.onDraft(msg.text);
+        // #316: the composer's draft (#281) now holds a restored prompt: its own saved copy may go.
+        if (msg.restoreId) this.deps.store.confirmHandedDraft(this.sessionId, msg.restoreId);
         return;
       case 'usePrompt': {
         if (!deps.store.getSession(this.sessionId) || !deps.usePrompt) return;
@@ -1126,8 +1136,10 @@ class ChatPanel implements vscode.Disposable {
     return [...this.attachments.values()].filter((a) => a.attachment.image).length;
   }
 
-  private notice(text: string): void {
-    if (this.ready) this.post({ type: 'composerNotice', text });
+  /** `sticky`: shown until the user dismisses it, edits the text or sends (#316). */
+  private notice(text: string, sticky = false): void {
+    if (this.ready)
+      this.post({ type: 'composerNotice', text, ...(sticky ? { sticky: true } : {}) });
   }
 
   /** A pasted or dropped image from the webview (#59), checked again here: the webview is untrusted. */

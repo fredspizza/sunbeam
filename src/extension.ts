@@ -205,7 +205,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
   });
   const records = new RecordPersistence(context.workspaceState);
-  const queues = new QueuePersistence(context.workspaceState);
+  const queues = new QueuePersistence(context.workspaceState, log);
   const transcripts = new TranscriptCache(
     vscode.Uri.joinPath(context.storageUri ?? context.globalStorageUri, 'transcripts').fsPath,
     log,

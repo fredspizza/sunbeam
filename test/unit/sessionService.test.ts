@@ -688,6 +688,25 @@ suite('SessionService against the mock agent', function () {
     assert.equal(r.store.takeRestoredDraft(session.id)?.text, 'hello');
   });
 
+  test('#316: a queued prompt whose send fails goes back to the composer, noting it may have been sent', async () => {
+    r = rig(dir, 'crash-mid-turn');
+    r.inner.permissionAnswer = 'wait';
+    const session = await r.service.startSession('mock', dir);
+    r.store.setPromptInFlight(session.id, true);
+    await r.service.submit(session.id, 'queued');
+    r.store.setPromptInFlight(session.id, false);
+    await waitFor(
+      () => r!.store.getSession(session.id)?.restoredDraft !== undefined,
+      5000,
+      'handed back',
+    );
+    const node = r.store.getSession(session.id)!;
+    assert.equal(node.sendingPrompt, undefined);
+    const draft = r.store.takeRestoredDraft(session.id);
+    assert.equal(draft?.text, 'queued');
+    assert.equal(draft.maybeSent, true, 'its request went out before the agent crashed');
+  });
+
   test('#303 review: Close on a session that crashed mid-turn keeps the crash state', async () => {
     r = rig(dir, 'crash-mid-turn');
     r.inner.permissionAnswer = 'wait';

@@ -856,8 +856,21 @@ const chips = h('div', { class: 'attachments' });
 const queue = h('ul', { class: 'queue', 'aria-label': 'Queued prompts', hidden: true });
 const reason = h('div', { class: 'reason muted' });
 /** Short notices (#59), e.g. why a pasted image was not attached; hidden again after a while. */
-const notice = h('div', { class: 'composer-notice', role: 'status', hidden: true });
+const noticeText = h('span');
+/** #316: dismisses a notice that stays (`sticky`). */
+const noticeDismiss = h(
+  'button',
+  { class: 'composer-notice-dismiss', type: 'button', hidden: true },
+  'Dismiss',
+);
+const notice = h(
+  'div',
+  { class: 'composer-notice', role: 'status', hidden: true },
+  noticeText,
+  noticeDismiss,
+);
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let stickyNotice = false;
 // Slash-command completion (#80): names on the left, the selected one's details on the right (below in a
 // narrow tab), like VS Code's suggest widget with "Read More" open.
 const suggestList = h('ul', { class: 'suggest-list', id: 'suggest-list', role: 'listbox' });
@@ -948,13 +961,15 @@ function renderQueue(items: QueuedPromptView[], enabled: boolean): void {
 }
 
 /** Text handed back from the queue goes above what is already typed. */
-function restoreInput(text: string): void {
+function restoreInput(text: string, restoreId?: string): void {
   history.reset();
   input.value = [text, input.value].filter((t) => t.trim() !== '').join('\n\n');
   renderSendButton();
   autosize();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  // #316: the host keeps its saved copy until the composer draft (#281) holds the text.
+  flushDraft(true, restoreId);
 }
 
 /** The prompt editor (#94) sent the prompt (empty text) or kept it (its text), or closed unchanged. */
@@ -1080,9 +1095,18 @@ function savedState(): ChatWebviewState | undefined {
 let lastPostedDraft = '';
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
-function flushDraft(immediate = false): void {
+function flushDraft(immediate = false, restoreId?: string): void {
   if (!view) return;
   const text = input.value;
+  if (restoreId) {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    lastPostedDraft = text;
+    post({ type: 'draft', text, restoreId });
+    return;
+  }
   if (text === lastPostedDraft) {
     if (draftTimer) {
       clearTimeout(draftTimer);
@@ -1148,6 +1172,7 @@ function send(steer = false): void {
   // #88: the sent prompt answers them; hidden until the agent's next list (or none). Before clearing the input,
   // which renders them.
   sentSuggestions = view.composer.promptSuggestionsSeq;
+  if (stickyNotice) hideNotice();
   clearInput();
 }
 
@@ -1551,15 +1576,33 @@ input.addEventListener('keydown', onKey);
 
 // ---------------- images (#59) ----------------
 
-function showNotice(text: string): void {
-  notice.textContent = text;
+/** `sticky` (#316): stays until dismissed, the text is edited or sent; else hidden after a while. */
+function showNotice(text: string, sticky = false): void {
+  noticeText.textContent = text;
   notice.hidden = false;
+  noticeDismiss.hidden = !sticky;
+  stickyNotice = sticky;
   if (noticeTimer) clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => {
-    notice.hidden = true;
-  }, 8000);
+  noticeTimer = sticky
+    ? undefined
+    : setTimeout(() => {
+        hideNotice();
+      }, 8000);
   reportRendered();
 }
+
+function hideNotice(): void {
+  if (noticeTimer) clearTimeout(noticeTimer);
+  noticeTimer = undefined;
+  stickyNotice = false;
+  notice.hidden = true;
+  reportRendered();
+}
+
+noticeDismiss.addEventListener('click', () => {
+  hideNotice();
+  input.focus();
+});
 
 /** Resizes and attaches pasted or dropped images, up to `MAX_IMAGES` per prompt; the host checks again. */
 async function attachImages(images: { blob: Blob; name: string; uri?: string }[]): Promise<void> {
@@ -1718,6 +1761,7 @@ for (const event of ['select', 'keyup', 'mouseup'] as const)
   input.addEventListener(event, saveDraft);
 input.addEventListener('input', (e) => {
   autosize();
+  if (stickyNotice) hideNotice();
   // `@` typed at the start of a word opens the file picker.
   const ev = e;
   if (ev.data === '@') {
@@ -2245,7 +2289,7 @@ function reportRendered(): void {
     inputCaret: input.selectionStart,
     inputHint: ghost.hidden ? '' : (ghost.lastElementChild?.textContent ?? ''),
     attachments: attachments.map((a) => a.label),
-    composerNotice: notice.hidden ? '' : notice.textContent,
+    composerNotice: notice.hidden ? '' : noticeText.textContent,
     images: {
       inline: list.querySelectorAll('img.inline-image').length,
       placeholders: list.querySelectorAll('.image-placeholder').length,
@@ -2471,10 +2515,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       ]);
       return;
     case 'composerNotice':
-      showNotice(msg.text);
+      showNotice(msg.text, msg.sticky === true);
       return;
     case 'restoreInput':
-      restoreInput(msg.text);
+      restoreInput(msg.text, msg.restoreId);
       return;
     case 'setInput':
       setInput(msg.text, msg.onlyIfEmpty);

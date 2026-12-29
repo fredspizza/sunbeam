@@ -760,10 +760,12 @@ export type HostMessage =
   /** An image file dropped from the Explorer (#59), read by the host: downscale it and send `attachImage`. */
   | { type: 'prepareImage'; name: string; mimeType: string; data: string; uri: string }
   /** A short notice under the composer (#59), e.g. why an image was not attached. */
-  | { type: 'composerNotice'; text: string }
+  /** `sticky` (#316): shown until dismissed, edited or sent, not hidden after a while. */
+  | { type: 'composerNotice'; text: string; sticky?: boolean | undefined }
   | { type: 'scrollTo'; itemId: string }
   /** Queued prompts handed back (edit, cancel, disconnect): put the text into the composer. */
-  | { type: 'restoreInput'; text: string }
+  /** `restoreId` (#316): the next `draft` carries it once the composer holds the text. */
+  | { type: 'restoreInput'; text: string; restoreId?: string | undefined }
   /** The prompt editor (#94): replace the composer's text (only when nothing is typed, with `onlyIfEmpty`). */
   | { type: 'setInput'; text: string; onlyIfEmpty: boolean }
   /**
@@ -834,7 +836,8 @@ export type WebviewMessage =
   /** The Reset button (#180): a new session takes this one's place; `draft` (the composer's text) moves along. */
   | { type: 'resetSession'; draft: string }
   /** Unsent composer draft mirrored to the host so replacing an un-deserialized tab keeps it (#281). */
-  | { type: 'draft'; text: string }
+  /** `restoreId` (#316): this draft holds the restored input with that id. */
+  | { type: 'draft'; text: string; restoreId?: string | undefined }
   | { type: 'removeAttachment'; id: string }
   /** A pasted or dropped image (#59), already downscaled: base64 `data`; `uri` for a file from the Explorer. */
   | { type: 'attachImage'; name: string; mimeType: string; data: string; uri?: string | undefined }

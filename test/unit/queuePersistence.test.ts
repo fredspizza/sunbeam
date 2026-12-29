@@ -10,6 +10,7 @@ import {
   parseSavedQueues,
   QUEUED_PROMPTS_KEY,
   QueuePersistence,
+  restoreNotices,
   savedPrompts,
 } from '../../src/model/queuePersistence';
 import { emptySessionData, type SessionLive } from '../../src/model/types';
@@ -41,10 +42,11 @@ const image = (name: string) => ({
 });
 
 suite('Queued prompts saved across reloads (#316)', () => {
-  test('saved oldest first: restored draft, prompt being sent, queue; no images, title or turn', () => {
+  test('saved oldest first: handed and restored drafts, prompt being sent, queue; no image data, title or turn', () => {
     const turn = { start: () => undefined, end: () => undefined };
     const node = session({
-      restoredDraft: { id: 'r', text: 'draft', attachments: [], notices: ['older note'] },
+      handedDraft: { id: 'h', text: 'handed', attachments: [] },
+      restoredDraft: { id: 'r', text: 'draft', attachments: [], droppedImages: ['old.png'] },
       sendingPrompt: { id: 'q1', text: 'sending', attachments: [image('a.png')] },
       queuedPrompts: [
         {
@@ -61,18 +63,64 @@ suite('Queued prompts saved across reloads (#316)', () => {
       ],
     });
     assert.deepEqual(savedPrompts(node), [
-      { text: 'draft', attachments: [], notices: ['older note'] },
-      {
-        text: 'sending',
-        attachments: [],
-        notices: [imagesNotSavedNotice(['a.png']), MAYBE_SENT_NOTICE],
-      },
+      { text: 'handed', attachments: [] },
+      { text: 'draft', attachments: [], droppedImages: ['old.png'] },
+      { text: 'sending', attachments: [], droppedImages: ['a.png'], maybeSent: true },
       {
         text: 'queued',
         attachments: [{ uri: 'file:///w/a.ts', name: 'a.ts:1-2', text: 'code' }],
-        notices: ['2 images were not kept when the window closed: attach them again.'],
+        droppedImages: ['b.png', 'c.png'],
       },
     ]);
+  });
+
+  test('notices name the left-out images (and count the rest) and say when a prompt may have been sent', () => {
+    assert.equal(
+      imagesNotSavedNotice(['a.png']),
+      'a.png was not kept when the window closed: attach it again.',
+    );
+    assert.equal(
+      imagesNotSavedNotice(['a.png', 'b.png']),
+      'a.png and b.png were not kept when the window closed: attach them again.',
+    );
+    assert.equal(
+      imagesNotSavedNotice(['a.png', 'b.png', 'c.png', 'd.png', 'e.png']),
+      'a.png, b.png, c.png and 2 more were not kept when the window closed: attach them again.',
+    );
+    assert.deepEqual(
+      restoreNotices({ text: 'x', attachments: [], droppedImages: ['a.png'], maybeSent: true }),
+      [MAYBE_SENT_NOTICE, imagesNotSavedNotice(['a.png'])],
+    );
+    assert.deepEqual(restoreNotices({ text: 'x', attachments: [] }), []);
+  });
+
+  test('a failed write is logged without the prompts and does not break later writes', async () => {
+    const warnings: string[] = [];
+    let fail = true;
+    const kv = new Map<string, unknown>();
+    const queues = new QueuePersistence(
+      {
+        get: (k) => kv.get(k),
+        update: (k, v) => {
+          if (fail) return Promise.reject(new Error('disk full'));
+          kv.set(k, v);
+          return Promise.resolve();
+        },
+      },
+      {
+        info: () => undefined,
+        debug: () => undefined,
+        error: () => undefined,
+        warn: (m) => warnings.push(m),
+      },
+    );
+    queues.save(session({ queuedPrompts: [{ id: 'q', text: 'secret', attachments: [] }] }));
+    await queues.flush();
+    assert.deepEqual(warnings, ['Could not save queued prompts: disk full']);
+    fail = false;
+    queues.save(session({ queuedPrompts: [{ id: 'q', text: 'later', attachments: [] }] }));
+    await queues.flush();
+    assert.deepEqual(kv.get(QUEUED_PROMPTS_KEY), { s: [{ text: 'later', attachments: [] }] });
   });
 
   test('stored data is untrusted: malformed entries and fields are dropped', () => {
@@ -81,8 +129,10 @@ suite('Queued prompts saved across reloads (#316)', () => {
         {
           text: 'keep',
           attachments: [{ uri: 'file:///x', name: 'x' }, { uri: 1 }, 'junk'],
-          notices: ['n', 2],
+          droppedImages: ['n.png', 2],
+          maybeSent: 'yes',
         },
+        { text: '', attachments: [], droppedImages: ['only.png'], maybeSent: true },
         { text: 5 },
         { text: '   ', attachments: [] },
         null,
@@ -92,7 +142,8 @@ suite('Queued prompts saved across reloads (#316)', () => {
     });
     assert.deepEqual([...parsed.keys()], ['good']);
     assert.deepEqual(parsed.get('good'), [
-      { text: 'keep', attachments: [{ uri: 'file:///x', name: 'x' }], notices: ['n'] },
+      { text: 'keep', attachments: [{ uri: 'file:///x', name: 'x' }], droppedImages: ['n.png'] },
+      { text: '', attachments: [], droppedImages: ['only.png'], maybeSent: true },
     ]);
     assert.equal(parseSavedQueues(undefined).size, 0);
     assert.equal(parseSavedQueues([1, 2]).size, 0);

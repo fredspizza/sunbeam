@@ -737,11 +737,26 @@ export class SessionStore {
     return taken;
   }
 
-  /** #316: the request of the prompt `takeQueuedPrompt` marked as sending is out (or it was not sent at all). */
-  sentQueuedPrompt(id: string, queuedId: string): void {
+  /**
+   * #316: the prompt `takeQueuedPrompt` marked as sending is done with: its turn ended, or `handBack` when it was not
+   * sent after all (`queue`: first in line again) or failed (`composer`, `maybeSent` when its request may have
+   * reached the agent).
+   */
+  sentQueuedPrompt(
+    id: string,
+    queuedId: string,
+    handBack?: { to: 'queue' } | { to: 'composer'; maybeSent: boolean },
+  ): void {
     const s = this.getSession(id);
-    if (s?.sendingPrompt?.id !== queuedId) return;
+    const sending = s?.sendingPrompt;
+    if (!s || sending?.id !== queuedId) return;
     s.sendingPrompt = undefined;
+    if (handBack?.to === 'queue') s.queuedPrompts.unshift(sending);
+    else if (handBack)
+      s.restoredDraft = this.mergedDraft([
+        ...(s.restoredDraft ? [s.restoredDraft] : []),
+        { ...sending, ...(handBack.maybeSent ? { maybeSent: true } : {}) },
+      ]);
     this.queueChanged(id);
   }
 
@@ -764,26 +779,55 @@ export class SessionStore {
   restoreSavedPrompts(id: string, prompts: readonly Omit<QueuedPrompt, 'id'>[]): void {
     const s = this.getSession(id);
     if (!s || !prompts.length) return;
-    s.restoredDraft = this.mergedDraft([
-      ...(s.restoredDraft ? [s.restoredDraft] : []),
-      ...prompts.map((p) => ({ ...p, id: '' })),
-    ]);
+    s.restoredDraft = this.mergedDraft([...(s.restoredDraft ? [s.restoredDraft] : []), ...prompts]);
     this.queueChanged(id);
   }
 
-  /** The restored draft, removed from the store (a chat panel puts it back into its composer). */
+  /**
+   * The restored draft, taken by a chat panel to put into its composer. #316: it stays saved as the handed draft
+   * until `confirmHandedDraft`.
+   */
   takeRestoredDraft(id: string): QueuedPrompt | undefined {
     const s = this.getSession(id);
     const draft = s?.restoredDraft;
     if (!s || !draft) return undefined;
     s.restoredDraft = undefined;
+    s.handedDraft = s.handedDraft ? this.mergedDraft([s.handedDraft, draft]) : draft;
     this.queueEmitter.fire(id);
-    return draft;
+    return s.handedDraft === draft ? draft : { ...draft, id: s.handedDraft.id };
   }
 
-  /** One draft of several prompts: their texts apart by a blank line, all their attachments and notices. */
-  private mergedDraft(parts: readonly QueuedPrompt[]): QueuedPrompt {
-    const notices = [...new Set(parts.flatMap((p) => p.notices ?? []))];
+  /** #316: the composer saved its draft after taking `handedId`: the saved copy may go. */
+  confirmHandedDraft(id: string, handedId: string): void {
+    const s = this.getSession(id);
+    if (s?.handedDraft?.id !== handedId) return;
+    s.handedDraft = undefined;
+    this.queueEmitter.fire(id);
+  }
+
+  /**
+   * #316: everything waiting for the composer of `id` (handed, restored, queued), moved to `toId`'s restored draft
+   * (a session started in its place, #152). Not the prompt being sent: it ends with its turn.
+   */
+  moveDrafts(id: string, toId: string): void {
+    const s = this.getSession(id);
+    if (!s || !this.getSession(toId)) return;
+    const parts = [
+      ...(s.handedDraft ? [s.handedDraft] : []),
+      ...(s.restoredDraft ? [s.restoredDraft] : []),
+      ...s.queuedPrompts,
+    ];
+    if (!parts.length) return;
+    s.handedDraft = undefined;
+    s.restoredDraft = undefined;
+    s.queuedPrompts = [];
+    this.restoreSavedPrompts(toId, parts);
+    this.queueChanged(id);
+  }
+
+  /** One draft of several prompts: their texts apart by a blank line, all their attachments and notes. */
+  private mergedDraft(parts: readonly Omit<QueuedPrompt, 'id'>[]): QueuedPrompt {
+    const droppedImages = parts.flatMap((p) => p.droppedImages ?? []);
     return {
       id: `q${++this.queueSeq}`,
       text: parts
@@ -791,7 +835,8 @@ export class SessionStore {
         .filter((t) => t.trim() !== '')
         .join('\n\n'),
       attachments: parts.flatMap((p) => p.attachments),
-      ...(notices.length ? { notices } : {}),
+      ...(droppedImages.length ? { droppedImages } : {}),
+      ...(parts.some((p) => p.maybeSent) ? { maybeSent: true } : {}),
     };
   }
 
