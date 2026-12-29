@@ -895,6 +895,37 @@ key: the old card turned into the new request, and its title and answer were los
 - **Tests:** `phase8.test.ts` restarts the store, the broker and the cache over one folder and checks the cards, the
   refused old keys and the saved cache. The golden dumps number the random keys in order of appearance.
 
+## #316 — Queued prompts survive a window reload, quit or crash ✅
+
+Branch: `fix/316-persist-queued-prompts`. Decisions (user, recorded in #316): a separate workspaceState key; text, file
+references and selections come back, but images do not; a note only when a prompt may already have been sent; queued
+prompts go above the unsent composer draft.
+
+- **Saved copy (`src/model/queuePersistence.ts`):** `sunbeam.queuedPrompts` in workspaceState holds, per top-level
+  session and oldest first, the restored draft no chat panel took yet, the prompt being sent and the queue. The store's
+  new immediate `onDidChangeQueue` event writes it on every change, without the store's 50 ms debounce. It works with
+  `transcript.cacheItems: 0`, and a history replay does not touch it. Delete, forget and replacement (#178) remove
+  the entry. On restore, entries of sessions without a record are pruned.
+- **Restore (`SessionService.restore`):** the saved prompts go into `restoredDraft` (`SessionStore.restoreSavedPrompts`,
+  after a draft already there), never into the queue, so nothing is sent until the user presses Enter. The chat panel
+  puts the text above what the composer has, which includes the #281 draft, and its attachments back as chips.
+- **Maybe sent:** `drainQueue` takes the prompt with `sending: true` (`SessionLive.sendingPrompt`). That slot is
+  cleared right after the `session/prompt` request is out (`prompt`'s new `onSent`), or once `prompt` returns without
+  sending. A window that closes in between saves it with the composer note "A queued prompt may already have been
+  sent…". A normal reload never sees it.
+- **Attachments:** pasted images are not saved (base64 data; the transcript cache drops them too). The saved prompt
+  carries the note "shot.png was not kept when the window closed: attach it again.", shown as the composer notice
+  together with any other notice (`QueuedPrompt.notices`). A prompt's generated-prompt title (#231) and turn scope
+  (#248) are not saved: as after a cancel, the composer gets the text back.
+- **Left as is:** once a chat panel takes the restored draft, the composer owns it. #281 then keeps only its text, so
+  file chips taken back into the composer are lost after a further reload. This was already so for any composer
+  attachment.
+- **Tests:** unit `queuePersistence.test.ts` (saved form, parsing untrusted data, writes and pruning) and
+  `sessionStore.test.ts` (merge order, notices, sending slot). In `phase8.test.ts`, a reload with resume, load and v2,
+  and with the transcript cache off; a prompt sent before the reload does not come back; a crash during the send; a
+  draft no chat panel took is kept over two reloads; orphan entries pruned. Integration `chatImages.test.ts`: the
+  composer order and notice.
+
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
 Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.

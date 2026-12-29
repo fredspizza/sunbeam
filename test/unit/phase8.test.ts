@@ -20,6 +20,11 @@ import {
   TranscriptCache,
 } from '../../src/model/persistence';
 import { type InternalEvent } from '../../src/model/events';
+import {
+  MAYBE_SENT_NOTICE,
+  QUEUED_PROMPTS_KEY,
+  QueuePersistence,
+} from '../../src/model/queuePersistence';
 import { SessionService } from '../../src/model/SessionService';
 import { SessionStore } from '../../src/model/SessionStore';
 import { TrackingBroker } from '../../src/model/TrackingBroker';
@@ -1003,6 +1008,8 @@ function window(
   ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
   /** Startup commands marked `rerunOnReconnect` (#302: none may run after an abandoned reconnect). */
   rerun: string[] = [],
+  /** Setting `transcript.cacheItems` (#316: 0 turns the cache off). */
+  cacheItems?: number,
 ): Rig {
   const logger = new MemoryLogger();
   const store = new SessionStore({ logger, debounceMs: 1 });
@@ -1021,9 +1028,18 @@ function window(
   };
   let active = 0;
   let logSequence = 0;
+  const kvStore = {
+    get: (k: string) => kv.get(k),
+    update: (k: string, v: unknown) => {
+      kv.set(k, v);
+      return Promise.resolve();
+    },
+  };
   rig.service = new SessionService({
     store,
     logger,
+    queues: new QueuePersistence(kvStore),
+    ...(cacheItems === undefined ? {} : { cacheItems: () => cacheItems }),
     reconnectConcurrency: () => concurrency,
     ...(rerun.length
       ? {
@@ -1033,16 +1049,7 @@ function window(
           }),
         }
       : {}),
-    records: new RecordPersistence(
-      {
-        get: (k) => kv.get(k),
-        update: (k, v) => {
-          kv.set(k, v);
-          return Promise.resolve();
-        },
-      },
-      1,
-    ),
+    records: new RecordPersistence(kvStore, 1),
     transcripts: new TranscriptCache(cacheDir, logger, 1),
     connections: {
       ...(ensureHarnessReady ? { ensureHarnessReady } : {}),
@@ -1126,11 +1133,135 @@ suite('phase 8: reconnect after reload (mock agent)', function () {
     variantScenarios?: VariantScenarios,
     ensureHarnessReady?: (harnessId: string, variant?: 'local' | 'registry') => Promise<void>,
     rerun?: string[],
+    cacheItems?: number,
   ) => {
-    const r = window(kv, cacheDir, concurrency, log, variantScenarios, ensureHarnessReady, rerun);
+    const r = window(
+      kv,
+      cacheDir,
+      concurrency,
+      log,
+      variantScenarios,
+      ensureHarnessReady,
+      rerun,
+      cacheItems,
+    );
     rigs.push(r);
     return r;
   };
+
+  /** Prompts that reached the agent as user messages. */
+  const userTexts = (store: SessionStore, id: string) =>
+    texts(store, id).filter((t) => t.startsWith('user:'));
+
+  for (const [scenario, cacheItems] of [
+    ['reconnect-resume', undefined],
+    ['reconnect-load', undefined],
+    ['reconnect-v2', undefined],
+    ['reconnect-resume', 0],
+  ] as const)
+    test(`#316: queued prompts come back to the composer after a reload, unsent (${scenario}${
+      cacheItems === 0 ? ', no transcript cache' : ''
+    })`, async () => {
+      const kv = new Map<string, unknown>();
+      const before = open(kv, undefined, undefined, undefined, undefined, undefined, cacheItems);
+      const s = await before.service.startSession(scenario, dir);
+      await before.service.prompt(s.id, 'hello');
+      // A turn still running when the window closes: what is typed meanwhile waits in the queue.
+      before.store.setPromptInFlight(s.id, true);
+      const file = { uri: `file://${dir}/a.txt`, name: 'a.txt' };
+      const selection = { uri: `file://${dir}/a.txt`, name: 'a.txt:1', text: 'line1' };
+      const image = { uri: '', name: 'shot.png', image: { data: 'aGk=', mimeType: 'image/png' } };
+      await before.service.submit(s.id, 'first queued', [file]);
+      await before.service.submit(s.id, 'second queued', [selection, image]);
+      await closeWindow(before);
+
+      const after = open(kv, undefined, undefined, undefined, undefined, undefined, cacheItems);
+      await after.service.restore();
+      await after.service.reconnect(s.id);
+      after.store.flush();
+      await new Promise((res) => setTimeout(res, 50));
+      const node = after.store.getSession(s.id)!;
+      assert.equal(node.connected, true);
+      assert.deepEqual(node.queuedPrompts, [], 'nothing waits to be sent');
+      assert.ok(
+        !userTexts(after.store, s.id).some((t) => t.includes('queued')),
+        'not sent to the agent',
+      );
+      const draft = after.store.takeRestoredDraft(s.id);
+      assert.equal(draft?.text, 'first queued\n\nsecond queued', 'in their original order');
+      assert.deepEqual(draft.attachments, [file, selection], 'the image is left out');
+      assert.deepEqual(draft.notices, [
+        'shot.png was not kept when the window closed: attach it again.',
+      ]);
+      // Taken by a chat panel: the composer has it now (#281 keeps its text), the saved copy goes.
+      await new Promise((res) => setTimeout(res, 0));
+      assert.equal((kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown>)[s.id], undefined);
+    });
+
+  test('#316: a queued prompt sent before the reload does not come back', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-resume', dir);
+    await before.service.prompt(s.id, 'hello');
+    before.store.setPromptInFlight(s.id, true);
+    await before.service.submit(s.id, 'queued then sent');
+    assert.equal(
+      (kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown[]>)[s.id]?.length,
+      1,
+      'saved at once, before the store debounce',
+    );
+    before.store.setPromptInFlight(s.id, false);
+    await waitFor(
+      () => userTexts(before.store, s.id).includes('user:queued then sent'),
+      5000,
+      'queued prompt sent',
+    );
+    await waitFor(() => before.store.get(s.id)?.state === 'idle', 5000, 'turn ended');
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(after.store.takeRestoredDraft(s.id), undefined);
+    assert.deepEqual(kv.get(QUEUED_PROMPTS_KEY), {});
+  });
+
+  test('#316: a window closing while a queued prompt is sent gives it back with a note', async () => {
+    const kv = new Map<string, unknown>();
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-resume', dir);
+    await before.service.prompt(s.id, 'hello');
+    before.store.setPromptInFlight(s.id, true);
+    await before.service.submit(s.id, 'maybe sent');
+    await before.service.submit(s.id, 'still queued');
+    // The crash falls between the prompt leaving the queue and its request going out.
+    before.store.takeQueuedPrompt(s.id, undefined, { sending: true });
+    await closeWindow(before);
+
+    const after = open(kv);
+    await after.service.restore();
+    const draft = after.store.takeRestoredDraft(s.id);
+    assert.equal(draft?.text, 'maybe sent\n\nstill queued');
+    assert.deepEqual(draft.notices, [MAYBE_SENT_NOTICE]);
+  });
+
+  test('#316: saved prompts of a deleted session are dropped; a draft no panel took survives reloads', async () => {
+    const kv = new Map<string, unknown>();
+    kv.set(QUEUED_PROMPTS_KEY, { gone: [{ text: 'orphan', attachments: [] }] });
+    const before = open(kv);
+    const s = await before.service.startSession('reconnect-resume', dir);
+    await before.service.prompt(s.id, 'hello');
+    before.store.setPromptInFlight(s.id, true);
+    await before.service.submit(s.id, 'queued');
+    await closeWindow(before);
+    // Two reloads without a chat panel taking the draft: it stays saved.
+    const middle = open(kv);
+    await middle.service.restore();
+    await closeWindow(middle);
+    const after = open(kv);
+    await after.service.restore();
+    assert.equal(after.store.takeRestoredDraft(s.id)?.text, 'queued');
+    assert.equal((kv.get(QUEUED_PROMPTS_KEY) as Record<string, unknown>)['gone'], undefined);
+  });
 
   test('resume, load and neither: each follows its path; replay vs cache; subagents; missing cwd', async () => {
     const kv = new Map<string, unknown>();

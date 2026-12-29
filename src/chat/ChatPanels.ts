@@ -714,7 +714,12 @@ class ChatPanel implements vscode.Disposable {
       this.addAttachment(a);
     }
     this.post({ type: 'restoreInput', text: prompt.text });
-    if (dropped.length) this.notice(imagesNotRestoredNotice(dropped, reason));
+    // #316: what a window reload left out, or a prompt that may have been sent already.
+    const notices = [
+      ...(prompt.notices ?? []),
+      ...(dropped.length ? [imagesNotRestoredNotice(dropped, reason)] : []),
+    ];
+    if (notices.length) this.notice(notices.join(' '));
   }
 
   /** Queued prompts handed back by a cancel or a disconnect, once the webview can show them. */

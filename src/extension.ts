@@ -38,6 +38,7 @@ import { VscodeUiControl } from './mcp/ui/VscodeUiControl';
 import { LoopbackMcpServer } from './mcp/LoopbackMcpServer';
 import { VscodeIdeContext } from './mcp/ide/VscodeIdeContext';
 import { RecordPersistence, TranscriptCache } from './model/persistence';
+import { QueuePersistence } from './model/queuePersistence';
 import { QuotaTracker } from './model/QuotaTracker';
 import { type ReconnectOutcome, SessionService } from './model/SessionService';
 import { DEFAULT_MAX_TERMINAL_OUTPUT, SessionStore } from './model/SessionStore';
@@ -204,6 +205,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
   });
   const records = new RecordPersistence(context.workspaceState);
+  const queues = new QueuePersistence(context.workspaceState);
   const transcripts = new TranscriptCache(
     vscode.Uri.joinPath(context.storageUri ?? context.globalStorageUri, 'transcripts').fsPath,
     log,
@@ -343,6 +345,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     connections: manager,
     records,
     transcripts,
+    queues,
     baseRefs: gitService,
     logger: log,
     cacheItems: () => settings().get<number>('transcript.cacheItems', 500),

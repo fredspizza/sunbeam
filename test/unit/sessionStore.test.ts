@@ -489,6 +489,40 @@ suite('SessionStore', () => {
   });
 });
 
+suite('Queued prompts across reloads (#316)', () => {
+  test('saved prompts join a restored draft after it, with their notices once each', () => {
+    const { store } = newStore();
+    store.addSession(record('s'), { connected: true });
+    const changes: string[] = [];
+    store.onDidChangeQueue((id) => changes.push(id));
+    store.enqueuePrompt('s', 'typed earlier', []);
+    store.restoreQueue('s');
+    store.restoreSavedPrompts('s', [
+      { text: 'saved one', attachments: [{ uri: 'file:///a', name: 'a' }], notices: ['note'] },
+      { text: '  ', attachments: [], notices: ['note', 'other'] },
+    ]);
+    store.restoreSavedPrompts('s', []);
+    assert.deepEqual(changes, ['s', 's', 's'], 'immediate, one per change');
+    const draft = store.takeRestoredDraft('s');
+    assert.equal(draft?.text, 'typed earlier\n\nsaved one');
+    assert.deepEqual(draft.attachments, [{ uri: 'file:///a', name: 'a' }]);
+    assert.deepEqual(draft.notices, ['note', 'other']);
+    assert.deepEqual(changes, ['s', 's', 's', 's'], 'taking it is a change too');
+  });
+
+  test('a prompt taken for sending stays the sending prompt until it is out', () => {
+    const { store } = newStore();
+    store.addSession(record('s'), { connected: true });
+    store.enqueuePrompt('s', 'one', []);
+    const taken = store.takeQueuedPrompt('s', undefined, { sending: true })!;
+    assert.equal(store.getSession('s')?.sendingPrompt, taken);
+    store.sentQueuedPrompt('s', 'another');
+    assert.equal(store.getSession('s')?.sendingPrompt, taken, 'only its own id clears it');
+    store.sentQueuedPrompt('s', taken.id);
+    assert.equal(store.getSession('s')?.sendingPrompt, undefined);
+  });
+});
+
 suite('Steering and async questions (#84)', () => {
   test('async questions: running while the turn runs, requires_action once it ended', () => {
     const top = { kind: 'session' as const, connected: true, pendingRequests: 0 };

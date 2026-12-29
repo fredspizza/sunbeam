@@ -160,6 +160,30 @@ suite('Chat images (integration, #59)', function () {
     );
   });
 
+  test('#316: prompts saved by a closed window come back above the unsent draft, with their notices', async () => {
+    const id = await open('mock-images');
+    api.chat.testInput(id, 'unsent draft');
+    await waitFor(() => rendered(id)?.input === 'unsent draft', 10_000, 'draft typed');
+    api.store.restoreSavedPrompts(id, [
+      { text: 'first queued', attachments: [] },
+      {
+        text: 'second queued',
+        attachments: [],
+        notices: ['shot.png was not kept when the window closed: attach it again.'],
+      },
+    ]);
+    await waitFor(
+      () => rendered(id)?.input === 'first queued\n\nsecond queued\n\nunsent draft',
+      10_000,
+      'queued prompts above the draft',
+    );
+    assert.equal(
+      rendered(id)?.composerNotice,
+      'shot.png was not kept when the window closed: attach it again.',
+    );
+    assert.equal(api.store.getSession(id)?.restoredDraft, undefined, 'taken by the chat panel');
+  });
+
   test('a paste with text and an image pastes the text only (#145)', async () => {
     const id = await open('mock-images');
     // Excel, Word and Finder put text and an image on the clipboard: the image is not attached.
