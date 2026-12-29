@@ -917,6 +917,17 @@ Branch: `fix/317-permission-outcome-cache`. Decisions recorded on #317.
   - `npm run check:full` passed after the fixes: 1026 unit and 279 integration tests; lines 90.73 %, branches
     86.68 %.
 
+## #315 — A new permission request no longer takes over an old card after a restart
+
+Branch: `fix/315-request-keys`. Request keys came from a counter that restarted with the extension, while cached cards
+keep their keys. After a reload that resumes with the cached transcript, the first new request reused an old card's
+key: the old card turned into the new request, and its title and answer were lost, in the cache too.
+
+- **Fix (`src/model/TrackingBroker.ts`):** the key is `<kind>-<random UUID>`, for permissions and elicitations. Existing
+  caches need no migration: a new key can't match an old `permission-1`.
+- **Tests:** `phase8.test.ts` restarts the store, the broker and the cache over one folder and checks the cards, the
+  refused old keys and the saved cache. The golden dumps number the random keys in order of appearance.
+
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
 Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
@@ -5213,6 +5224,9 @@ last active chat tab, then the selected session.
     chat with a second session connected and no picker; the history list's order, three-line rows, no details
     pane, filtering, the empty state, picking without sending and the button closing it. The button-row test lists
     the new button.
+
+- Alt+K now falls back to the selected session when the last active chat is disconnected. With multiple
+  connected sessions, this avoids an unnecessary picker. The focus shortcut still opens a disconnected chat.
 
 `npm run check:full` passed: 276 unit tests, 85 integration tests, the packaging gate and the VSIX smoke test. Not
 tried by hand in the Extension Development Host or against the real agent.

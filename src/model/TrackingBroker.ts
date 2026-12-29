@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+import { randomUUID } from 'node:crypto';
 import { whenAborted, type InteractionBroker } from '../acp/InteractionBroker';
 import {
   type ElicitationRequest,
@@ -79,7 +80,6 @@ function elicitationLabel(result: ElicitationResult): string {
  * Tests replace the user-facing side with `setInner` (a scripted broker); pending requests are still tracked.
  */
 export class TrackingBroker implements InteractionBroker {
-  private sequence = 0;
   private inner: InteractionBroker | undefined;
   private readonly waiting = new Map<string, Waiting>();
 
@@ -154,7 +154,8 @@ export class TrackingBroker implements InteractionBroker {
     label: (answer: T) => string,
     answers?: (answer: T) => ElicitationAnswers | undefined,
   ): Promise<T> {
-    const key = `${request.kind}-${++this.sequence}`;
+    // Cached cards keep their keys across restarts, so a key must never be used twice (#315).
+    const key = `${request.kind}-${randomUUID()}`;
     // Async questions (#84) do not block the turn: the session stays running while they are open.
     const async = request.kind === 'elicitation' && request.value.async === true;
     this.store.addPending(
