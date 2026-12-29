@@ -901,6 +901,7 @@ Branch: `fix/317-permission-outcome-cache`. Decisions recorded on #317.
   60 s and checks that the file holds each outcome within 2 s. It fails without the new event. The hydrate test
   expects the new label. The 150 ms host kill from the issue is not automated; the unit test covers the write it
   depends on.
+- `npm run check:full` passed: 1023 unit and 279 integration tests; lines 90.73 %, branches 86.64 %.
 
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
