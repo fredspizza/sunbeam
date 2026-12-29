@@ -705,6 +705,10 @@ export interface QueuedPrompt {
   title?: string | undefined;
   /** #248: handed to the turn that sends it. */
   turn?: TurnScope | undefined;
+  /** #316: names of images a window reload left out; the composer asks to attach them again. */
+  droppedImages?: string[] | undefined;
+  /** #316: a window closed while it was being sent: the agent may have it already; the composer says so. */
+  maybeSent?: boolean | undefined;
 }
 
 export interface SessionLive extends SessionData {
@@ -720,10 +724,24 @@ export interface SessionLive extends SessionData {
    * The session counts as busy and its composer is disabled, so nothing typed meanwhile is lost with its tab.
    */
   replacing?: boolean | undefined;
-  /** Prompts waiting for the current turn to end, oldest first (in memory only). */
+  /** Prompts waiting for the current turn to end, oldest first (saved across reloads by `QueuePersistence`, #316). */
   queuedPrompts: QueuedPrompt[];
-  /** Queued prompts handed back to the composer (cancel, disconnect) until a chat panel takes them. */
+  /**
+   * Queued prompts handed back to the composer (cancel, disconnect, window reload) until a chat panel takes them
+   * (saved across reloads, #316).
+   */
   restoredDraft?: QueuedPrompt | undefined;
+  /**
+   * #316: the restored draft a chat panel took, until the panel reports its composer draft saved (#281). Saved
+   * across reloads meanwhile, so a window that closes before that still gives it back.
+   */
+  handedDraft?: QueuedPrompt | undefined;
+  /**
+   * #316: the queued prompt being sent, from leaving the queue until its turn ends (or the window closes in order:
+   * the request is out by then). A window that crashes meanwhile gives it back to the composer, noting that it may
+   * have been sent; a failed send gives it back at once.
+   */
+  sendingPrompt?: QueuedPrompt | undefined;
   /** Session operations the agent supports (known once connected). */
   capabilities?: SessionCapabilities | undefined;
   /**

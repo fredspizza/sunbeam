@@ -928,6 +928,60 @@ key: the old card turned into the new request, and its title and answer were los
 - **Tests:** `phase8.test.ts` restarts the store, the broker and the cache over one folder and checks the cards, the
   refused old keys and the saved cache. The golden dumps number the random keys in order of appearance.
 
+## #316 — Queued prompts survive a window reload, quit or crash ✅
+
+Branch: `fix/316-persist-queued-prompts`. Decisions (user, recorded in #316): a separate workspaceState key; text, file
+references and selections come back, but images do not; a note only when a prompt may already have been sent; queued
+prompts go above the unsent composer draft.
+
+- **Saved copy (`src/model/queuePersistence.ts`):** `sunbeam.queuedPrompts` in workspaceState holds, per top-level
+  session and oldest first, the draft a chat panel took but has not saved yet, the restored draft no panel took, the
+  prompt being sent and the queue. The store's new immediate `onDidChangeQueue` event writes it on every change,
+  without the store's 50 ms debounce. It works with `transcript.cacheItems: 0`, and a history replay does not touch it.
+  Delete, forget and replacement (#178) remove the entry. On restore, entries of sessions without a record are pruned;
+  `handOff` (Reset, `/clear`) therefore stores the new session's record at once, before moving the queue to it. A
+  failed write is logged (never the prompts' text) and never rejects.
+- **Restore (`SessionService.restore`):** the saved prompts go into `restoredDraft` (`SessionStore.restoreSavedPrompts`,
+  after a draft already there), never into the queue, so nothing is sent until the user presses Enter. The chat panel
+  puts the text above what the composer has, which includes the #281 draft, and its attachments back as chips. A
+  session started fresh on reconnect (#152: it never ran a prompt, e.g. a replacement holding a handed-over queue)
+  passes everything waiting for its composer to the new session (`SessionStore.moveDrafts`).
+- **Handed draft:** a draft the panel took stays saved (`SessionLive.handedDraft`) until the webview reports its
+  composer draft (#281) with the restore's id (`restoreInput` → `draft` with `restoreId`). The webview's
+  `restoreInput` now sends that draft at once; before, a programmatic restore was not mirrored until the next edit.
+- **Being sent:** `drainQueue` takes the prompt with `sending: true` (`SessionLive.sendingPrompt`) and waits for that
+  mark to be stored before sending (the session counts as busy meanwhile). The mark stays until the turn ends, so a
+  crash during the turn gives the prompt back with the note "A queued prompt may already have been sent…". A window
+  closing in order (`dispose`) clears it for a prompt whose turn runs and puts one not sent yet first in the queue
+  again, so a normal reload shows no note. A send that fails goes back to the composer instead of being dropped,
+  noting that it may have been sent once its request went out. Stored means accepted by VS Code's storage, which
+  writes to disk shortly after: a crash of the whole application right then can still lose the last change.
+- **Attachments:** pasted images are not saved (base64 data; the transcript cache drops them too). Their names are
+  (`QueuedPrompt.droppedImages`), merged with the prompts, so the note names them all ("a.png, b.png, c.png and 2
+  more were not kept…"). A prompt's generated-prompt title (#231) and turn scope (#248) are not saved: as after a
+  cancel, the composer gets the text back.
+- **Notices:** restore notes stay in the composer until dismissed (new Dismiss link), edited or sent, instead of
+  hiding after 8 s (`composerNotice` with `sticky`).
+- **Left as is:** once the composer has saved the restored draft, it owns it. #281 keeps only its text, so file chips
+  taken back into the composer are lost after a further reload. This was already so for any composer attachment.
+- **Review committee (Claude, Antigravity, Codex):** all eight findings fixed as above (draft lost on `startFresh`,
+  draft dropped before the composer saved it, record not stored before `handOff`, prompt dropped on a failed send,
+  "being sent" mark stored after the send, image notice counting too few, rejected writes, notices hiding after 8 s).
+  Codex also flagged Alt+K's candidates (temporary and delegate sessions), which came from main (#310) → separate
+  issue (#367).
+- **Tests:** unit `queuePersistence.test.ts` (saved form, notices, parsing untrusted data, writes, failed writes and
+  pruning), `sessionStore.test.ts` (merge order, image names, handed draft, `moveDrafts`, sending slot and hand-back)
+  and `sessionService.test.ts` (a failed send goes back to the composer). In `phase8.test.ts`, a reload with resume,
+  load and v2, and with the transcript cache off; a prompt sent before the reload does not come back; a crash during
+  the send; a handed draft never saved comes back; `startFresh` carries the prompts; an orderly close with a prompt
+  in flight and one not sent yet; a draft no chat panel took is kept over two reloads; orphan entries pruned.
+  Integration `chatImages.test.ts`: the composer order, the handed draft confirmed, and the notice kept past 8 s
+  until an edit.
+- `npm run check:full` passed after the review fixes: 1044 unit and 280 integration tests; lines 90.78 %, branches
+  86.75 %. A first run failed: the new Dismiss button had no tooltip (#108) and counted as a button beside the input;
+  three more chat tests failed only because the first left its permission card unanswered. A missing copyright header
+  in `src/chat/selectionTarget.ts` (from main) also failed ESLint and is added.
+
 ## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
 
 Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.

@@ -44,6 +44,7 @@ import {
   type TranscriptCache,
 } from './persistence';
 import { type SessionStore } from './SessionStore';
+import { type QueuePersistence } from './queuePersistence';
 import { turnActive } from './stateDeriver';
 import { replacementPatches, type SessionOrigin } from './replaceSession';
 import {
@@ -196,6 +197,8 @@ export interface SessionServiceOptions {
   connections: ConnectionProvider;
   records: RecordPersistence;
   transcripts?: TranscriptCache | undefined;
+  /** #316: queued prompts saved across window reloads (none in tests that do not need them). */
+  queues?: QueuePersistence | undefined;
   /** Records base branch and start commit at session creation (phase 5 `GitService`). */
   baseRefs?: BaseRefSource | undefined;
   logger: Logger;
@@ -328,6 +331,8 @@ export class SessionService {
   private readonly handOffs = new Map<string, string>();
   /** #180: replacements whose queue waits for their startup (first prompt) before it drains. */
   private readonly held = new Set<string>();
+  /** #316: sessions whose next queued prompt waits for its "being sent" mark to be stored (they count as busy). */
+  private readonly persisting = new Set<string>();
   /** The user (or Sunbeam) asked a top-level session's turn to stop: Cancel or Close (#29 records it as cancelled). */
   readonly onDidRequestStop = this.stopEmitter.event;
   /** #303: connections shut down on purpose (Archive, Close, Delete, Forget): a prompt they cut off is no error. */
@@ -336,11 +341,15 @@ export class SessionService {
   constructor(private readonly options: SessionServiceOptions) {
     this.now = options.now ?? (() => new Date());
     this.limiter = new Limiter(options.reconnectConcurrency ?? (() => 3));
-    const { store, records } = options;
+    const { store, records, queues } = options;
     this.disposables.push(
       store.onDidChangeRecord((r) => {
         records.upsert(r);
         this.noteArchive(r.id, r.archived);
+      }),
+      store.onDidChangeQueue((id) => {
+        const node = store.getSession(id);
+        if (node) queues?.save(node);
       }),
       store.onDidChangeSession((c) => {
         // A replay in progress must not overwrite the cache: if it fails, the cache is shown again.
@@ -378,6 +387,7 @@ export class SessionService {
     return (
       node.replacing === true ||
       this.held.has(node.record.id) ||
+      this.persisting.has(node.record.id) ||
       turnActive(node) ||
       this.isStopping(node.record.id)
     );
@@ -474,16 +484,53 @@ export class SessionService {
     if (!node?.connected || !node.queuedPrompts.length || store.isReplaying(id)) return;
     // `requires_action` without being busy: only async questions are open (#84).
     if (this.isBusy(node) || (node.state !== 'idle' && node.state !== 'requires_action')) return;
-    const next = store.takeQueuedPrompt(id);
+    // #316: saved as being sent until its turn ends, so a window that crashes meanwhile gives it back (it may have
+    // been sent). The mark is stored before the prompt goes out; the session counts as busy until then.
+    const next = store.takeQueuedPrompt(id, undefined, { sending: true });
     if (!next) return;
-    // `prompt` marks the turn in flight before its first await, so the next change does not send another.
-    void this.prompt(id, next.text, next.attachments, {
-      userInput: true,
-      title: next.title,
-      turn: next.turn,
-    }).catch((err: unknown) => {
-      logger.error(`Queued prompt failed for ${id}: ${errorMessage(err)}`);
-    });
+    const send = () => {
+      this.persisting.delete(id);
+      const now = store.getSession(id);
+      if (!now || now.sendingPrompt?.id !== next.id) return;
+      if (!now.connected || this.isStopping(id)) {
+        store.sentQueuedPrompt(id, next.id, { to: 'composer', maybeSent: false });
+        return;
+      }
+      if (
+        store.isReplaying(id) ||
+        this.isBusy(now) ||
+        (now.state !== 'idle' && now.state !== 'requires_action')
+      ) {
+        store.sentQueuedPrompt(id, next.id, { to: 'queue' });
+        return;
+      }
+      let sent = false;
+      // `prompt` marks the turn in flight before its first await, so the next change does not send another.
+      void this.prompt(id, next.text, next.attachments, {
+        userInput: true,
+        title: next.title,
+        turn: next.turn,
+        onSent: () => {
+          sent = true;
+        },
+      }).then(
+        () => {
+          store.sentQueuedPrompt(id, next.id);
+        },
+        (err: unknown) => {
+          logger.error(`Queued prompt failed for ${id}: ${errorMessage(err)}`);
+          // Back to the composer, not dropped: the user decides whether to send it again.
+          store.sentQueuedPrompt(id, next.id, { to: 'composer', maybeSent: sent });
+        },
+      );
+    };
+    const { queues } = this.options;
+    if (!queues) {
+      send();
+      return;
+    }
+    this.persisting.add(id);
+    void queues.flush().then(send);
   }
 
   /** `now`: write at once instead of at the end of the debounce window (#317). */
@@ -969,7 +1016,8 @@ export class SessionService {
    * working directory is gone are marked "missing folder".
    */
   async restore(): Promise<void> {
-    const { store, records, transcripts } = this.options;
+    const { store, records, transcripts, queues } = this.options;
+    queues?.prune((id) => records.get(id) !== undefined);
     for (const loaded of records.load()) {
       if (store.get(loaded.id)) continue;
       let record = loaded;
@@ -1001,6 +1049,8 @@ export class SessionService {
         records.upsert(record);
       }
       store.addSession(record, { connected: false });
+      // #316: prompts queued in the window that closed go back to the composer, never sent unasked.
+      if (queues) store.restoreSavedPrompts(record.id, queues.get(record.id));
       // #152: a session whose resume failed before shows why and waits for a manual Reconnect.
       const failed = reconnectFailureOf(record);
       if (failed) store.setIssue(record.id, { kind: 'failed', message: failed.message });
@@ -1395,8 +1445,11 @@ export class SessionService {
       logger.info(`Session ${fresh.id} was archived while it started; closing it`);
       await this.close(fresh.id);
     }
+    // #316: prompts waiting for the old session's composer (restored after a reload, queued) go to the new one.
+    store.moveDrafts(old.id, fresh.id);
     store.removeSession(old.id);
     records.remove(old.id);
+    this.options.queues?.remove(old.id);
     await transcripts?.remove(old.id);
     logger.info(`Session ${old.id} never ran a prompt; started ${fresh.id} in its place`);
     store.addDivider(fresh.id, 'New session — the previous one never ran a prompt');
@@ -1499,6 +1552,8 @@ export class SessionService {
       userInput?: boolean;
       title?: string | undefined;
       turn?: TurnScope | undefined;
+      /** #316: the `session/prompt` request is being sent (not called when the prompt is not sent). */
+      onSent?: (() => void) | undefined;
     } = {},
   ): Promise<PromptResult> {
     const node = this.requireTopLevel(id, 'Prompting');
@@ -1536,7 +1591,9 @@ export class SessionService {
     } else store.expectTitle(id, options.title, body);
     options.turn?.start(id);
     try {
-      const result = await connection.prompt(id, attachments.length ? input : text);
+      const pending = connection.prompt(id, attachments.length ? input : text);
+      options.onSent?.();
+      const result = await pending;
       // v2: the message ID arrives with the turn's end; name it in case its text did not match (#231).
       if (connection.protocolVersion !== 1 && options.title && result.messageId)
         store.nameMessage(id, result.messageId, options.title);
@@ -1623,6 +1680,9 @@ export class SessionService {
    */
   handOff(oldId: string, newId: string): void {
     this.requireTopLevel(newId, 'Replacing');
+    // #316: the new session's record is stored before its saved queue, so a crash right after does not drop the queue
+    // as one without a record.
+    void this.options.records.flush();
     const moved = this.takeQueuedPrompts(oldId);
     this.held.add(newId);
     this.handOffs.set(oldId, newId);
@@ -1937,6 +1997,7 @@ export class SessionService {
     this.detach(id);
     this.options.store.removeSession(id);
     this.options.records.remove(id);
+    this.options.queues?.remove(id);
     await this.options.transcripts?.remove(id);
   }
 
@@ -1975,20 +2036,31 @@ export class SessionService {
     this.detach(id);
     this.options.store.removeSession(id);
     this.options.records.remove(id);
+    this.options.queues?.remove(id);
     await this.options.transcripts?.remove(id);
   }
 
   /** Stops listening and writes pending records and transcript caches (deactivate; connections close after). */
   async dispose(): Promise<void> {
+    const { store } = this.options;
     // Changes still inside the store's debounce window must reach the cache too.
-    for (const s of this.options.store.topLevel())
-      if (s.transcript.length && !this.options.store.isReplaying(s.id)) this.scheduleCache(s.id);
+    for (const s of store.topLevel())
+      if (s.transcript.length && !store.isReplaying(s.id)) this.scheduleCache(s.id);
+    // #316: a window closing in order: a queued prompt whose turn runs was sent (no "maybe sent" after the reload);
+    // one still waiting to go out is first in the queue again.
+    for (const s of store.topLevel()) {
+      const sending = s.sendingPrompt;
+      if (!sending) continue;
+      if (s.promptInFlight) store.sentQueuedPrompt(s.id, sending.id);
+      else store.sentQueuedPrompt(s.id, sending.id, { to: 'queue' });
+    }
     for (const d of this.disposables) d.dispose();
     for (const id of [...this.subscriptions.keys()]) this.detach(id);
     this.reconnectEmitter.dispose();
     this.replaceEmitter.dispose();
     this.stopEmitter.dispose();
     await this.options.records.flush();
+    await this.options.queues?.flush();
     await this.options.transcripts?.flush();
   }
 }

@@ -222,6 +222,7 @@ export class SessionStore {
   private readonly recordEmitter = new Emitter<SessionRecord>();
   private readonly toolCallEmitter = new Emitter<ToolCallChange>();
   private readonly quotaSourceEmitter = new Emitter<QuotaSourceChange>();
+  private readonly queueEmitter = new Emitter<string>();
   private readonly closeRequestEmitter = new Emitter<string>();
   /** Debounced, per-session change keys. */
   readonly onDidChangeSession = this.sessionEmitter.event;
@@ -233,6 +234,11 @@ export class SessionStore {
   readonly onDidUpdateToolCall = this.toolCallEmitter.event;
   /** Immediate: see `QuotaSourceChange` (#183). */
   readonly onDidChangeQuotaSource = this.quotaSourceEmitter.event;
+  /**
+   * Immediate (#316): the queued, restored or sending prompts of a top-level session changed (its id), so they can
+   * be saved before a window that closes now takes them along.
+   */
+  readonly onDidChangeQueue = this.queueEmitter.event;
   /**
    * Immediate: a request card of this session got its outcome (answered or cancelled). Fired before the answer
    * reaches the agent, so the transcript cache can save it at once (#317).
@@ -722,45 +728,135 @@ export class SessionStore {
       ...(title ? { title } : {}),
       ...(turn ? { turn } : {}),
     });
-    this.changed(id, 'queue');
+    this.queueChanged(id);
     return queuedId;
   }
 
-  /** Removes one queued prompt (oldest when `queuedId` is omitted) and returns it. */
-  takeQueuedPrompt(id: string, queuedId?: string): QueuedPrompt | undefined {
+  /**
+   * Removes one queued prompt (oldest when `queuedId` is omitted) and returns it. `sending` (#316): it is about to be
+   * sent; it stays `sendingPrompt` until `sentQueuedPrompt`.
+   */
+  takeQueuedPrompt(
+    id: string,
+    queuedId?: string,
+    { sending = false }: { sending?: boolean } = {},
+  ): QueuedPrompt | undefined {
     const s = this.getSession(id);
     if (!s) return undefined;
     const index = queuedId === undefined ? 0 : s.queuedPrompts.findIndex((q) => q.id === queuedId);
     if (index < 0 || index >= s.queuedPrompts.length) return undefined;
     const [taken] = s.queuedPrompts.splice(index, 1);
-    this.changed(id, 'queue');
+    if (sending) s.sendingPrompt = taken;
+    this.queueChanged(id);
     return taken;
+  }
+
+  /**
+   * #316: the prompt `takeQueuedPrompt` marked as sending is done with: its turn ended, or `handBack` when it was not
+   * sent after all (`queue`: first in line again) or failed (`composer`, `maybeSent` when its request may have
+   * reached the agent).
+   */
+  sentQueuedPrompt(
+    id: string,
+    queuedId: string,
+    handBack?: { to: 'queue' } | { to: 'composer'; maybeSent: boolean },
+  ): void {
+    const s = this.getSession(id);
+    const sending = s?.sendingPrompt;
+    if (!s || sending?.id !== queuedId) return;
+    s.sendingPrompt = undefined;
+    if (handBack?.to === 'queue') s.queuedPrompts.unshift(sending);
+    else if (handBack)
+      s.restoredDraft = this.mergedDraft([
+        ...(s.restoredDraft ? [s.restoredDraft] : []),
+        { ...sending, ...(handBack.maybeSent ? { maybeSent: true } : {}) },
+      ]);
+    this.queueChanged(id);
   }
 
   /** Moves every queued prompt into the restored draft (cancel, disconnect), so none is sent unasked. */
   restoreQueue(id: string): void {
     const s = this.getSession(id);
     if (!s?.queuedPrompts.length) return;
-    const parts = [...(s.restoredDraft ? [s.restoredDraft] : []), ...s.queuedPrompts];
-    s.restoredDraft = {
+    s.restoredDraft = this.mergedDraft([
+      ...(s.restoredDraft ? [s.restoredDraft] : []),
+      ...s.queuedPrompts,
+    ]);
+    s.queuedPrompts = [];
+    this.queueChanged(id);
+  }
+
+  /**
+   * #316: prompts saved by a window that closed go back to the composer, after a draft already restored (oldest
+   * first). Never sent unasked.
+   */
+  restoreSavedPrompts(id: string, prompts: readonly Omit<QueuedPrompt, 'id'>[]): void {
+    const s = this.getSession(id);
+    if (!s || !prompts.length) return;
+    s.restoredDraft = this.mergedDraft([...(s.restoredDraft ? [s.restoredDraft] : []), ...prompts]);
+    this.queueChanged(id);
+  }
+
+  /**
+   * The restored draft, taken by a chat panel to put into its composer. #316: it stays saved as the handed draft
+   * until `confirmHandedDraft`.
+   */
+  takeRestoredDraft(id: string): QueuedPrompt | undefined {
+    const s = this.getSession(id);
+    const draft = s?.restoredDraft;
+    if (!s || !draft) return undefined;
+    s.restoredDraft = undefined;
+    s.handedDraft = s.handedDraft ? this.mergedDraft([s.handedDraft, draft]) : draft;
+    this.queueEmitter.fire(id);
+    return s.handedDraft === draft ? draft : { ...draft, id: s.handedDraft.id };
+  }
+
+  /** #316: the composer saved its draft after taking `handedId`: the saved copy may go. */
+  confirmHandedDraft(id: string, handedId: string): void {
+    const s = this.getSession(id);
+    if (s?.handedDraft?.id !== handedId) return;
+    s.handedDraft = undefined;
+    this.queueEmitter.fire(id);
+  }
+
+  /**
+   * #316: everything waiting for the composer of `id` (handed, restored, queued), moved to `toId`'s restored draft
+   * (a session started in its place, #152). Not the prompt being sent: it ends with its turn.
+   */
+  moveDrafts(id: string, toId: string): void {
+    const s = this.getSession(id);
+    if (!s || !this.getSession(toId)) return;
+    const parts = [
+      ...(s.handedDraft ? [s.handedDraft] : []),
+      ...(s.restoredDraft ? [s.restoredDraft] : []),
+      ...s.queuedPrompts,
+    ];
+    if (!parts.length) return;
+    s.handedDraft = undefined;
+    s.restoredDraft = undefined;
+    s.queuedPrompts = [];
+    this.restoreSavedPrompts(toId, parts);
+    this.queueChanged(id);
+  }
+
+  /** One draft of several prompts: their texts apart by a blank line, all their attachments and notes. */
+  private mergedDraft(parts: readonly Omit<QueuedPrompt, 'id'>[]): QueuedPrompt {
+    const droppedImages = parts.flatMap((p) => p.droppedImages ?? []);
+    return {
       id: `q${++this.queueSeq}`,
       text: parts
         .map((p) => p.text)
         .filter((t) => t.trim() !== '')
         .join('\n\n'),
       attachments: parts.flatMap((p) => p.attachments),
+      ...(droppedImages.length ? { droppedImages } : {}),
+      ...(parts.some((p) => p.maybeSent) ? { maybeSent: true } : {}),
     };
-    s.queuedPrompts = [];
-    this.changed(id, 'queue');
   }
 
-  /** The restored draft, removed from the store (a chat panel puts it back into its composer). */
-  takeRestoredDraft(id: string): QueuedPrompt | undefined {
-    const s = this.getSession(id);
-    const draft = s?.restoredDraft;
-    if (!s || !draft) return undefined;
-    s.restoredDraft = undefined;
-    return draft;
+  private queueChanged(id: string): void {
+    this.changed(id, 'queue');
+    this.queueEmitter.fire(id);
   }
 
   /** #178, #180: see `SessionLive.replacing`. */
@@ -1818,6 +1914,7 @@ export class SessionStore {
     this.recordEmitter.dispose();
     this.toolCallEmitter.dispose();
     this.quotaSourceEmitter.dispose();
+    this.queueEmitter.dispose();
     this.closeRequestEmitter.dispose();
   }
 }
