@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `delegation` tool group of the built-in Sunbeam MCP server (#29): what the tools need from Sunbeam (the
  * harnesses, the caller's delegates and their turns), as a port without VS Code API so the tool rules can be unit

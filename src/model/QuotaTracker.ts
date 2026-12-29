@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { Emitter, type Disposable, type Event } from '../util/emitter';
 import { type QuotaSourceChange, type SessionStore } from './SessionStore';
 import { type QuotaSnapshot } from './types';

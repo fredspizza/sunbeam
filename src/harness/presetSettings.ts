@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Start presets in the user's `sunbeam.harnesses` list (#222): the raw form of a preset, ids, and putting one into
  * a harness entry. Used by New Session's Save as Start Option and by the Sunbeam MCP server's `set_start_preset`

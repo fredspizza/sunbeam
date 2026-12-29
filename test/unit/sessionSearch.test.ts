@@ -1,10 +1,15 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { chatItemIdOf, chatItems } from '../../src/chat/chatPresentation';
+import { clearedFrom } from '../../src/model/commands';
 import { type InternalEvent } from '../../src/model/events';
 import { RecordPersistence, RECORDS_KEY } from '../../src/model/persistence';
 import { SessionStore } from '../../src/model/SessionStore';
 import {
-  clearedFrom,
   findTarget,
   matchesAll,
   queryWords,
@@ -161,13 +166,19 @@ suite('Session search (#77): sessions', () => {
       hits,
     );
     assert.deepEqual(items[1], {
-      label: '$(hubot) found the auth module',
-      description: 'new › Explorer · reply',
-      detail: 'Codex',
+      label: '$(hubot)',
+      description: 'found the auth module',
+      detail: 'new › Explorer · reply · Codex',
       value: '1',
     });
-    assert.equal(items[2]!.description, 'Auth refactor · title');
-    assert.equal(items[2]!.detail, 'Codex · archived');
+    assert.equal(items[2]!.description, 'Auth refactor');
+    assert.equal(items[2]!.detail, 'Auth refactor · title · Codex · archived');
+    // #110: VS Code re-sorts rows by label matches only; icon-only labels never match, so this order is shown.
+    assert.deepEqual(
+      items.map((i) => i.value),
+      ['0', '1', '2', '3'],
+    );
+    for (const item of items) assert.match(item.label, /^\$\([a-z-]+\)$/, item.label);
     assert.equal(nodePath(store, 'child', titleOf(store)), 'new › Explorer');
   });
 
@@ -355,9 +366,9 @@ suite('Session search (#77): icon syntax in rows', () => {
       { store, titleOf: titleOf(store), harnessName: () => 'Mock $(beaker)' },
       hits,
     );
-    assert.equal(rendered(row!.label), '<icon:tools> Run echo $(date) for auth');
-    assert.equal(rendered(row!.description!), 'Fix $(home) paths · tool call');
-    assert.equal(rendered(row!.detail!), 'Mock $(beaker)');
+    assert.equal(rendered(row!.label), '<icon:tools>');
+    assert.equal(rendered(row!.description!), 'Run echo $(date) for auth');
+    assert.equal(rendered(row!.detail!), 'Fix $(home) paths · tool call · Mock $(beaker)');
     assert.equal(
       rendered(searchEmptyItem('$(x) nothing', 2).label),
       'No session or chat matches "$(x) nothing"',

@@ -1,4 +1,10 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { Emitter } from '../util/emitter';
 
@@ -14,6 +20,15 @@ export interface CreateTerminalParams {
 export interface TerminalExit {
   exitCode: number | null;
   signal: string | null;
+}
+
+/** A terminal was created (#115). Carries no env: its values may be secrets. */
+export interface TerminalCreateEvent {
+  sessionId: string;
+  terminalId: string;
+  command: string;
+  args: readonly string[];
+  cwd: string;
 }
 
 export interface TerminalOutputEvent {
@@ -60,16 +75,23 @@ export function truncateFromStart(
  */
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>();
+  /**
+   * Each connection has its own manager, and a v1 resume keeps the session's old terminal cards: IDs must not
+   * repeat across managers, or a new terminal would take over an old card (#115 review).
+   */
+  private readonly idPrefix = `term-${randomBytes(4).toString('hex')}-`;
   private nextId = 1;
+  private readonly createEmitter = new Emitter<TerminalCreateEvent>();
   private readonly outputEmitter = new Emitter<TerminalOutputEvent>();
   private readonly exitEmitter = new Emitter<TerminalExitEvent>();
+  readonly onCreate = this.createEmitter.event;
   readonly onOutput = this.outputEmitter.event;
   readonly onExit = this.exitEmitter.event;
 
   constructor(private readonly baseEnv: NodeJS.ProcessEnv = process.env) {}
 
   create(params: CreateTerminalParams, defaultCwd: string): { terminalId: string } {
-    const id = `term-${this.nextId++}`;
+    const id = `${this.idPrefix}${this.nextId++}`;
     const env: NodeJS.ProcessEnv = { ...this.baseEnv };
     for (const e of params.env ?? []) env[e.name] = e.value;
     const cwd = params.cwd || defaultCwd;
@@ -124,6 +146,14 @@ export class TerminalManager {
       finish({ exitCode: code, signal });
     });
     this.terminals.set(id, term);
+    // Fired before any output: data and exit events of the child are asynchronous.
+    this.createEmitter.fire({
+      sessionId: params.sessionId,
+      terminalId: id,
+      command: params.command,
+      args: params.args ?? [],
+      cwd,
+    });
     return { terminalId: id };
   }
 
@@ -197,6 +227,7 @@ export class TerminalManager {
 
   dispose(): void {
     this.releaseAll();
+    this.createEmitter.dispose();
     this.outputEmitter.dispose();
     this.exitEmitter.dispose();
   }

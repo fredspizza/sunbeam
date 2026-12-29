@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Chat webview (overview §6.3): renders one session's transcript from host snapshots and updates, and sends
  * user intents back. Runs in the browser sandbox; all actions go through `postMessage` to the host.
@@ -64,6 +69,7 @@ import {
 } from './promptHistory';
 import { copyText, MARKDOWN_CHANGED } from './markdown';
 import { renderItem, statusPill, type RenderContext } from './render';
+import { cardsToCollapse } from './cardVisibility';
 import { BOTTOM_SLOP, distanceFromBottom, followingHides, ScrollPin } from './scrollPin';
 import {
   foldedIds,
@@ -462,7 +468,9 @@ function renderBanner(hd: ChatView['header']): void {
 
 // ---------------- items ----------------
 
-function upsertItems(items: ChatItem[]): void {
+/** Renders the items; returns the ids rendered for the first time (#124). */
+function upsertItems(items: ChatItem[]): Set<string> {
+  const fresh = new Set<string>();
   for (const item of items) {
     rows.set(
       item.id,
@@ -482,10 +490,11 @@ function upsertItems(items: ChatItem[]): void {
     if (old) {
       resizes.unobserve(old);
       old.replaceWith(el);
-    }
+    } else fresh.add(item.id);
     elements.set(item.id, el);
     resizes.observe(el);
   }
+  return fresh;
 }
 
 /**
@@ -683,22 +692,29 @@ const cardsShown = new Map<'walkthrough' | 'plan', boolean>();
 
 /**
  * Shown or hidden walkthroughs (#120) and plan cards (#122), over the whole history; hidden ones leave no
- * placeholder. Turned back on, the cards already there show collapsed (#122); later ones follow their own rule.
+ * placeholder. Turned back on, the cards already there show collapsed (#122); later ones follow their own rule, also
+ * those first rendered in the same update, `fresh` (#124).
  */
-function applyCardVisibility(): void {
+function applyCardVisibility(fresh: ReadonlySet<string> = new Set()): void {
+  const shownAgain = new Set<string>();
   for (const kind of ['walkthrough', 'plan'] as const) {
     const shown = !cardHidden(kind);
-    const shownAgain = shown && cardsShown.get(kind) === false;
+    if (shown && cardsShown.get(kind) === false) shownAgain.add(kind);
     if (kind === 'walkthrough' && cardsShown.get(kind) !== shown) revealedWalkthroughs.clear();
     cardsShown.set(kind, shown);
     for (const el of elements.values()) {
       if (el.dataset['kind'] !== kind) continue;
       el.hidden = !shown && !revealedWalkthroughs.has(el.dataset['id'] ?? '');
-      if (!shownAgain) continue;
-      ctx.open.set(`${el.dataset['id'] ?? ''}/${kind}`, false);
-      const details = el.querySelector<HTMLDetailsElement>(':scope > .card > details');
-      if (details) details.open = false;
     }
+  }
+  // Almost every update (streaming every 30 ms) turns nothing back on: skip the scan.
+  if (shownAgain.size === 0) return;
+  for (const id of cardsToCollapse(rows.values(), shownAgain, fresh)) {
+    const el = elements.get(id);
+    if (!el) continue;
+    ctx.open.set(`${id}/${el.dataset['kind'] ?? ''}`, false);
+    const details = el.querySelector<HTMLDetailsElement>(':scope > .card > details');
+    if (details) details.open = false;
   }
 }
 
@@ -840,8 +856,21 @@ const chips = h('div', { class: 'attachments' });
 const queue = h('ul', { class: 'queue', 'aria-label': 'Queued prompts', hidden: true });
 const reason = h('div', { class: 'reason muted' });
 /** Short notices (#59), e.g. why a pasted image was not attached; hidden again after a while. */
-const notice = h('div', { class: 'composer-notice', role: 'status', hidden: true });
+const noticeText = h('span');
+/** #316: dismisses a notice that stays (`sticky`). */
+const noticeDismiss = h(
+  'button',
+  { class: 'composer-notice-dismiss', type: 'button', title: 'Dismiss this notice', hidden: true },
+  'Dismiss',
+);
+const notice = h(
+  'div',
+  { class: 'composer-notice', role: 'status', hidden: true },
+  noticeText,
+  noticeDismiss,
+);
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let stickyNotice = false;
 // Slash-command completion (#80): names on the left, the selected one's details on the right (below in a
 // narrow tab), like VS Code's suggest widget with "Read More" open.
 const suggestList = h('ul', { class: 'suggest-list', id: 'suggest-list', role: 'listbox' });
@@ -932,13 +961,15 @@ function renderQueue(items: QueuedPromptView[], enabled: boolean): void {
 }
 
 /** Text handed back from the queue goes above what is already typed. */
-function restoreInput(text: string): void {
+function restoreInput(text: string, restoreId?: string): void {
   history.reset();
   input.value = [text, input.value].filter((t) => t.trim() !== '').join('\n\n');
   renderSendButton();
   autosize();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  // #316: the host keeps its saved copy until the composer draft (#281) holds the text.
+  flushDraft(true, restoreId);
 }
 
 /** The prompt editor (#94) sent the prompt (empty text) or kept it (its text), or closed unchanged. */
@@ -1064,9 +1095,18 @@ function savedState(): ChatWebviewState | undefined {
 let lastPostedDraft = '';
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
-function flushDraft(immediate = false): void {
+function flushDraft(immediate = false, restoreId?: string): void {
   if (!view) return;
   const text = input.value;
+  if (restoreId) {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    lastPostedDraft = text;
+    post({ type: 'draft', text, restoreId });
+    return;
+  }
   if (text === lastPostedDraft) {
     if (draftTimer) {
       clearTimeout(draftTimer);
@@ -1132,6 +1172,7 @@ function send(steer = false): void {
   // #88: the sent prompt answers them; hidden until the agent's next list (or none). Before clearing the input,
   // which renders them.
   sentSuggestions = view.composer.promptSuggestionsSeq;
+  if (stickyNotice) hideNotice();
   clearInput();
 }
 
@@ -1164,6 +1205,8 @@ let suggestionKind: RenderedSuggestions['kind'] = 'command';
 let historyOpen = false;
 let suggestionItems: Suggestion[] = [];
 let suggestionIndex = 0;
+/** The row a pointer move last selected: moving within it again does not take the keyboard's selection back (#355). */
+let lastHoverRow: number | undefined;
 /** Escape closed the popup: view updates leave it closed until the text changes. */
 let suggestionsDismissed = false;
 
@@ -1393,6 +1436,7 @@ function showSuggestions(kind: RenderedSuggestions['kind'], items: Suggestion[])
   suggestionKind = kind;
   suggestionItems = items;
   suggestionIndex = Math.max(0, Math.min(suggestionIndex, items.length - 1));
+  lastHoverRow = undefined;
   suggestions.classList.toggle('history', kind === 'history');
   suggestList.setAttribute('aria-label', LIST_LABELS[kind]);
   suggestDetails.replaceChildren();
@@ -1427,9 +1471,13 @@ function showSuggestions(kind: RenderedSuggestions['kind'], items: Suggestion[])
         e.preventDefault();
         item.accept(true);
       });
-      // The details follow the mouse too; the list does not scroll under it.
-      li.addEventListener('mouseenter', () => {
-        selectSuggestion(i, false);
+      // The details follow the mouse too; the list does not scroll under it. Only a real move into a row selects it
+      // (#355): a list that opens under a resting pointer gets events without movement and keeps its first row for
+      // Enter, and a nudge within the row the pointer is on does not undo the arrow keys.
+      li.addEventListener('mousemove', (e) => {
+        if (!(e.movementX || e.movementY) || i === lastHoverRow) return;
+        lastHoverRow = i;
+        if (i !== suggestionIndex) selectSuggestion(i, false);
       });
       return li;
     }),
@@ -1528,15 +1576,33 @@ input.addEventListener('keydown', onKey);
 
 // ---------------- images (#59) ----------------
 
-function showNotice(text: string): void {
-  notice.textContent = text;
+/** `sticky` (#316): stays until dismissed, the text is edited or sent; else hidden after a while. */
+function showNotice(text: string, sticky = false): void {
+  noticeText.textContent = text;
   notice.hidden = false;
+  noticeDismiss.hidden = !sticky;
+  stickyNotice = sticky;
   if (noticeTimer) clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => {
-    notice.hidden = true;
-  }, 8000);
+  noticeTimer = sticky
+    ? undefined
+    : setTimeout(() => {
+        hideNotice();
+      }, 8000);
   reportRendered();
 }
+
+function hideNotice(): void {
+  if (noticeTimer) clearTimeout(noticeTimer);
+  noticeTimer = undefined;
+  stickyNotice = false;
+  notice.hidden = true;
+  reportRendered();
+}
+
+noticeDismiss.addEventListener('click', () => {
+  hideNotice();
+  input.focus();
+});
 
 /** Resizes and attaches pasted or dropped images, up to `MAX_IMAGES` per prompt; the host checks again. */
 async function attachImages(images: { blob: Blob; name: string; uri?: string }[]): Promise<void> {
@@ -1695,6 +1761,7 @@ for (const event of ['select', 'keyup', 'mouseup'] as const)
   input.addEventListener(event, saveDraft);
 input.addEventListener('input', (e) => {
   autosize();
+  if (stickyNotice) hideNotice();
   // `@` typed at the start of a word opens the file picker.
   const ev = e;
   if (ev.data === '@') {
@@ -1784,7 +1851,9 @@ function renderComposer(v: ChatView): void {
   reviewButton.disabled = !c.enabled;
   committeeButton.disabled = !c.enabled;
   committeeButton.setAttribute('aria-disabled', String(!c.committee.enabled));
-  if (committeeButton.title !== c.committee.title) {
+  // The drawn tooltip holds the title once the observer moved it (#125): comparing the native `title` would set it
+  // again on every update (#276).
+  if (tooltipOf(committeeButton) !== c.committee.title) {
     committeeButton.title = c.committee.title;
     committeeButton.setAttribute('aria-label', c.committee.title);
   }
@@ -1993,9 +2062,9 @@ function renderedComposer(): RenderedComposer {
       Math.abs(steerBox.top - sendBox.top) < 4,
     rowBelowInput: rowBox ? rowBox.top >= box.bottom - 1 : false,
     endAtRight: lastTool ? sendBox.left > lastTool.right && sendBox.right >= box.right - 1 : false,
-    // Buttons beside the input, outside the row, the queue and the attachment chips.
+    // Buttons beside the input, outside the row, the queue, the attachment chips and a notice's Dismiss (#316).
     others: [...composer.querySelectorAll('button')].filter(
-      (b) => !b.closest('.button-row, .queue, .attachments, .suggest'),
+      (b) => !b.closest('.button-row, .queue, .attachments, .suggest, .composer-notice'),
     ).length,
   };
 }
@@ -2149,6 +2218,8 @@ function renderedThought(el: HTMLElement): RenderedItem['thought'] {
 /** Test mode: tell the host what is on screen. */
 function reportRendered(): void {
   if (!view?.testMode) return;
+  // A title set in this task is still native until the observer's microtask (#276): move it first.
+  tooltips.flush();
   post({
     type: 'rendered',
     items: order.flatMap((id) => {
@@ -2218,7 +2289,7 @@ function reportRendered(): void {
     inputCaret: input.selectionStart,
     inputHint: ghost.hidden ? '' : (ghost.lastElementChild?.textContent ?? ''),
     attachments: attachments.map((a) => a.label),
-    composerNotice: notice.hidden ? '' : notice.textContent,
+    composerNotice: notice.hidden ? '' : noticeText.textContent,
     images: {
       inline: list.querySelectorAll('img.inline-image').length,
       placeholders: list.querySelectorAll('.image-placeholder').length,
@@ -2358,6 +2429,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       target.dispatchEvent(new MouseEvent('mouseenter'));
       // Drawn tooltips (#125) listen for the bubbling event.
       target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      // A moving pointer, or one resting where the element appeared (#355: no movement).
+      const movement = msg.still === true ? 0 : 1;
+      target.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, movementX: movement, movementY: movement }),
+      );
       post({ type: 'testAck', seq: msg.seq });
       return;
     }
@@ -2409,17 +2485,18 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       list.scrollTop = list.scrollHeight;
       reportRendered();
       return;
-    case 'update':
+    case 'update': {
       view = msg.view;
-      upsertItems(msg.items);
+      const fresh = upsertItems(msg.items);
       applyOrder(msg.order ?? order);
       applyToolVisibility();
-      applyCardVisibility();
+      applyCardVisibility(fresh);
       renderHeader(msg.view);
       renderComposer(msg.view);
       followBottom();
       reportRendered();
       return;
+    }
     case 'attachments':
       attachments = msg.attachments;
       renderChips();
@@ -2438,10 +2515,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       ]);
       return;
     case 'composerNotice':
-      showNotice(msg.text);
+      showNotice(msg.text, msg.sticky === true);
       return;
     case 'restoreInput':
-      restoreInput(msg.text);
+      restoreInput(msg.text, msg.restoreId);
       return;
     case 'setInput':
       setInput(msg.text, msg.onlyIfEmpty);

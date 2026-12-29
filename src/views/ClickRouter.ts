@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Double-click detection for tree rows (overview D4): a TreeItem's command fires on every click, so two
  * clicks on the same id within `doubleClickMs` count as a double click. The Sessions panel opens the chat on

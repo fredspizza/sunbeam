@@ -1,6 +1,12 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure rules and QuickPick contents of worktree cleanup (phase 7 §2). No VS Code API; unit-tested.
  */
+import { shortRef } from '../git/mergeBase';
 import { type WorktreeStatus } from '../git/WorktreeService';
 import { type PickItem } from './sessionPresentation';
 
@@ -29,7 +35,7 @@ function describeStatus(status: WorktreeStatus, owner: OwnerState, title: string
   else if (status.uncommitted === 0) parts.push('no uncommitted changes');
   else parts.push(`${status.uncommitted} uncommitted change${status.uncommitted === 1 ? '' : 's'}`);
   if (status.ahead !== undefined && status.behind !== undefined && status.baseRef)
-    parts.push(`↑${status.ahead} ↓${status.behind} vs ${status.baseRef}`);
+    parts.push(`↑${status.ahead} ↓${status.behind} vs ${shortRef(status.baseRef)}`);
   return parts.join(' · ');
 }
 

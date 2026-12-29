@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The prompt editor panel (#97): the composer's Edit button opens the session's prompt in a webview tab right of
  * the chat tab, in the chat's editor group. Send sends it like the composer and closes the panel; Cancel or
@@ -521,13 +526,6 @@ export class PromptEditors implements vscode.Disposable {
   /** Re-sends every panel's status (the Prompt Library changed: Improve may come or go). */
   refreshStatus(): void {
     for (const panel of this.panels.values()) this.updateStatus(panel);
-  }
-
-  /** Shows the session's prompt editor with focus; false when it is not open. */
-  reveal(sessionId: string): boolean {
-    const prompt = this.panels.get(sessionId);
-    prompt?.panel.reveal(undefined, false);
-    return prompt !== undefined;
   }
 
   // ---------------- test seams ----------------

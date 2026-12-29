@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Builds the extension bundle, the chat webview bundle, the test bundles and the mock ACP agent with esbuild.
 import * as esbuild from 'esbuild';
 import { cpSync, globSync, mkdirSync, rmSync } from 'node:fs';
@@ -15,6 +20,9 @@ rmSync('dist', { recursive: true, force: true });
 const builds = shippedBundles(production);
 
 if (!production) {
+  // #339: dev webview bundles keep every function too, for the same reason as the test bundles below: coverage from
+  // the webview renderers must not report a tree-shaken function of `src/` as covered. The VSIX build is unchanged.
+  for (const b of builds) if (b.platform === 'browser') b.treeShaking = false;
   rmSync('out', { recursive: true, force: true });
   const testEntries = [
     ...globSync('test/unit/**/*.test.ts'),
@@ -28,6 +36,10 @@ if (!production) {
     outdir: 'out/test',
     outbase: 'test',
     external: ['vscode', 'mocha'],
+    // #331: keep every function of a bundled `src/` file. A tree-shaken function leaves no code that V8 can report
+    // as not run, but its lines stay in the source map, so c8 would count them as covered and hide the zeros that
+    // dist/extension.js reports for the same lines.
+    treeShaking: false,
   });
   builds.push({
     ...common,

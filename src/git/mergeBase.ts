@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import path from 'node:path';
 
 /** Git operations the resolution needs, for one working directory. */
@@ -72,8 +77,13 @@ export function shownBase(
   branch: string | undefined,
   result: MergeBaseResult | undefined,
 ): string | undefined {
-  if (result?.against) return result.against;
-  return baseRef && branch === baseRef ? baseRef : undefined;
+  if (result?.against) return shortRef(result.against);
+  return baseRef && branch === baseRef ? shortRef(baseRef) : undefined;
+}
+
+/** A ref as people read it (#154 review): `refs/remotes/upstream/main` → `upstream/main`. */
+export function shortRef(ref: string): string {
+  return ref.replace(/^refs\/(?:remotes|heads)\//, '');
 }
 
 /** Git status letter for decorations: A/M/D/R/C/U. */

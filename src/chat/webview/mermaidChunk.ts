@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Entry of `dist/mermaid.js` (#69): the Mermaid library, loaded on demand by `mermaidLoader.ts`. It only
  * exposes `window.sunbeamMermaid`; the loader sanitizes and styles the SVG it returns.

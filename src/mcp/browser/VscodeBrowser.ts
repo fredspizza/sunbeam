@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `browser` port (#71) on VS Code: its integrated browser's agent tools through `vscode.lm.invokeTool` (internal
  * tools, checked by ID, so the group is left out when one is missing), modal prompts, the user settings that keep

@@ -2,10 +2,10 @@
 dist/
 out/
 .vscode-test/
+coverage/
 node_modules/
-# Astro's generated types and Wrangler's local state in site/ (#289)
-.astro/
-.wrangler/
+# The website (#289) has its own Prettier, with the Astro plugin (#334): `npm run format` in site/
+site/
 *.vsix
 package-lock.json
 

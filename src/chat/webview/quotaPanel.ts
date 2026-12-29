@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Quota panel (#183): per harness, its pools and their meters, each with a bar of what is used, the percent left
  * and the time until it resets. A harness without a connected session is shown greyed out. Runs in the browser

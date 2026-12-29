@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Account quota (#183, RFD "Quotas and Limits"): what the Quota panel and the status bar items show for each
  * harness. Pure: the panel adds the icon URIs, the status bar the VS Code items.

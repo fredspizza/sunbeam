@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Links shared by every page. Internal paths go through `url()` so they work under the /sunbeam base. */
 
 /** Prefix a site path with the base path: url('docs/') → '/sunbeam/docs/'. */

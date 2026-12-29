@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -130,7 +135,7 @@ function probeRig(
   return r;
 }
 
-suite('Harness probes (#212)', function () {
+suite('Harness probes (#212, mock agent)', function () {
   this.timeout(20_000);
   let dir: string;
   let rig: ProbeRig | undefined;

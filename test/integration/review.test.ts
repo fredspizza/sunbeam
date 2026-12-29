@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -376,7 +381,11 @@ suite('Code review (integration, #82)', function () {
       10_000,
       'math.ts opened',
     );
-    assert.equal(vscode.window.activeTextEditor?.selection.active.line, 2);
+    // #206: the file can become active before the link's selection is set, so wait for the cursor too. A timeout
+    // falls through to the assertion, which reports the line actually found.
+    const cursorLine = () => vscode.window.activeTextEditor?.selection.active.line;
+    await waitFor(() => cursorLine() === 2, 5000, 'cursor on line 3').catch(() => undefined);
+    assert.equal(cursorLine(), 2, 'cursor on the finding line');
     assert.ok(
       !vscode.workspace.textDocuments.some((d) => d.uri.fsPath.endsWith('missing.ts')),
       'no link for a missing file',

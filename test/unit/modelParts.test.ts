@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import fsSync, { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -378,6 +383,26 @@ suite('persistence', () => {
     await cache.remove('s');
     await Promise.all([third, fourth]);
     assert.equal(fsSync.existsSync(file), false, 'no write recreated the file after remove');
+    assert.deepEqual(logger.lines, []);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('transcript cache flush waits for a write its debounce timer already started (#35)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-tc-'));
+    const logger = new MemoryLogger();
+    const cache = new TranscriptCache(dir, logger, 1);
+    const node = emptySessionData('s');
+    let taken!: () => void;
+    const started = new Promise<void>((r) => (taken = r));
+    cache.schedule('s', () => {
+      taken();
+      return cacheSnapshot(node, 3);
+    });
+    // The timer, not flush, starts this write; it is still on its way to disk when flush is called.
+    await started;
+    await cache.flush();
+    // A window reload reads the cache right after flush (phase 8 "replay vs cache" saw no file here).
+    assert.ok(await cache.load('s'), 'the in-flight write finished before flush returned');
     assert.deepEqual(logger.lines, []);
     await fs.rm(dir, { recursive: true, force: true });
   });

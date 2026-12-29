@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The slash-command fallback (#223): a `/command` the session's agent does not offer is answered by the Prompt
  * Library prompt of the same name, so commands behave alike across harnesses. Pure.
@@ -7,7 +12,12 @@
  * Commands the agent advertises always run natively, and `/clear`, `/reset`, `/new` stay Sunbeam's (#178);
  * transforms (#134) never stand in for a command.
  */
-import { activePrompts, type EffectiveLibrary, isTransformPrompt } from './libraryModel';
+import {
+  activePrompts,
+  type EffectiveLibrary,
+  isGitHubPrompt,
+  isTransformPrompt,
+} from './libraryModel';
 import { type LibraryPrompt } from './types';
 
 /**
@@ -65,7 +75,8 @@ export function fallbackPrompt(
   if (commands.some((c) => c.name.toLocaleLowerCase() === typed)) return undefined;
   const slug = commandSlug(command.name);
   if (!slug || NEW_CONVERSATION_COMMANDS.has(typed)) return undefined;
-  const candidates = activePrompts(lib).filter((p) => !isTransformPrompt(p));
+  // GitHub prompts need an issue or pull request from the GitHub Pull Requests views (#154).
+  const candidates = activePrompts(lib).filter((p) => !isTransformPrompt(p) && !isGitHubPrompt(p));
   const rank = { workspace: 0, user: 1, builtin: 2 } as const;
   const prompt =
     candidates.find((p) => p.builtinId === slug) ??

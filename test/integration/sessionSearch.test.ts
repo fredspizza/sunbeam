@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
@@ -135,9 +140,9 @@ suite('Search Sessions (integration)', function () {
     await vscode.commands.executeCommand('sunbeam.searchSessions');
     const rows = prompter.picks[0]!;
     assert.equal(rows.length, 1, JSON.stringify(rows));
-    assert.equal(rows[0]!.label, '$(account) needle-alpha in the first prompt');
-    assert.equal(rows[0]!.description, 'Search target session · prompt');
-    assert.equal(rows[0]!.detail, 'Mock search');
+    assert.equal(rows[0]!.label, '$(account)');
+    assert.equal(rows[0]!.description, 'needle-alpha in the first prompt');
+    assert.equal(rows[0]!.detail, 'Search target session · prompt · Mock search');
 
     await waitFor(
       () => rendered()?.scroll.highlighted?.id === target.id,
@@ -175,8 +180,14 @@ suite('Search Sessions (integration)', function () {
       await vscode.commands.executeCommand('sunbeam.searchSessions');
       const rows = prompter.picks[0]!;
       assert.deepEqual(
-        rows.map((r) => [r.label, r.detail]),
-        [['$(comment-discussion) Search target session', 'Mock search · archived']],
+        rows.map((r) => [r.label, r.description, r.detail]),
+        [
+          [
+            '$(comment-discussion)',
+            'Search target session',
+            'Search target session · title · Mock search · archived',
+          ],
+        ],
       );
 
       prompter.reset();

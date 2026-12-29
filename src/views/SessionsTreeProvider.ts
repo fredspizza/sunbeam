@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
 import { type ChangeKey, type SessionStore } from '../model/SessionStore';
 import { delegateOf, type SessionLive, type SessionNode } from '../model/types';

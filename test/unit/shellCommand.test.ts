@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import {
   commandSegments,
@@ -7,6 +12,7 @@ import {
   shellTitle,
 } from '../../src/chat/shellCommand';
 import { type ToolCall } from '../../src/model/types';
+import { commandLine } from '../../src/util/shellQuote';
 
 function tc(rawInput: unknown, kind = 'execute'): ToolCall {
   return { toolCallId: 't', kind, content: [], locations: [], rawInput };
@@ -108,5 +114,21 @@ suite('shellCommand (#112)', () => {
       { lang: 'ruby', text: 'puts 1\n' },
       { lang: 'bash', text: 'B' },
     ]);
+  });
+});
+
+suite('commandLine (#115)', () => {
+  test('joins a command and its shell-quoted args; a bare command line stays as given', () => {
+    assert.equal(
+      commandLine('node', ['-e', 'a b', "it's", 'x.js']),
+      `node -e 'a b' 'it'\\''s' x.js`,
+    );
+    assert.equal(commandLine('echo hi && ls'), 'echo hi && ls');
+    assert.equal(commandLine('ls', []), 'ls');
+    assert.equal(
+      commandLine('/Applications/My App/bin/x', ['a']),
+      `'/Applications/My App/bin/x' a`,
+      'with args the command is one executable: quoted too (#115 review)',
+    );
   });
 });

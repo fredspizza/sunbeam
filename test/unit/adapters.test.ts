@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { type RawSessionUpdate } from '../../src/acp/types';
 import { createV1Adapter, createV2Adapter } from '../../src/model/adapters/adapters';
@@ -161,6 +166,34 @@ suite('ProtocolAdapterV1', () => {
       title: 'T',
       updatedAt: null,
     });
+  });
+
+  test('each unknown config category is logged once per logger (#220)', () => {
+    const log = new MemoryLogger();
+    const adapter = createV1Adapter(log);
+    const update = (category: string) =>
+      adapter.adapt(
+        u('config_option_update', {
+          configOptions: [{ id: 'x', name: 'X', category, type: 'boolean', currentValue: true }],
+        }),
+      );
+    const logged = (category: string) =>
+      log.lines.filter((l) => l.includes(`category "${category}"`)).length;
+    update('collaboration_mode');
+    update('collaboration_mode');
+    update('collaboration_mode');
+    update('vibe');
+    update('vibe');
+    assert.equal(logged('collaboration_mode'), 1);
+    assert.equal(logged('vibe'), 1);
+    // Another logger is a separate record, so tests never depend on order.
+    const other = new MemoryLogger();
+    createV1Adapter(other).adapt(
+      u('config_option_update', {
+        configOptions: [{ id: 'x', name: 'X', category: 'collaboration_mode' }],
+      }),
+    );
+    assert.ok(other.lines.some((l) => l.includes('collaboration_mode')));
   });
 
   test('prompt suggestions (#88): text, resource links as file links, blanks and duplicates dropped', () => {

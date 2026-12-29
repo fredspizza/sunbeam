@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #237: reads and writes the preset designations (`sunbeam.defaultPreset`, `sunbeam.harnessDefaultPresets`,
  * `sunbeam.reviewPresets`). They are application-scoped (user settings only), so the user's values are the only ones.

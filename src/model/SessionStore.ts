@@ -1,10 +1,21 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type SessionRoots } from '../acp/types';
 import { Emitter } from '../util/emitter';
 import { type Logger } from '../util/logger';
-import { shiftFileOffsets } from './adapters/common';
+import { isRecord, shiftFileOffsets } from './adapters/common';
 import { type InternalEvent, type Patch, type SubagentPatch, type ToolCallPatch } from './events';
 import { ModifiedFilesTracker } from './ModifiedFilesTracker';
 import { nextChecklistStart } from './plans';
+import {
+  type DelegationItem,
+  restoreCards,
+  setAsideCards,
+  type SetAsideCards,
+} from './replayCards';
 import { deriveState, mostUrgent } from './stateDeriver';
 import { buildTurnSummary, currentTurnItems, turnDidWork, turnStart } from './turnSummary';
 import {
@@ -190,10 +201,19 @@ export class SessionStore {
   /** Top-level sessions whose history is being replayed (`session/load`, v2 resume with replay). */
   private readonly replaying = new Set<string>();
   /**
+   * Sessions reconnected with a replay whose first live turn has not started (#352 review): until then, a subagent's
+   * own `replay_complete` ends its replay. Later markers are ignored, so they never move a live child's terminals.
+   */
+  private readonly childReplayOpen = new Set<string>();
+  /**
    * `send_file` items (#187) of sessions whose history is being replayed: the replay does not have them, so they go
    * back after their tool call when it is replayed (or at the end).
    */
   private readonly sentFilesStash = new Map<string, SentFilesItem[]>();
+  /** Only the original chat owns these cards. ACP history cannot replay their findings. */
+  private readonly delegationStash = new Map<string, SetAsideCards>();
+  /** A v2 agent may not have echoed the user's clear command yet. */
+  private readonly clearedDelegations = new WeakSet<DelegationItem>();
   /** Subagent IDs already flagged as colliding with another session's node (#20), so it is noted once. */
   private readonly collisions = new Set<string>();
 
@@ -202,6 +222,8 @@ export class SessionStore {
   private readonly recordEmitter = new Emitter<SessionRecord>();
   private readonly toolCallEmitter = new Emitter<ToolCallChange>();
   private readonly quotaSourceEmitter = new Emitter<QuotaSourceChange>();
+  private readonly queueEmitter = new Emitter<string>();
+  private readonly closeRequestEmitter = new Emitter<string>();
   /** Debounced, per-session change keys. */
   readonly onDidChangeSession = this.sessionEmitter.event;
   /** Debounced: something in the session tree changed. */
@@ -212,6 +234,16 @@ export class SessionStore {
   readonly onDidUpdateToolCall = this.toolCallEmitter.event;
   /** Immediate: see `QuotaSourceChange` (#183). */
   readonly onDidChangeQuotaSource = this.quotaSourceEmitter.event;
+  /**
+   * Immediate (#316): the queued, restored or sending prompts of a top-level session changed (its id), so they can
+   * be saved before a window that closes now takes them along.
+   */
+  readonly onDidChangeQueue = this.queueEmitter.event;
+  /**
+   * Immediate: a request card of this session got its outcome (answered or cancelled). Fired before the answer
+   * reaches the agent, so the transcript cache can save it at once (#317).
+   */
+  readonly onDidCloseRequest = this.closeRequestEmitter.event;
 
   private readonly debounceMs: number;
   private readonly maxTranscript: number;
@@ -354,6 +386,10 @@ export class SessionStore {
       this.nodes.delete(n);
       this.trackers.delete(n);
       this.pendingKeys.delete(n);
+      this.replaying.delete(n);
+      this.sentFilesStash.delete(n);
+      this.delegationStash.delete(n);
+      this.childReplayOpen.delete(n);
     }
     this.schedule();
   }
@@ -405,7 +441,8 @@ export class SessionStore {
   /**
    * Shows a session's cached transcript (phase 8) while it is disconnected: the items, the tool calls, plans
    * and request cards they refer to. Requests that were still pending when the cache was written can no longer
-   * be answered. Cached tool calls add no modified files and cached plans no current plan: the Session Info
+   * be answered; they show "No answer recorded", not "Not answered": the answer may have reached the agent after
+   * the last write (#317). Cached tool calls add no modified files and cached plans no current plan: the Session Info
    * panel shows only this session run (#41, #43).
    */
   hydrate(id: string, cached: CachedHistory): void {
@@ -418,8 +455,18 @@ export class SessionStore {
     for (const tc of cached.toolCalls) s.toolCalls.set(tc.toolCallId, tc);
     // Cached plans are for the chat only: the Session Info panel shows live plans (#43).
     for (const p of cached.plans) s.plans.set(p.planId, p);
+    // Before #317 the fallback was "Not answered", and caches written since a restore saved it as the outcome.
     for (const i of cached.interactions)
-      s.interactions.set(i.key, { ...i, outcome: i.outcome ?? 'Not answered' });
+      s.interactions.set(i.key, {
+        ...i,
+        outcome:
+          i.outcome === undefined || i.outcome === 'Not answered'
+            ? 'No answer recorded'
+            : i.outcome,
+      });
+    // Terminal headers only (#115 review): the command and exit status, without the output.
+    for (const t of cached.terminals ?? []) s.terminals.set(t.terminalId, t);
+    this.markEarlierTerminals(s);
     s.history = 'cache';
     this.changed(id, 'transcript', 'toolCalls', 'plans');
   }
@@ -457,6 +504,12 @@ export class SessionStore {
       const sent = s.transcript.filter((t): t is SentFilesItem => t.kind === 'files');
       if (sent.length) this.sentFilesStash.set(id, sent);
       else this.sentFilesStash.delete(id);
+      // A replay that starts over keeps the cards of the first one: the half-replayed transcript has none.
+      if (!this.delegationStash.has(id))
+        this.delegationStash.set(
+          id,
+          setAsideCards(s.transcript, (item) => this.clearedDelegations.has(item)),
+        );
       s.transcript = [];
       s.toolCalls.clear();
       s.plans.clear();
@@ -465,6 +518,10 @@ export class SessionStore {
       for (const key of [...this.decoders.keys()])
         if (key.startsWith(`${id}|`)) this.decoders.delete(key);
       this.replaying.add(id);
+      this.childReplayOpen.add(id);
+    } else {
+      this.childReplayOpen.delete(id);
+      this.markEarlierTerminals(s);
     }
     this.recompute(id);
     this.changed(
@@ -489,14 +546,28 @@ export class SessionStore {
     if (!s || !this.replaying.delete(id)) return;
     const sent = this.sentFilesStash.get(id) ?? [];
     this.sentFilesStash.delete(id);
+    const cards = this.delegationStash.get(id);
+    this.delegationStash.delete(id);
     if (completed) {
       s.history = 'replay';
       // Files whose tool call the replay did not bring back go at the end; browser screenshots are dropped (their
       // conversation is gone, e.g. after `/clear`, and the agent's history keeps its own copy; #265 review).
       for (const item of sent) if (!item.screenshot) this.pushTranscript(s, item);
+      const unplaced = cards ? restoreCards(s.transcript, cards) : 0;
+      if (unplaced)
+        this.options.logger.info(
+          `Session ${id}: the replay has no prompts; ${unplaced} run card(s) moved to the end`,
+        );
+      this.limitTranscript(s);
     } else {
       s.transcript = [];
       s.history = undefined;
+    }
+    // Replayed terminals (subagents' too) belong to the earlier process (#351, #352).
+    for (const n of this.subtree(id)) {
+      const node = this.nodes.get(n);
+      if (node) this.markEarlierTerminals(node);
+      if (n !== id) this.changed(n, 'transcript');
     }
     this.changed(id, 'transcript');
   }
@@ -514,6 +585,8 @@ export class SessionStore {
     for (const nodeId of this.subtree(id)) {
       const node = this.nodes.get(nodeId);
       if (!node) continue;
+      for (const t of node.transcript) if (t.kind === 'delegation') this.clearedDelegations.add(t);
+      this.delegationStash.delete(nodeId);
       if (node.modifiedFiles.size) {
         node.modifiedFiles.clear();
         this.changed(nodeId, 'files');
@@ -577,7 +650,10 @@ export class SessionStore {
   addDelegation(originId: string, card: DelegationCard): void {
     const node = this.getSession(originId);
     if (!node) return;
-    this.pushTranscript(node, { kind: 'delegation', ...card });
+    const item: DelegationItem = { kind: 'delegation', ...card };
+    const cards = this.delegationStash.get(originId);
+    if (cards) cards.cards.set(item.runId, { item, turn: undefined });
+    else this.pushTranscript(node, item);
     this.changed(originId, 'transcript');
   }
 
@@ -587,10 +663,11 @@ export class SessionStore {
    */
   updateDelegation(originId: string, runId: string, patch: Partial<DelegationCard>): void {
     const node = this.getSession(originId);
-    const item = node?.transcript.find(
-      (t): t is Extract<TranscriptItem, { kind: 'delegation' }> =>
-        t.kind === 'delegation' && t.runId === runId,
-    );
+    if (!node) return;
+    const item =
+      node.transcript.find(
+        (t): t is DelegationItem => t.kind === 'delegation' && t.runId === runId,
+      ) ?? this.delegationStash.get(originId)?.cards.get(runId)?.item;
     if (!item) return;
     Object.assign(item, patch);
     this.changed(originId, 'transcript');
@@ -651,45 +728,135 @@ export class SessionStore {
       ...(title ? { title } : {}),
       ...(turn ? { turn } : {}),
     });
-    this.changed(id, 'queue');
+    this.queueChanged(id);
     return queuedId;
   }
 
-  /** Removes one queued prompt (oldest when `queuedId` is omitted) and returns it. */
-  takeQueuedPrompt(id: string, queuedId?: string): QueuedPrompt | undefined {
+  /**
+   * Removes one queued prompt (oldest when `queuedId` is omitted) and returns it. `sending` (#316): it is about to be
+   * sent; it stays `sendingPrompt` until `sentQueuedPrompt`.
+   */
+  takeQueuedPrompt(
+    id: string,
+    queuedId?: string,
+    { sending = false }: { sending?: boolean } = {},
+  ): QueuedPrompt | undefined {
     const s = this.getSession(id);
     if (!s) return undefined;
     const index = queuedId === undefined ? 0 : s.queuedPrompts.findIndex((q) => q.id === queuedId);
     if (index < 0 || index >= s.queuedPrompts.length) return undefined;
     const [taken] = s.queuedPrompts.splice(index, 1);
-    this.changed(id, 'queue');
+    if (sending) s.sendingPrompt = taken;
+    this.queueChanged(id);
     return taken;
+  }
+
+  /**
+   * #316: the prompt `takeQueuedPrompt` marked as sending is done with: its turn ended, or `handBack` when it was not
+   * sent after all (`queue`: first in line again) or failed (`composer`, `maybeSent` when its request may have
+   * reached the agent).
+   */
+  sentQueuedPrompt(
+    id: string,
+    queuedId: string,
+    handBack?: { to: 'queue' } | { to: 'composer'; maybeSent: boolean },
+  ): void {
+    const s = this.getSession(id);
+    const sending = s?.sendingPrompt;
+    if (!s || sending?.id !== queuedId) return;
+    s.sendingPrompt = undefined;
+    if (handBack?.to === 'queue') s.queuedPrompts.unshift(sending);
+    else if (handBack)
+      s.restoredDraft = this.mergedDraft([
+        ...(s.restoredDraft ? [s.restoredDraft] : []),
+        { ...sending, ...(handBack.maybeSent ? { maybeSent: true } : {}) },
+      ]);
+    this.queueChanged(id);
   }
 
   /** Moves every queued prompt into the restored draft (cancel, disconnect), so none is sent unasked. */
   restoreQueue(id: string): void {
     const s = this.getSession(id);
     if (!s?.queuedPrompts.length) return;
-    const parts = [...(s.restoredDraft ? [s.restoredDraft] : []), ...s.queuedPrompts];
-    s.restoredDraft = {
+    s.restoredDraft = this.mergedDraft([
+      ...(s.restoredDraft ? [s.restoredDraft] : []),
+      ...s.queuedPrompts,
+    ]);
+    s.queuedPrompts = [];
+    this.queueChanged(id);
+  }
+
+  /**
+   * #316: prompts saved by a window that closed go back to the composer, after a draft already restored (oldest
+   * first). Never sent unasked.
+   */
+  restoreSavedPrompts(id: string, prompts: readonly Omit<QueuedPrompt, 'id'>[]): void {
+    const s = this.getSession(id);
+    if (!s || !prompts.length) return;
+    s.restoredDraft = this.mergedDraft([...(s.restoredDraft ? [s.restoredDraft] : []), ...prompts]);
+    this.queueChanged(id);
+  }
+
+  /**
+   * The restored draft, taken by a chat panel to put into its composer. #316: it stays saved as the handed draft
+   * until `confirmHandedDraft`.
+   */
+  takeRestoredDraft(id: string): QueuedPrompt | undefined {
+    const s = this.getSession(id);
+    const draft = s?.restoredDraft;
+    if (!s || !draft) return undefined;
+    s.restoredDraft = undefined;
+    s.handedDraft = s.handedDraft ? this.mergedDraft([s.handedDraft, draft]) : draft;
+    this.queueEmitter.fire(id);
+    return s.handedDraft === draft ? draft : { ...draft, id: s.handedDraft.id };
+  }
+
+  /** #316: the composer saved its draft after taking `handedId`: the saved copy may go. */
+  confirmHandedDraft(id: string, handedId: string): void {
+    const s = this.getSession(id);
+    if (s?.handedDraft?.id !== handedId) return;
+    s.handedDraft = undefined;
+    this.queueEmitter.fire(id);
+  }
+
+  /**
+   * #316: everything waiting for the composer of `id` (handed, restored, queued), moved to `toId`'s restored draft
+   * (a session started in its place, #152). Not the prompt being sent: it ends with its turn.
+   */
+  moveDrafts(id: string, toId: string): void {
+    const s = this.getSession(id);
+    if (!s || !this.getSession(toId)) return;
+    const parts = [
+      ...(s.handedDraft ? [s.handedDraft] : []),
+      ...(s.restoredDraft ? [s.restoredDraft] : []),
+      ...s.queuedPrompts,
+    ];
+    if (!parts.length) return;
+    s.handedDraft = undefined;
+    s.restoredDraft = undefined;
+    s.queuedPrompts = [];
+    this.restoreSavedPrompts(toId, parts);
+    this.queueChanged(id);
+  }
+
+  /** One draft of several prompts: their texts apart by a blank line, all their attachments and notes. */
+  private mergedDraft(parts: readonly Omit<QueuedPrompt, 'id'>[]): QueuedPrompt {
+    const droppedImages = parts.flatMap((p) => p.droppedImages ?? []);
+    return {
       id: `q${++this.queueSeq}`,
       text: parts
         .map((p) => p.text)
         .filter((t) => t.trim() !== '')
         .join('\n\n'),
       attachments: parts.flatMap((p) => p.attachments),
+      ...(droppedImages.length ? { droppedImages } : {}),
+      ...(parts.some((p) => p.maybeSent) ? { maybeSent: true } : {}),
     };
-    s.queuedPrompts = [];
-    this.changed(id, 'queue');
   }
 
-  /** The restored draft, removed from the store (a chat panel puts it back into its composer). */
-  takeRestoredDraft(id: string): QueuedPrompt | undefined {
-    const s = this.getSession(id);
-    const draft = s?.restoredDraft;
-    if (!s || !draft) return undefined;
-    s.restoredDraft = undefined;
-    return draft;
+  private queueChanged(id: string): void {
+    this.changed(id, 'queue');
+    this.queueEmitter.fire(id);
   }
 
   /** #178, #180: see `SessionLive.replacing`. */
@@ -845,6 +1012,7 @@ export class SessionStore {
         }
         this.recompute(node.id);
         this.changedWithAncestors(node.id, 'pending', 'state', 'transcript');
+        if (interaction) this.closeRequestEmitter.fire(node.id);
         return;
       }
     }
@@ -869,6 +1037,16 @@ export class SessionStore {
         }
       }
     }
+  }
+
+  /** A client terminal (v1 `terminal/create`) started: its command line and cwd, for its card header (#115). */
+  terminalCreated(sessionId: string, terminalId: string, command: string, cwd: string): void {
+    const node = this.nodes.get(sessionId);
+    if (!node) return;
+    const t = this.terminal(node, terminalId);
+    t.command = command;
+    t.cwd = cwd;
+    this.changed(sessionId, 'transcript');
   }
 
   /** Output of a client terminal (v1 `terminal/create`), streamed into the chat. */
@@ -896,6 +1074,44 @@ export class SessionStore {
     } else t.output = text;
   }
 
+  /**
+   * Terminals without an exit status at a reconnect, after a replay or from the cache belong to an earlier agent
+   * process and will never finish (#351). Tool calls can show terminals the store has no state for: a v1 replay
+   * brings back only tool calls, and caches written before #115 have no terminals. Those get a stale entry too, or
+   * their cards would count as live (#351 review).
+   *
+   * A v2 agent picks its terminal IDs and a new process may number them from the start again, so every terminal of
+   * the earlier process moves aside to a new key, with the tool-call content that shows it (#352). A terminal ID the
+   * current connection reports is then a new terminal and leaves the old cards as they were.
+   */
+  private markEarlierTerminals(node: SessionNode): void {
+    for (const tc of node.toolCalls.values())
+      for (const id of terminalIds(tc))
+        if (!node.terminals.has(id)) node.terminals.set(id, { terminalId: id, output: '' });
+    const moved = new Map<string, string>();
+    for (const [id, t] of [...node.terminals]) {
+      if (t.exitStatus === undefined) t.stale = true;
+      if (t.earlier) continue;
+      let key = `${id} (earlier)`;
+      for (let n = 2; node.terminals.has(key); n++) key = `${id} (earlier ${n})`;
+      node.terminals.delete(id);
+      t.label ??= id;
+      t.terminalId = key;
+      t.earlier = true;
+      node.terminals.set(key, t);
+      moved.set(id, key);
+      this.decoders.delete(`${node.id}|${id}`);
+    }
+    if (!moved.size) return;
+    for (const tc of node.toolCalls.values())
+      if (terminalIds(tc).some((id) => moved.has(id)))
+        tc.content = rekeyTerminals(tc.content, moved);
+  }
+
+  /**
+   * The terminal to update, created when new. Terminals of an earlier agent process have moved to their own keys
+   * (#352), so an ID the current connection reports never updates one of them.
+   */
   private terminal(node: SessionNode, terminalId: string): TerminalState {
     let t = node.terminals.get(terminalId);
     if (!t) node.terminals.set(terminalId, (t = { terminalId, output: '' }));
@@ -1019,7 +1235,10 @@ export class SessionStore {
       }
       case 'ToolCallUpsert': {
         const existing = node.toolCalls.get(e.toolCallId);
-        const tc = mergeToolCall(e.replace ? undefined : existing, e.toolCallId, e.patch);
+        const patch = e.patch.content
+          ? { ...e.patch, content: relinkEarlier(node, existing, e.patch.content) }
+          : e.patch;
+        const tc = mergeToolCall(e.replace ? undefined : existing, e.toolCallId, patch);
         // Measured by the client, not reported by the agent: a full replacement keeps it.
         if (existing?.shellChanges && !tc.shellChanges) tc.shellChanges = existing.shellChanges;
         node.toolCalls.set(e.toolCallId, tc);
@@ -1034,7 +1253,7 @@ export class SessionStore {
         const tc = node.toolCalls.get(e.toolCallId) ?? mergeToolCall(undefined, e.toolCallId, {});
         if (!node.toolCalls.has(e.toolCallId))
           this.pushTranscript(node, { kind: 'toolCall', toolCallId: e.toolCallId });
-        tc.content = [...tc.content, e.content];
+        tc.content = [...tc.content, ...relinkEarlier(node, tc, [e.content])];
         node.toolCalls.set(e.toolCallId, tc);
         const filesChanged = this.tracker(id)?.onToolCall(tc) ?? false;
         if (filesChanged) this.changed(id, 'toolCalls', 'files');
@@ -1245,8 +1464,14 @@ export class SessionStore {
         this.changed(id, 'suggestions');
         return;
       case 'ReplayComplete':
-        // v2: the root's marker ends its replay; children have their own markers (nothing to do for them).
+        // v2: the root's marker ends its replay. A child's own marker can come after the root's, so its replayed
+        // terminals are marked stale here too (#351 review).
         if (node.kind === 'session') this.endReplay(id, true);
+        else if (this.isReplayingTree(id) || this.childReplayOpen.has(this.rootOf(id)?.id ?? id)) {
+          this.markEarlierTerminals(node);
+          this.changed(id, 'transcript');
+        } else
+          this.options.logger.info(`Subagent ${id}: replay_complete outside a replay; ignored`);
         return;
       case 'Unknown':
         this.pushTranscript(node, { kind: 'unknown', variant: e.variant, raw: e.raw });
@@ -1572,6 +1797,7 @@ export class SessionStore {
    */
   private beginTurn(node: SessionNode): void {
     if (node.turnStart || this.isReplayingTree(node.id)) return;
+    if (node.kind === 'session') this.childReplayOpen.delete(node.id);
     node.turnStart = turnStart(node.plans, node.usage);
     // #88: suggestions answer the last turn; agents withdraw them on a new prompt, but not all do.
     if (node.promptSuggestions) {
@@ -1605,6 +1831,10 @@ export class SessionStore {
   private pushTranscript(node: SessionNode, item: TranscriptItem): void {
     node.transcript.push(item);
     if (item.kind === 'toolCall') this.restoreSentFiles(node, item.toolCallId);
+    this.limitTranscript(node);
+  }
+
+  private limitTranscript(node: SessionNode): void {
     if (node.transcript.length > this.maxTranscript)
       node.transcript.splice(0, node.transcript.length - this.maxTranscript);
   }
@@ -1684,6 +1914,8 @@ export class SessionStore {
     this.recordEmitter.dispose();
     this.toolCallEmitter.dispose();
     this.quotaSourceEmitter.dispose();
+    this.queueEmitter.dispose();
+    this.closeRequestEmitter.dispose();
   }
 }
 
@@ -1711,4 +1943,40 @@ function mergeToolCall(prev: ToolCall | undefined, toolCallId: string, p: ToolCa
   return Object.fromEntries(
     Object.entries(tc).filter(([, v]) => v !== undefined),
   ) as unknown as ToolCall;
+}
+
+const isTerminalContent = (c: unknown): c is { type: 'terminal'; terminalId: string } =>
+  isRecord(c) && c['type'] === 'terminal' && typeof c['terminalId'] === 'string';
+
+/** Content with the terminal IDs in `keys` replaced by their new keys. */
+function rekeyTerminals(content: unknown[], keys: ReadonlyMap<string, string>): unknown[] {
+  return content.map((c) => {
+    if (!isTerminalContent(c)) return c;
+    const key = keys.get(c.terminalId);
+    return key === undefined ? c : { ...c, terminalId: key };
+  });
+}
+
+/**
+ * Terminal content the agent sends again for a tool call whose terminal moved aside (#352 review), e.g. a resumed
+ * agent reporting the interrupted call as failed: the ID it was reported with still means the moved terminal, not
+ * the current connection's terminal of that ID. Other tool calls keep the IDs as sent.
+ */
+function relinkEarlier(
+  node: SessionNode,
+  existing: ToolCall | undefined,
+  content: unknown[],
+): unknown[] {
+  if (!existing) return content;
+  const keys = new Map<string, string>();
+  for (const key of terminalIds(existing)) {
+    const t = node.terminals.get(key);
+    if (t?.earlier && t.label !== undefined) keys.set(t.label, key);
+  }
+  return keys.size ? rekeyTerminals(content, keys) : content;
+}
+
+/** IDs of the terminals a tool call's content shows. */
+function terminalIds(tc: ToolCall): string[] {
+  return tc.content.filter(isTerminalContent).map((c) => c.terminalId);
 }

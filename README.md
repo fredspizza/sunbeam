@@ -183,13 +183,16 @@ built-in **Remote Control** preset (`/remote-control`, sent again after a reconn
   Dictation, Windows voice typing), which types into the prompt. Audio goes wherever your system's dictation sends
   it (on the device for many languages on current macOS and Windows; see your system's settings). Sunbeam never
   sees the audio. On macOS the mic button needs VS Code to be allowed under Privacy & Security → Accessibility;
-  without it, start Dictation with its shortcut (by default, press Fn or 🌐 twice). Linux has no built-in dictation.
+  without it, press your Dictation shortcut (System Settings → Keyboard → Dictation) or use Edit → Start
+  Dictation. Linux has no built-in dictation.
 
 ## Development
 
 - `npm run build` | `npm run watch` | `npm test` | `npm run package`
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) and `npm run check:full`
-  (`check`, tests, the packaging gate and the VSIX smoke test).
+  (`check`, the vulnerability scan, tests, the packaging gate and the VSIX smoke test). `npm run release` adds a
+  full-history secret scan and writes the VSIX and its CycloneDX SBOM. The scans need
+  `brew install osv-scanner gitleaks`.
 - F5 launches the Extension Development Host. In development mode the `Sunbeam: Dev: …` commands
   start a session with any harness and send prompts.
 - Design and status: [`docs/specs/00-overview.md`](docs/specs/00-overview.md), [`docs/STATUS.md`](docs/STATUS.md),

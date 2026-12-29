@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -10,10 +15,15 @@ export function normalizeDump(dump: unknown, replacements: [string, string][]): 
   let text = JSON.stringify(dump, null, 2);
   for (const [from, to] of replacements) text = text.split(from).join(to);
   text = text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>');
-  // Process-wide counters depend on which suites ran first: number them in order of appearance instead.
-  for (const prefix of ['local', 'permission', 'elicitation']) {
+  // Local message ids count per process and request keys are random: number them in order of appearance instead.
+  const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+  for (const [prefix, id] of [
+    ['local', '(?:[a-z0-9]+-)?\\d+'],
+    ['permission', uuid],
+    ['elicitation', uuid],
+  ] as const) {
     const seen = new Map<string, string>();
-    text = text.replace(new RegExp(`"${prefix}-(?:[a-z0-9]+-)?\\d+"`, 'g'), (m) => {
+    text = text.replace(new RegExp(`"${prefix}-${id}"`, 'g'), (m) => {
       if (!seen.has(m)) seen.set(m, `"${prefix}-<${seen.size + 1}>"`);
       return seen.get(m) ?? m;
     });

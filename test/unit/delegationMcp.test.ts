@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { BuiltinMcpHost, type McpConnection } from '../../src/mcp/BuiltinMcpHost';
 import { createSunbeamMcpServer } from '../../src/mcp/ide/ideServer';

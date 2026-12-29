@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * IDE context for the built-in Sunbeam MCP server (#66): what the tools read from VS Code, and the pure rules
  * that scope it to a session's roots. No VS Code API here; `VscodeIdeContext` supplies the data.

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { mergePresets, parseStartOptions, parseStartPresets } from './startOptions';
 import { BUILTIN_HARNESSES } from './builtins';
 import {

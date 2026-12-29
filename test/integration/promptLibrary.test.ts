@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -105,6 +110,8 @@ suite('Prompt Library (integration, #131)', function () {
     await type('//');
     await waitFor(() => popup()?.kind === 'prompt', 5000, 'prompt list');
     assert.deepEqual(popup()!.items, BUILTIN_NAMES);
+    // The first row, whatever the pointer rests on (#355).
+    assert.equal(popup()!.selected, 0);
     assert.match(popup()!.details, /Review the current changes for correctness bugs/);
     assert.match(popup()!.details, /From: Built-in/);
     await type('  //rev');

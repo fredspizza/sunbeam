@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `browser` tools of the built-in Sunbeam MCP server (#71): VS Code's integrated browser for every agent. The
  * tools keep VS Code's names and inputs (its results refer to them), but the schemas are Sunbeam's own, so a change

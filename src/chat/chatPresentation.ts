@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Chat view model (overview §6.3, phase 6 §2): maps a session or subagent node to what the webview renders.
  * Pure — no VS Code API — so it is unit-tested in plain Node. Item ids are stable across updates (one id per
@@ -6,8 +11,8 @@
 import path from 'node:path';
 import { getConfig, modelLabel, nextMode, resolvedLabel } from '../model/config';
 import { turnActive } from '../model/stateDeriver';
-import { settingsCommandArgument } from '../model/commands';
-import { clearedFrom, findTarget, type TranscriptTarget } from '../model/transcriptSearch';
+import { clearedFrom, settingsCommandArgument } from '../model/commands';
+import { findTarget, type TranscriptTarget } from '../model/transcriptSearch';
 import { type SessionStore } from '../model/SessionStore';
 import {
   type ElicitationAnswer,
@@ -373,16 +378,19 @@ function terminalBlock(
   connected: boolean,
 ): ToolBlock {
   const noExit = t?.exitStatus === undefined;
+  // A stale terminal (an earlier agent process, #351) reads like one seen while disconnected.
+  const live = connected && !t?.stale;
   return {
     type: 'terminal',
-    terminalId,
+    // A terminal moved aside keeps the ID it was reported with (#352 review): its header and collapse key.
+    terminalId: t?.label ?? terminalId,
     command: t?.command,
     output: t?.output ?? '',
-    running: noExit && connected,
+    running: noExit && live,
     exitCode: t?.exitStatus?.exitCode,
     signal: t?.exitStatus?.signal,
     ...(t?.truncated ? { truncated: true } : {}),
-    ...(noExit && !connected ? { detached: true } : {}),
+    ...(noExit && !live ? { detached: true } : {}),
   };
 }
 

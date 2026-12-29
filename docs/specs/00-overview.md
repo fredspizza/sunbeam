@@ -322,7 +322,10 @@ of temporary sessions stop the agent without an error too.
 View title actions: New Session, Search Sessions, Group By ▸, Filter ▸, Show Archived toggle, Refresh.
 **Search Sessions** (#77): a QuickPick that searches the titles and chats (messages, thoughts, tool-call titles and
 paths, subagent messages, notices, compaction summaries) of every session, archived ones and subagents included, from
-the last `/clear` on; picking a match opens its chat scrolled to it.
+the last `/clear` on; picking a match opens its chat scrolled to it. Results list sessions with the latest activity
+first; within a session, its title match, then its own transcript and then each subagent's, newest first. Each row
+shows the kind of match as an icon, the snippet beside it, and `session › subagent · <kind> · <harness>` (and
+`archived`) below. The label is only the icon so that VS Code keeps this order (#110).
 
 ### 6.2 Session Info Panel (secondary side bar, TreeView `sunbeam.info`)
 
@@ -681,6 +684,23 @@ All Git access goes through the built-in Git extension API (`vscode.extensions.g
   selected (open the repo via the Git API first if it is a worktree not yet open). Verify command
   IDs with `vscode.commands.getCommands(true)` at runtime and degrade gracefully (show a message +
   "Copy branch name").
+- **GitHub Pull Requests extension (#154):** right-click entries (no inline buttons) on the rows of
+  `GitHub.vscode-pull-request-github`'s views, contributed to `view/item/context` only, so nothing shows without that
+  extension. Issue rows (`issues:github`): **Start Sunbeam Session for Issue…** opens New Session on a new worktree
+  of the issue's clone, branch `issue-<N>-<slug>`, with the issue title and the "Work on issue" prompt;
+  **Add Issue to Sunbeam Chat** attaches the issue to the chat in use. Pull request rows (`pr:github`):
+  **Review Pull Request with Sunbeam…** and **Start Sunbeam Session for Pull Request…** open New Session on a new
+  worktree whose Source is the pull request, fetched on Create, with the "Review pull request" or "Work on pull
+  request" prompt. The head branch is checked out tracking its remote when a local remote is its repository
+  (`pr-<N>-<slug>` when that local branch name is taken); otherwise (a fork, or a deleted head) `pull/<N>/head` of the
+  base repository is fetched into `refs/sunbeam/pr/<N>` (deleted once used) and goes into `pr-<N>-<slug>` with no
+  upstream. Fetches go through the Git extension (its sign-in), the git CLI only when the repository is not open in
+  Source Control. The session's `baseRef` is the pull request's base branch on its remote, as a full ref
+  (`refs/remotes/<remote>/<base>`), shown short. The clone is the first workspace folder, then session folder, with a
+  remote for the repository on the same host (or an SSH alias), as its main worktree; a pull request without one gets
+  a message.
+  Rows are the extension's internal objects, read defensively: a shape that no longer fits gives a message, never an
+  error.
 
 ## 8. Cross-cutting
 

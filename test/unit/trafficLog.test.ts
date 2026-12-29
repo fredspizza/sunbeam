@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { REDACTED, redact, redactSecrets, redactText } from '../../src/acp/redact';
 import { formatPayload, normalizeLevel, summarize } from '../../src/acp/trafficFormat';

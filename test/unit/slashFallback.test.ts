@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import {
   BUILTIN_PROMPTS,
@@ -156,6 +161,11 @@ suite('Prompt Library: slash-command fallback (#223)', () => {
       fallbackPrompt(lib({ prompts: [], deletedBuiltins: ['grill-me'] }), [], '/grill-me'),
       undefined,
     );
+  });
+
+  test('GitHub prompts never answer: they need an issue or pull request (#154 review)', () => {
+    for (const command of ['/work-on-issue', '/work-on-pull-request', '/review-pull-request'])
+      assert.equal(fallbackPrompt(lib(), [], command), undefined, command);
   });
 
   test('parameters: filled where the body uses them, else appended', () => {

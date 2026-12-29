@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Sessions panel's manual order (#98): sessions keep their place while they run, new ones go to the end, and
  * drag and drop moves them. Pure logic; the order (session ids) is kept in `workspaceState`.

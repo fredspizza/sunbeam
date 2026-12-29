@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Messages between the Prompt Library editor panel (#131) and the extension host (types only, shared by both
  * sides).

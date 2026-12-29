@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Mocha root hook for the unit tests (#196): after the whole run, names the handles (sockets, servers, child
  * processes, timers…) that tests left open. Such a handle keeps Node alive, so without `--exit` mocha would never
@@ -10,9 +15,12 @@ const SETTLE_MS = 1000;
 /** Resource types open before any test ran (mocha's own stdout/stderr pipes, for example). */
 const baseline = process.getActiveResourcesInfo();
 
-/** Resources open now that were not open at load time (one entry per extra instance). */
-function leaked(): string[] {
-  const left = [...baseline];
+/**
+ * Resources open now that were not open at load time (one entry per extra instance). `own` lists the resources the
+ * report itself holds, so they are not taken for leaks.
+ */
+function leaked(own: string[] = []): string[] {
+  const left = [...baseline, ...own];
   const extra: string[] = [];
   for (const type of process.getActiveResourcesInfo()) {
     const i = left.indexOf(type);
@@ -49,17 +57,28 @@ function describe(handle: unknown): string {
 export const mochaHooks = {
   async afterAll(this: Mocha.Context): Promise<void> {
     this.timeout(SETTLE_MS * 5);
-    // Mocha's own hook timer is not listed (checked: N leaked timers report as N). The settle wait is unref'd.
+    // Mocha arms this hook's own timeout timer (a ref'd `Timeout`) once the hook returns its promise, that is from the
+    // first `await` on. It is listed like any other timer, so it is not a leak (#309). The settle wait is unref'd.
+    const hook = this.runnable();
+    const own = (): string[] =>
+      (hook.timer as NodeJS.Timeout | undefined)?.hasRef() ? ['Timeout'] : [];
     const deadline = Date.now() + SETTLE_MS;
-    let extra = leaked();
+    let extra = leaked(own());
     while (extra.length && Date.now() < deadline) {
       await new Promise<void>((r) => setTimeout(r, 50).unref());
-      extra = leaked();
+      extra = leaked(own());
     }
     if (!extra.length) return;
     // `_getActiveHandles` is undocumented, but it is the only way to name a handle (types alone say little).
     const handles = (process as unknown as { _getActiveHandles?: () => unknown[] })
       ._getActiveHandles?.()
+      // The process's own stdin/stdout/stderr, not a test's: each is a `Socket` when it is a pipe or socket. Only fds
+      // 0–2 are left out: on Windows every stream handle reports fd -1, so stdin can only be told apart elsewhere.
+      .filter((h) => {
+        if (h === process.stdout || h === process.stderr) return false;
+        const fd = (h as { _handle?: { fd?: number } })._handle?.fd;
+        return fd === undefined || fd < 0 || fd > 2;
+      })
       .map(describe)
       .filter((d) => !/^(WriteStream|ReadStream|Pipe|TTY)/.test(d));
     process.stderr.write(

@@ -1,8 +1,14 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { isReviewPrompt } from '../../src/chat/reviewCommands';
 import {
   BUILTIN_PROMPTS,
   COMMITTEE_PROMPT_ID,
+  GITHUB_PROMPT_IDS,
   REVIEW_PROMPT_IDS,
 } from '../../src/prompts/builtins';
 import {
@@ -20,7 +26,7 @@ import {
   type UserLibraryState,
   workspacePromptId,
 } from '../../src/prompts/libraryModel';
-import { promptGroups, promptRow } from '../../src/prompts/presentation';
+import { composerPrompts, promptGroups, promptRow } from '../../src/prompts/presentation';
 import { parsePromptFile, promptFileName, serializePromptFile } from '../../src/prompts/promptFile';
 import { type PromptContent } from '../../src/prompts/types';
 import {
@@ -28,6 +34,7 @@ import {
   expandVariables,
   FINDING_FORMAT_INTRO,
   FINDINGS_BLOCK,
+  isGitHubBody,
   usedVariables,
 } from '../../src/prompts/variables';
 
@@ -74,7 +81,11 @@ suite('Prompt Library: built-ins (#131)', () => {
     const required = BUILTIN_PROMPTS.filter((p) => p.required).map((p) => p.id);
     assert.deepEqual(
       required.sort(),
-      [...Object.values(REVIEW_PROMPT_IDS), COMMITTEE_PROMPT_ID].sort(),
+      [
+        ...Object.values(REVIEW_PROMPT_IDS),
+        COMMITTEE_PROMPT_ID,
+        ...Object.values(GITHUB_PROMPT_IDS),
+      ].sort(),
     );
     assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'review-project' && !p.required));
     // The review prompts are review turns, Improve prompt a transform (the #223 command prompts: slashFallback).
@@ -82,6 +93,19 @@ suite('Prompt Library: built-ins (#131)', () => {
       const p = BUILTIN_PROMPTS.find((b) => b.id === id)!;
       assert.ok(usedVariables(p.body).includes(id === 'improve-prompt' ? 'input' : 'findings'), id);
     }
+  });
+
+  test('GitHub prompts (#154): fill their item, Review PR is a review turn, none in the // list', () => {
+    const body = (id: string) => BUILTIN_PROMPTS.find((b) => b.id === id)!.body;
+    assert.ok(usedVariables(body(GITHUB_PROMPT_IDS.issue)).includes('issue'));
+    for (const id of [GITHUB_PROMPT_IDS.pullRequest, GITHUB_PROMPT_IDS.review])
+      assert.ok(usedVariables(body(id)).includes('pullRequest'), id);
+    assert.ok(usedVariables(body(GITHUB_PROMPT_IDS.review)).includes('findings'));
+    const listed = composerPrompts(lib()).map((p) => p.id);
+    for (const id of Object.values(GITHUB_PROMPT_IDS)) assert.ok(!listed.includes(id), id);
+    assert.ok(listed.includes('review-branch'));
+    assert.equal(isGitHubBody('{{ pullRequest }}'), true);
+    assert.equal(isGitHubBody('{{base}} {{issues}}'), false);
   });
 
   test('every built-in appears unedited in an empty library', () => {

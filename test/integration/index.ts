@@ -1,4 +1,9 @@
-import { globSync } from 'node:fs';
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+import { existsSync, globSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Mocha from 'mocha';
 
@@ -12,8 +17,28 @@ export function run(): Promise<void> {
     mocha.addFile(path.join(__dirname, file));
   return new Promise((resolve, reject) => {
     mocha.run((failures) => {
-      if (failures) reject(new Error(`${failures} integration test(s) failed`));
-      else resolve();
+      void webviewCoverageTaken().then(() => {
+        if (failures) reject(new Error(`${failures} integration test(s) failed`));
+        else resolve();
+      });
     });
   });
+}
+
+/**
+ * #339: under c8 the runner takes the webviews' coverage from the workbench before VS Code closes. Asks for that take
+ * and waits for it (scripts/webviewCoverage.mjs), at most 60 s.
+ */
+async function webviewCoverageTaken(): Promise<void> {
+  const dir = process.env['SUNBEAM_WEBVIEW_COVERAGE'];
+  if (!dir) return;
+  writeFileSync(path.join(dir, 'request'), '');
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(path.join(dir, 'done'))) {
+    if (Date.now() > deadline) {
+      console.error('Webview coverage was not taken within 60 s');
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }

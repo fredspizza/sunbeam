@@ -1,6 +1,12 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
- * The prompts Sunbeam ships (#131). Required ones power the Review actions (#82) and cannot be deleted; users can
- * edit all of them, and an edited built-in keeps the user's text when these defaults change.
+ * The prompts Sunbeam ships (#131). Required ones power the Review actions (#82) and the GitHub Pull Requests
+ * extension's row actions (#154), and cannot be deleted; users can edit all of them, and an edited built-in keeps
+ * the user's text when these defaults change.
  *
  * Ids follow the harnesses' slash command names where one exists (#223): the slash-command fallback finds a
  * built-in by its id, so `/review` in a session whose agent does not offer it sends the `review` prompt.
@@ -25,6 +31,13 @@ export const REVIEW_PROMPT_IDS = {
 
 /** The prompt the Review Branch Committee actions send (#248). */
 export const COMMITTEE_PROMPT_ID = 'review-branch-committee';
+
+/** The first prompts of the GitHub Pull Requests extension's row actions (#154). */
+export const GITHUB_PROMPT_IDS = {
+  issue: 'work-on-issue',
+  pullRequest: 'work-on-pull-request',
+  review: 'review-pull-request',
+} as const;
 
 /**
  * Built-in ids that were renamed (#223): old id → new id. The user library keeps storing the old id, so an older
@@ -273,6 +286,40 @@ export const BUILTIN_PROMPTS: readonly BuiltinPrompt[] = [
       'End with a few questions I could answer to check my understanding. Do not change any files.\n',
     overrides: {},
     required: false,
+  },
+  {
+    id: GITHUB_PROMPT_IDS.issue,
+    name: 'Work on issue',
+    description: 'The first prompt of Start Sunbeam Session for Issue (GitHub Issues view)',
+    body:
+      'Work on this GitHub issue:\n\n{{issue}}\n\n' +
+      'Read the code the issue concerns first and ask me if anything is unclear. Then implement it, with ' +
+      'tests.\n',
+    overrides: {},
+    required: true,
+  },
+  {
+    id: GITHUB_PROMPT_IDS.pullRequest,
+    name: 'Work on pull request',
+    description:
+      'The first prompt of Start Sunbeam Session for Pull Request (GitHub Pull Requests view)',
+    body:
+      'Work on this GitHub pull request:\n\n{{pullRequest}}\n\n' +
+      'It is checked out in this working tree; its base is `{{base}}`. Read its changes ' +
+      '(`git diff {{base}}...HEAD`), then tell me briefly what it does and wait for my instructions.\n',
+    overrides: {},
+    required: true,
+  },
+  {
+    id: GITHUB_PROMPT_IDS.review,
+    name: 'Review pull request',
+    description: 'The first prompt of Review Pull Request with Sunbeam (GitHub Pull Requests view)',
+    body:
+      'Review this GitHub pull request:\n\n{{pullRequest}}\n\n' +
+      'It is checked out in this working tree. Review all of its changes since it diverged from `{{base}}` ' +
+      '(`git diff {{base}}...HEAD`) for bugs.\n\n{{findings}}\n',
+    overrides: {},
+    required: true,
   },
   {
     id: IMPROVE_PROMPT_ID,

@@ -2,16 +2,25 @@
 # Fast checks only; `npm run check:full` is the full quality gate.
 
 pre-commit:
-  piped: true # format first, then lint the formatted files
+  piped: true # format first, then lint the formatted files, then scan for secrets
   jobs:
+    # The website (site/) has its own Prettier and ESLint, which need its own node_modules: `npm run check` there (#334).
+    # ESLint 10 would lint a staged site/ file with site/eslint.config.mjs, the nearest config, despite the root ignore.
     - name: prettier
       glob: '*.{ts,js,mjs,cjs,json,jsonc,yml,yaml}'
+      exclude:
+        - 'site/**'
       run: npx prettier --write --ignore-unknown {staged_files}
       stage_fixed: true
     - name: eslint
       glob: '*.{ts,js,mjs,cjs}'
+      exclude:
+        - 'site/**'
       run: npx eslint --fix --no-warn-ignored {staged_files}
       stage_fixed: true
+    # Secrets in the staged changes (#333); fails with an install hint when gitleaks is missing.
+    - name: gitleaks
+      run: node scripts/require-tool.mjs gitleaks && gitleaks git --pre-commit --staged --redact --no-banner
 
 pre-push:
   parallel: true

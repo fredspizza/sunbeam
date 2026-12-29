@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * A `globalState` wrapper that does not lose writes (#184). VS Code's extension host keeps a copy of the extension's
  * global state and flushes it on a 0 ms timer. The main process sends each write back with the whole state, and the

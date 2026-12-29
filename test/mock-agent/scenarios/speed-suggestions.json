@@ -21,6 +21,7 @@
   "promptSuggestions": ["Run the tests", "Review the diff"],
   "prompt": {
     "v1": [
+      { "sleep": 500 },
       {
         "update": {
           "sessionUpdate": "agent_message_chunk",
@@ -30,6 +31,7 @@
       }
     ],
     "v2": [
+      { "sleep": 500 },
       {
         "update": {
           "sessionUpdate": "agent_message",

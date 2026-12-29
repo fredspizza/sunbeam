@@ -1,4 +1,10 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as vscode from 'vscode';
+import { shortRef } from '../git/mergeBase';
 import { type BranchDeletion, type WorktreeService } from '../git/WorktreeService';
 import { type SessionService } from '../model/SessionService';
 import { type SessionStore } from '../model/SessionStore';
@@ -236,7 +242,7 @@ export class WorktreeCleanup {
       .prompter()
       .choose(
         `Remove the worktree of "${sessionTitle(session)}" too?`,
-        `${status.path}${status.branch ? ` (branch ${status.branch})` : ''} has no uncommitted changes. The branch is deleted only if it is merged into ${status.baseRef ?? 'its base'}.`,
+        `${status.path}${status.branch ? ` (branch ${status.branch})` : ''} has no uncommitted changes. The branch is deleted only if it is merged into ${status.baseRef ? shortRef(status.baseRef) : 'its base'}.`,
         [REMOVE_ONE, REMOVE_ONE_AND_BRANCH],
       );
     if (!choice) return undefined;

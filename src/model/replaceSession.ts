@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * "New session from this one" (#33): what moves from the replaced session's record to the new one. Pure, so
  * the hand-over rules are unit-tested.

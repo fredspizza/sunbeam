@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Image data for the chat webviews (#59). Chat items are compared as JSON on every update, so they carry only a
  * short key per image; each panel sends an image's data once (`images` message). Keys follow the image's content
@@ -14,8 +19,11 @@ const SWEEP_EVERY = 64;
 export class ImageRegistry {
   /** Block → key; '' for blocks that are not acceptable images (checked once, the data can be large). */
   private readonly keys = new WeakMap<object, string>();
-  /** Key → a live block with that content (any of them: they hold the same data). */
-  private readonly blocks = new Map<string, WeakRef<Record<string, unknown>>>();
+  /**
+   * Key → the live blocks with that content, held weakly. Every one is kept, not only the first: the data must stay
+   * while any of them lives (a file card's cached copy can go while a chat item still shows the same image; #356).
+   */
+  private readonly blocks = new Map<string, WeakRef<Record<string, unknown>>[]>();
   private added = 0;
 
   /** The key of an image block with valid data of an accepted type; undefined otherwise. */
@@ -34,18 +42,17 @@ export class ImageRegistry {
       this.keys.set(block, key);
     }
     if (!key) return undefined;
-    // The block the key points at may be gone (replaced by a re-sent copy): point it at this live one.
-    const fresh = !this.blocks.get(key)?.deref();
-    if (fresh) {
-      this.blocks.set(key, new WeakRef(block));
-      if (++this.added % SWEEP_EVERY === 0) this.sweep();
-    }
+    const live = this.live(key);
+    const fresh = live.length === 0;
+    if (!live.some((ref) => ref.deref() === block)) live.push(new WeakRef(block));
+    this.blocks.set(key, live);
+    if (fresh && ++this.added % SWEEP_EVERY === 0) this.sweep();
     return { key, fresh };
   }
 
   /** The image behind a key, while a block with its content is alive. */
   get(key: string): { mimeType: string; data: string } | undefined {
-    const block = this.blocks.get(key)?.deref();
+    const block = this.live(key)[0]?.deref();
     if (!block) {
       this.blocks.delete(key);
       return undefined;
@@ -53,8 +60,16 @@ export class ImageRegistry {
     return { mimeType: String(block['mimeType']).toLowerCase(), data: String(block['data']) };
   }
 
+  /** The references of a key whose blocks are still alive (dead ones are dropped). */
+  private live(key: string): WeakRef<Record<string, unknown>>[] {
+    const refs = (this.blocks.get(key) ?? []).filter((ref) => ref.deref() !== undefined);
+    if (refs.length > 0) this.blocks.set(key, refs);
+    return refs;
+  }
+
   private sweep(): void {
-    for (const [key, ref] of this.blocks) if (!ref.deref()) this.blocks.delete(key);
+    for (const key of [...this.blocks.keys()])
+      if (this.live(key).length === 0) this.blocks.delete(key);
   }
 }
 

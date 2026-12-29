@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Validation of messages from the chat webview (pure; the webview is untrusted input). */
 import {
   type RenderedComposer,
@@ -96,7 +101,12 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case 'resetSession':
       return isString(m['draft']) ? { type: 'resetSession', draft: m['draft'] } : undefined;
     case 'draft':
-      return isString(m['text']) ? { type: 'draft', text: m['text'] } : undefined;
+      if (!isString(m['text'])) return undefined;
+      return {
+        type: 'draft',
+        text: m['text'],
+        ...(isString(m['restoreId']) ? { restoreId: m['restoreId'] } : {}),
+      };
     case 'removeAttachment':
     case 'editQueued':
     case 'removeQueued':

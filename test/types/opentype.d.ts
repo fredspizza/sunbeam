@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // The part of opentype.js (no bundled types) that the prompt icon tests use (#140).
 declare module 'opentype.js' {
   interface Glyph {

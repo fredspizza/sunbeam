@@ -1,4 +1,11 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { type ChatContext, chatImageKeys, chatItems } from '../../src/chat/chatPresentation';
 import { imageAttachmentProblem, imagesNotRestoredNotice } from '../../src/chat/imageAttachments';
 import { ImageRegistry, imageSync } from '../../src/chat/imageRegistry';
@@ -217,6 +224,28 @@ suite('Image attachments in the chat (#59)', () => {
     assert.equal(images.key({ type: 'image', data: png, mimeType: 'image/svg+xml' }), undefined);
     assert.equal(images.key({ type: 'image', mimeType: 'image/png', bytes: 3 }), undefined);
     assert.equal(images.get('nope'), undefined);
+  });
+
+  test('ImageRegistry: the data stays while any block with it lives, not only the first registered (#356)', async () => {
+    // A real garbage collection: the registry holds blocks weakly.
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const images = new ImageRegistry();
+    const second = { type: 'image', data: png, mimeType: 'image/png' };
+    // The first block registered, made in a function so nothing here keeps it alive.
+    const registerCopy = () => images.key({ type: 'image', data: png, mimeType: 'image/png' });
+    const key = registerCopy();
+    assert.ok(key);
+    assert.equal(images.register(second)?.fresh, false, 'the data was already there');
+    // WeakRef targets stay alive until the current job ends.
+    await new Promise((r) => setImmediate(r));
+    gc();
+    assert.deepEqual(
+      images.get(key),
+      { mimeType: 'image/png', data: png },
+      'the second block still holds it',
+    );
+    assert.equal(images.key(second), key);
   });
 
   test('audio (#188): data URIs for inline types only, registry keys, cache drops the data', () => {

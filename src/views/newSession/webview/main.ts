@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * New Session form (#32): all options on one page. Renders the host's `FormView` and reports every change;
  * the host owns the values, derives the dependent choices and validates. Runs in the browser sandbox.

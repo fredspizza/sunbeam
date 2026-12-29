@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt variables (#131): `{{name}}` placeholders that Sunbeam fills when a prompt is used. Pure.
  *
@@ -10,6 +15,10 @@
  * `{{reviewPresets}}` (#248) lists the available review presets with their `delegate` arguments: a prompt that uses
  * it runs only where the session can delegate, and its turn may start one delegate per preset beyond
  * `sunbeam.delegation.maxRunning`.
+ *
+ * `{{issue}}` and `{{pullRequest}}` (#154) quote a GitHub issue or pull request (number, title, URL, description). Only
+ * the GitHub Pull Requests extension's rows fill them (Start Session for Issue / PR, Review PR): a prompt that uses
+ * them is left out of the composer's `//` list.
  *
  * `{{parameters}}` (#223) is the text typed after a slash command that the Prompt Library answered for the agent
  * (the slash-command fallback); empty when the prompt is used otherwise. Unlike `{{input}}` it marks nothing.
@@ -80,6 +89,16 @@ export const PROMPT_VARIABLES = [
       'The review presets as delegate arguments, one per line (Manage Presets); the prompt then needs delegation',
   },
   {
+    name: 'issue',
+    description:
+      'A GitHub issue (number, title, URL, description); only Start Session for Issue in the GitHub Issues view fills it',
+  },
+  {
+    name: 'pullRequest',
+    description:
+      'A GitHub pull request (number, title, URL, description); only the GitHub Pull Requests view actions fill it',
+  },
+  {
     name: 'transcript',
     description:
       "The session's user and agent messages since the last /clear (newest 100,000 characters, secrets redacted)",
@@ -129,6 +148,12 @@ export function bodySummary(body: string, max = 120): string {
       .map((l) => l.trim())
       .find((l) => l !== '') ?? '';
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
+/** Whether a prompt body is about a GitHub issue or pull request (#154): it uses `{{issue}}` or `{{pullRequest}}`. */
+export function isGitHubBody(body: string): boolean {
+  const used = usedVariables(body);
+  return used.includes('issue') || used.includes('pullRequest');
 }
 
 /** Whether a prompt body is a transform (#134): it uses `{{input}}`. */

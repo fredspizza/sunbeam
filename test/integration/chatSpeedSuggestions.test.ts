@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
@@ -135,11 +140,18 @@ suite('Speed and prompt suggestions (integration)', function () {
       api.chat.testInput(id, 'x');
       await shows('', 'typing replaces it');
       // Sending answers them: hidden at once (also through the attachments reset that follows Send), and the
-      // agent's next list shows again, from its first, even when it is the same (#88 review).
+      // agent's next list shows again, from its first, even when it is the same (#88 review). The scenario's turn
+      // starts with a 500 ms sleep, so the snapshot that cleared the input is read before the next list can
+      // replace it (#272). The store's seq only labels a failure: it moves before the snapshot shows the new list,
+      // so asserting on it would fail a valid snapshot after a host stall.
       const seq = api.store.getSession(id)!.promptSuggestionsSeq;
       api.chat.testClick(id, '.send');
       await waitFor(() => rendered(id)?.input === '', 10_000, 'sent');
-      assert.equal(rendered(id)?.promptSuggestion, '', 'hidden after Send');
+      assert.equal(
+        rendered(id)?.promptSuggestion,
+        '',
+        `hidden after Send (store seq ${api.store.getSession(id)?.promptSuggestionsSeq} vs ${seq} at Send)`,
+      );
       await waitFor(
         () =>
           (api.store.getSession(id)?.promptSuggestionsSeq ?? 0) > (seq ?? 0) &&

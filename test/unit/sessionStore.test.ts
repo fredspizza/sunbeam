@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -481,6 +486,92 @@ suite('SessionStore', () => {
     store.removeSession('root');
     assert.equal(store.get('a'), undefined);
     assert.deepEqual(store.topLevel(), []);
+  });
+});
+
+suite('Queued prompts across reloads (#316)', () => {
+  test('saved prompts join a restored draft after it, with every left-out image and the maybe-sent mark', () => {
+    const { store } = newStore();
+    store.addSession(record('s'), { connected: true });
+    const changes: string[] = [];
+    store.onDidChangeQueue((id) => changes.push(id));
+    store.enqueuePrompt('s', 'typed earlier', []);
+    store.restoreQueue('s');
+    store.restoreSavedPrompts('s', [
+      {
+        text: 'saved one',
+        attachments: [{ uri: 'file:///a', name: 'a' }],
+        droppedImages: ['x.png', 'y.png'],
+      },
+      { text: '  ', attachments: [], droppedImages: ['x.png', 'z.png'], maybeSent: true },
+    ]);
+    store.restoreSavedPrompts('s', []);
+    assert.deepEqual(changes, ['s', 's', 's'], 'immediate, one per change');
+    const draft = store.takeRestoredDraft('s');
+    assert.equal(draft?.text, 'typed earlier\n\nsaved one');
+    assert.deepEqual(draft.attachments, [{ uri: 'file:///a', name: 'a' }]);
+    assert.deepEqual(draft.droppedImages, ['x.png', 'y.png', 'x.png', 'z.png'], 'all counted');
+    assert.equal(draft.maybeSent, true);
+    assert.deepEqual(changes, ['s', 's', 's', 's'], 'taking it is a change too');
+  });
+
+  test('a taken draft stays handed until confirmed; a second one joins it', () => {
+    const { store } = newStore();
+    store.addSession(record('s'), { connected: true });
+    store.restoreSavedPrompts('s', [{ text: 'one', attachments: [] }]);
+    const first = store.takeRestoredDraft('s')!;
+    assert.equal(store.getSession('s')?.handedDraft, first);
+    store.restoreSavedPrompts('s', [{ text: 'two', attachments: [] }]);
+    const second = store.takeRestoredDraft('s')!;
+    assert.equal(second.text, 'two', 'the composer gets only the new text');
+    assert.equal(store.getSession('s')?.handedDraft?.text, 'one\n\ntwo');
+    store.confirmHandedDraft('s', first.id);
+    assert.ok(store.getSession('s')?.handedDraft, 'an earlier id confirms nothing');
+    store.confirmHandedDraft('s', second.id);
+    assert.equal(store.getSession('s')?.handedDraft, undefined);
+  });
+
+  test('moveDrafts gives handed, restored and queued prompts to another session, oldest first', () => {
+    const { store } = newStore();
+    store.addSession(record('old'), { connected: false });
+    store.addSession(record('new'), { connected: true });
+    store.restoreSavedPrompts('old', [{ text: 'handed', attachments: [] }]);
+    store.takeRestoredDraft('old');
+    store.restoreSavedPrompts('old', [{ text: 'restored', attachments: [] }]);
+    store.enqueuePrompt('old', 'queued', []);
+    store.moveDrafts('old', 'new');
+    const old = store.getSession('old')!;
+    assert.deepEqual(
+      [old.handedDraft, old.restoredDraft, old.queuedPrompts],
+      [undefined, undefined, []],
+    );
+    assert.equal(store.takeRestoredDraft('new')?.text, 'handed\n\nrestored\n\nqueued');
+  });
+
+  test('a prompt taken for sending stays the sending prompt until done with, or goes back', () => {
+    const { store } = newStore();
+    store.addSession(record('s'), { connected: true });
+    store.enqueuePrompt('s', 'one', []);
+    store.enqueuePrompt('s', 'two', []);
+    const taken = store.takeQueuedPrompt('s', undefined, { sending: true })!;
+    assert.equal(store.getSession('s')?.sendingPrompt, taken);
+    store.sentQueuedPrompt('s', 'another');
+    assert.equal(store.getSession('s')?.sendingPrompt, taken, 'only its own id clears it');
+    store.sentQueuedPrompt('s', taken.id, { to: 'queue' });
+    assert.deepEqual(
+      store.getSession('s')?.queuedPrompts.map((q) => q.text),
+      ['one', 'two'],
+      'first in line again',
+    );
+    const again = store.takeQueuedPrompt('s', undefined, { sending: true })!;
+    store.sentQueuedPrompt('s', again.id, { to: 'composer', maybeSent: true });
+    const draft = store.takeRestoredDraft('s');
+    assert.equal(draft?.text, 'one');
+    assert.equal(draft.maybeSent, true);
+    const last = store.takeQueuedPrompt('s', undefined, { sending: true })!;
+    store.sentQueuedPrompt('s', last.id);
+    assert.equal(store.getSession('s')?.sendingPrompt, undefined);
+    assert.equal(store.getSession('s')?.restoredDraft, undefined, 'sent: not back');
   });
 });
 

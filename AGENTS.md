@@ -62,6 +62,17 @@ Where reality differs from the spec, follow reality and document it.
 ## Conventions
 
 - TypeScript strict mode, esbuild bundle, ESLint + Prettier. No `any` without a comment explaining why.
+- Every TS and JS file starts with the copyright header below (copy it from any file, #335). In an Astro file it goes
+  right after the opening `---`, inside the frontmatter: a comment on line 1 breaks the frontmatter. ESLint checks
+  the TS and JS files outside `site/`; the site's own ESLint (#334) will check `site/` and its Astro files.
+
+  ```ts
+  /*
+   * Copyright <year> the Sunbeam contributors
+   * SPDX-License-Identifier: MIT
+   */
+  ```
+
 - All command, setting, view and context-key IDs use the prefix `sunbeam`
   (e.g. `sunbeam.newSession`, `sunbeam.sessions`).
   Virtual document schemes: `sunbeam-plan:`, `sunbeam-edit:`.
@@ -85,6 +96,8 @@ Where reality differs from the spec, follow reality and document it.
 - Integration tests with `@vscode/test-electron` against the scriptable mock ACP agent in
   `test/mock-agent/` (v1 and v2 scenarios). Extend the mock rather than calling real agents in tests.
 - Git tests create temporary repos and worktrees; never touch the developer's real repos.
+- A unit test suite that starts the mock agent has "mock agent" in its title: `npm run mutation` leaves those suites
+  out to stay fast (#332).
 - Integration tests on Linux run under `xvfb-run -a`.
 
 ## Commands
@@ -92,13 +105,27 @@ Where reality differs from the spec, follow reality and document it.
 - `npm run build` | `npm run watch` | `npm test` | `npm run package`
 - `npm run test:real-agent`: opt-in check against the real Claude Agent (uses your Claude login; not part of `npm test`).
 - `npm run check` (format, types, lint, architecture, unused code, Markdown, spelling) |
-  `npm run check:full` (`check` + tests + packaging gate). Tools and configs: `docs/STATUS.md` → Tooling.
+  `npm run check:full` (`check` + vulnerability scan + tests with coverage + packaging gate). Tools and configs:
+  `docs/STATUS.md` → Tooling.
+- `npm run coverage`: build, then the unit and integration tests under c8 (webview coverage comes over a loopback
+  DevTools port, `scripts/webviewCoverage.mjs`); fails below the line and branch floor in `.c8rc.json` (report in
+  `coverage/index.html`).
+- `npm run mutation`: StrykerJS mutation testing on the unit tests without the "mock agent" suites (about 3 min); fails
+  below the covered-code floor in `scripts/mutation-check.mjs` (report in `reports/mutation/mutation.html`).
+- `npm run release`: full-history secret scan, `check:full`, `mutation`, VSIX and CycloneDX SBOM. Needs
+  `brew install osv-scanner gitleaks`.
+- In `site/` (the website, its own package): `npm run check` (Prettier, `astro check`, ESLint with the Astro and
+  strict a11y rules, build, html-validate, offline lychee, pa11y-ci in both themes) | `npm run check:links` (adds
+  external links) | `npm run deploy` (both checks, then `wrangler deploy`). Needs `brew install lychee`.
 - F5 launches the Extension Development Host.
 
 ## Quality gate
 
 No CI pipeline yet. `npm run check:full` run locally is the quality gate; the lefthook hooks run the
-fast checks automatically.
+fast checks automatically, including gitleaks on staged changes. `check:full` fails on High or Critical vulnerabilities
+in production dependencies (OSV-Scanner) and below the c8 line and branch coverage floor (`npm run coverage`).
+The website has its own gate: run `npm run check` in `site/` after changing anything there; `npm run deploy` refuses
+to deploy when it or the external link check fails.
 
 ## Safety rules
 

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure presentation logic for the Sessions Panel (overview §6.1, §6.4): labels, descriptions, status icons,
  * usage/cost formatting, field rows, context values and sorting. No VS Code API here, so it is unit-tested

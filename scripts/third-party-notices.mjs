@@ -1,32 +1,26 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // Generates THIRD_PARTY_NOTICES.md: license texts of every npm package bundled into the VSIX
 // (taken from esbuild's metafile, so the list matches what actually ships).
 //   node scripts/third-party-notices.mjs          write the file   (`npm run notices`)
 //   node scripts/third-party-notices.mjs --check  fail if it is out of date (used by `package:check`)
-import * as esbuild from 'esbuild';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { shippedBundles } from './bundles.mjs';
+import { shippedPackages } from './bundles.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const target = path.join(root, 'THIRD_PARTY_NOTICES.md');
 
-const packages = new Set();
-for (const options of shippedBundles(true)) {
-  const result = await esbuild.build({
-    ...options,
-    absWorkingDir: root,
-    write: false,
-    metafile: true,
-    logLevel: 'silent',
-  });
-  // Only modules with code in an output: tree-shaken ones (e.g. lang-markdown's HTML support, #97) do not ship.
-  for (const output of Object.values(result.metafile.outputs)) {
-    for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
-      const match = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(input);
-      if (match && bytesInOutput > 0) packages.add(match[1]);
-    }
-  }
-}
+// One section per shipped `name@version`: a package that ships twice (katex at the top level and nested under
+// mermaid) gets a section for each copy, with the licence text from that copy's folder (#337).
+const packages = [...(await shippedPackages(root)).values()].sort(
+  (a, b) =>
+    a.name.localeCompare(b.name, 'en') ||
+    a.version.localeCompare(b.version, 'en', { numeric: true }),
+);
 
 function licenseFiles(dir) {
   return readdirSync(dir)
@@ -46,17 +40,19 @@ const MODIFICATIONS = {
     '`scripts/gen-prompt-icons.mjs` (#140).',
 };
 
-const sections = [...packages].sort().map((name) => {
-  const dir = path.join(root, 'node_modules', name);
+const sections = packages.map(({ name, version, dir: relDir }) => {
+  const dir = path.join(root, relDir);
+  const nested = relDir !== `node_modules/${name}`;
   const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
   const repo = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
   const files = existsSync(dir) ? licenseFiles(dir) : [];
   if (!files.length) throw new Error(`${name}: no LICENSE/NOTICE file found in ${dir}`);
   const texts = files.map((f) => readFileSync(path.join(dir, f), 'utf8').trim()).join('\n\n');
   return [
-    `## ${name} ${pkg.version}`,
+    `## ${name} ${version}`,
     '',
-    `License: ${pkg.license ?? 'see below'}${repo ? `  \nRepository: ${repo.replace(/^git\+/, '')}` : ''}`,
+    `License: ${pkg.license ?? 'see below'}${repo ? `  \nRepository: ${repo.replace(/^git\+/, '')}` : ''}` +
+      (nested ? `  \nInstalled at: \`${relDir}\`` : ''),
     '',
     ...(MODIFICATIONS[name] ? [MODIFICATIONS[name], ''] : []),
     '```text',
@@ -79,10 +75,10 @@ if (process.argv.includes('--check')) {
     console.error('THIRD_PARTY_NOTICES.md is out of date — run `npm run notices`.');
     process.exit(1);
   }
-  console.log(`THIRD_PARTY_NOTICES.md is up to date (${packages.size} packages).`);
+  console.log(`THIRD_PARTY_NOTICES.md is up to date (${packages.length} package versions).`);
 } else {
   writeFileSync(target, content, 'utf8');
   console.log(
-    `Wrote THIRD_PARTY_NOTICES.md (${packages.size} packages: ${[...packages].sort().join(', ')}).`,
+    `Wrote THIRD_PARTY_NOTICES.md (${packages.length} package versions: ${packages.map((p) => `${p.name}@${p.version}`).join(', ')}).`,
   );
 }

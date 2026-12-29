@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -31,6 +36,103 @@ import {
 import { mockLaunch } from '../support/mockAgent';
 
 suite('session start options (#28): settings and merging', () => {
+  test('templates in start options are reported, field by field, and passed through', () => {
+    const warnings: string[] = [];
+    const warn = (m: string) => warnings.push(m);
+    const spec = parseStartOptions(
+      {
+        configOptions: { model: '${env:MODEL}', fast: true },
+        meta: { claudeCode: { headers: { token: 'Bearer ${env:TOKEN}' } } },
+        startupCommands: ['/login ${env:TOKEN}', { text: '/remote', rerunOnReconnect: true }],
+      },
+      'sunbeam.harnesses["claude"].startOptions',
+      warn,
+    );
+    // The value is still passed through unchanged: this is a warning, not a behavior change.
+    assert.deepEqual(spec, {
+      configOptions: [
+        { configId: 'model', value: '${env:MODEL}' },
+        { configId: 'fast', value: true },
+      ],
+      meta: { claudeCode: { headers: { token: 'Bearer ${env:TOKEN}' } } },
+      startupCommands: [
+        { text: '/login ${env:TOKEN}', rerunOnReconnect: false },
+        { text: '/remote', rerunOnReconnect: true },
+      ],
+    });
+    assert.equal(warnings.length, 3);
+    assert.match(
+      warnings[0] ?? '',
+      /sunbeam\.harnesses\["claude"\]\.startOptions\.configOptions\.model/,
+    );
+    // The same text for the harness defaults (here) and for presets.
+    assert.match(warnings[0] ?? '', /not expanded in start options or presets/);
+    assert.match(warnings[1] ?? '', /startOptions\.meta\.claudeCode\.headers\.token/);
+    assert.match(warnings[2] ?? '', /startOptions\.startupCommands\[0\]/);
+    for (const w of warnings) {
+      assert.match(w, /not expanded/);
+      // The warning names the field, never the value: no secret reaches the log.
+      assert.doesNotMatch(w, /TOKEN/);
+      assert.doesNotMatch(w, /MODEL/);
+    }
+    assert.match(warnings[0] ?? '', /harness "env" setting/);
+
+    // A preset without templates warns about nothing; a template inside it names the preset.
+    const quiet: string[] = [];
+    parseStartPresets(
+      [{ id: 'plain', configOptions: { model: 'sonnet' }, startupCommands: ['/remote-control'] }],
+      'sunbeam.harnesses["claude"].presets',
+      (m) => quiet.push(m),
+    );
+    assert.deepEqual(quiet, []);
+    const presetWarnings: string[] = [];
+    parseStartPresets(
+      [{ id: 'leaky', startupCommands: [{ text: '/login ${env:TOKEN}', rerunOnReconnect: true }] }],
+      'sunbeam.harnesses["claude"].presets',
+      (m) => presetWarnings.push(m),
+    );
+    assert.equal(presetWarnings.length, 1);
+    assert.match(presetWarnings[0] ?? '', /presets\[0\]\.startupCommands\[0\]/);
+    assert.doesNotMatch(presetWarnings[0] ?? '', /TOKEN/);
+  });
+
+  test('a template warning names the startup command by its place in the settings', () => {
+    const warnings: string[] = [];
+    const spec = parseStartOptions(
+      { startupCommands: ['', '/login ${env:TOKEN}', 7, { text: '/x ${env:TOKEN}' }] },
+      'h',
+      (m) => warnings.push(m),
+    );
+    assert.deepEqual(
+      spec?.startupCommands.map((c) => c.text),
+      ['/login ${env:TOKEN}', '/x ${env:TOKEN}'],
+    );
+    assert.deepEqual(
+      warnings.map((w) => [w.split(':')[0], w.includes('not expanded')]),
+      [
+        ['h.startupCommands[0]', false],
+        ['h.startupCommands[2]', false],
+        ['h.startupCommands[1]', true],
+        ['h.startupCommands[3]', true],
+      ],
+    );
+  });
+
+  test('template warnings can be told apart from invalid parts', () => {
+    const invalid: string[] = [];
+    const kept: string[] = [];
+    parseStartPresets(
+      [{ id: 'p', configOptions: { model: '${env:MODEL}', effort: 3 } }],
+      'presets',
+      (m) => invalid.push(m),
+      (m) => kept.push(m),
+    );
+    assert.equal(invalid.length, 1);
+    assert.match(invalid[0] ?? '', /^presets\[0\]\.configOptions\.effort: expected/);
+    assert.equal(kept.length, 1);
+    assert.match(kept[0] ?? '', /^presets\[0\]\.configOptions\.model: .*not expanded/);
+  });
+
   test('parse: config options in order, meta, commands as strings or objects; invalid parts reported', () => {
     const warnings: string[] = [];
     const spec = parseStartOptions(

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type StartPreset } from './startOptions';
 
 /** A locally installed CLI that a built-in harness prefers over its registry distribution (#150). */

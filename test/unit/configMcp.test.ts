@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import {
   type ConfigControlPort,
@@ -517,6 +522,44 @@ suite('built-in MCP (#158): configuration tools', function () {
     }
     assert.equal(port.confirms.length, 0);
     assert.equal(port.writes, 0);
+  });
+
+  test('a preset with a template the user wrote can still be changed; new templates are refused (#168)', async () => {
+    const preset = {
+      id: 'p',
+      label: 'P',
+      configOptions: { model: '${env:MODEL}' },
+      meta: { headers: { token: 'Bearer ${env:TOKEN}' } },
+      startupCommands: ['/login ${env:TOKEN}'],
+    };
+    port.settings.user.harnesses = [{ id: 'claude-acp', presets: [preset] }];
+    const r = await client.call('set_start_preset', {
+      harnessId: 'claude-acp',
+      id: 'p',
+      label: 'Renamed',
+    });
+    assert.equal(r.isError ?? false, false, text(r));
+    assert.equal(parsed(r)['ok'], true, text(r));
+    const saved = [{ id: 'claude-acp', presets: [{ ...preset, label: 'Renamed' }] }];
+    assert.deepEqual(port.settings.user.harnesses, saved);
+
+    const refused: [Record<string, unknown>, RegExp][] = [
+      [{ startupCommands: ['/other ${env:TOKEN}'] }, /presets do not expand/],
+      [{ configOptions: { model: '${env:OTHER}' } }, /presets do not expand/],
+      // Invalid parts still refuse the call.
+      [{ startupCommands: ['/login ${env:TOKEN}', ' '] }, /startupCommands\[1\]: expected/],
+    ];
+    for (const [change, reason] of refused) {
+      const bad = await client.call('set_start_preset', {
+        harnessId: 'claude-acp',
+        id: 'p',
+        ...change,
+      });
+      assert.equal(bad.isError, true, text(bad));
+      assert.match(text(bad), reason);
+    }
+    assert.equal(port.confirms.length, 1);
+    assert.deepEqual(port.settings.user.harnesses, saved);
   });
 
   test('review P1: dialogs say which scope applies when both have the name', async () => {

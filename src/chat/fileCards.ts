@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * File cards (#187): images, links and embedded resources an agent returns, shown as cards with actions. This module
  * reads ACP blocks into a `FileSource`, builds the card a webview shows, and keeps the asynchronous file facts

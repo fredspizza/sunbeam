@@ -1,6 +1,12 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type Logger } from '../util/logger';
+import { isRecord } from './adapters/common';
 import { withoutImageData } from './images';
 import {
   type CachedHistory,
@@ -9,6 +15,8 @@ import {
   type Plan,
   type SessionData,
   type SessionRecord,
+  type TerminalExitStatus,
+  type TerminalState,
   type ToolCall,
   type TranscriptItem,
 } from './types';
@@ -88,12 +96,13 @@ interface CacheFile {
   toolCalls: ToolCall[];
   plans: Plan[];
   interactions: Interaction[];
+  terminals?: TerminalState[] | undefined;
 }
 
 /**
  * The part of a node's history the cache keeps: the last `limit` transcript items and the tool calls, plans and
- * request cards they refer to. Divider lines are not cached, and raw tool output is dropped (it can be huge and
- * the chat does not show it).
+ * request cards they refer to, and the headers of the terminals those tool calls show. Divider lines are not cached,
+ * and raw tool output and terminal output are dropped (they can be huge).
  */
 export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
   const items = node.transcript
@@ -110,6 +119,7 @@ export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
   const toolCalls: ToolCall[] = [];
   const plans: Plan[] = [];
   const interactions: Interaction[] = [];
+  const terminals = new Map<string, TerminalState>();
   const seenPlans = new Set<string>();
   for (const t of items) {
     if (t.kind === 'toolCall') {
@@ -117,6 +127,21 @@ export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
       if (tc) {
         const { rawOutput: _drop, ...rest } = tc;
         toolCalls.push({ ...rest, content: withoutImageData(rest.content) });
+        for (const c of tc.content) {
+          const id = isRecord(c) && c['type'] === 'terminal' ? c['terminalId'] : undefined;
+          const t = typeof id === 'string' ? node.terminals.get(id) : undefined;
+          if (t && !terminals.has(t.terminalId))
+            terminals.set(t.terminalId, {
+              terminalId: t.terminalId,
+              output: '',
+              command: t.command,
+              cwd: t.cwd,
+              exitStatus: t.exitStatus,
+              // Already moved aside: hydrating does not move it again (#352).
+              ...(t.earlier ? { earlier: true } : {}),
+              ...(t.label !== undefined ? { label: t.label } : {}),
+            });
+        }
       }
     } else if (t.kind === 'plan' && !seenPlans.has(t.planId)) {
       seenPlans.add(t.planId);
@@ -127,7 +152,30 @@ export function cacheSnapshot(node: SessionData, limit: number): CachedHistory {
       if (i) interactions.push(i);
     }
   }
-  return { items, toolCalls, plans, interactions };
+  return { items, toolCalls, plans, interactions, terminals: [...terminals.values()] };
+}
+
+const optStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** A cached terminal header (#115 review), or undefined when malformed. */
+function cachedTerminal(v: unknown): TerminalState | undefined {
+  if (!isRecord(v) || typeof v['terminalId'] !== 'string') return undefined;
+  const exit = v['exitStatus'];
+  const exitStatus: TerminalExitStatus | undefined = isRecord(exit)
+    ? {
+        exitCode: typeof exit['exitCode'] === 'number' ? exit['exitCode'] : null,
+        signal: optStr(exit['signal']) ?? null,
+      }
+    : undefined;
+  return {
+    terminalId: v['terminalId'],
+    output: '',
+    command: optStr(v['command']),
+    cwd: optStr(v['cwd']),
+    exitStatus,
+    ...(v['earlier'] === true ? { earlier: true } : {}),
+    ...(typeof v['label'] === 'string' ? { label: v['label'] } : {}),
+  };
 }
 
 const arrayOr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -163,6 +211,17 @@ export class TranscriptCache {
     const t = setTimeout(() => void this.track(sessionId), this.debounceMs);
     t.unref();
     this.timers.set(sessionId, t);
+  }
+
+  /**
+   * Writes the snapshot now instead of at the end of the debounce window (after a write already running), and
+   * drops the scheduled one: used when a request is answered, so a crash right after keeps the outcome (#317).
+   */
+  writeNow(sessionId: string, snapshot: () => CachedHistory): Promise<void> {
+    const t = this.timers.get(sessionId);
+    if (t) clearTimeout(t);
+    this.latest.set(sessionId, snapshot);
+    return this.track(sessionId);
   }
 
   /** Drops a scheduled write (e.g. a replay that failed half-way must not overwrite the cache). */
@@ -234,6 +293,9 @@ export class TranscriptCache {
             const valid = answers === undefined ? undefined : elicitationAnswers(answers);
             return valid ? { ...i, answers: valid } : i;
           }),
+        terminals: arrayOr<unknown>(data['terminals'])
+          .map(cachedTerminal)
+          .filter((t) => t !== undefined),
       };
     } catch {
       return undefined;

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Review findings in an agent's answer (#82). No harness sends structured findings over ACP (verified
  * 2026-12-09), so the known text formats are recognized line by line:

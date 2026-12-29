@@ -1,5 +1,10 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
-import { failureMessage, macFailure } from '../../src/chat/osDictation';
+import { failureMessage, macFailure, windowsPowerShell } from '../../src/chat/osDictation';
 
 suite('OS dictation (#128)', () => {
   test('macOS: a clicked Start Dictation item is a start; anything else is explained', () => {
@@ -21,6 +26,38 @@ suite('OS dictation (#128)', () => {
     assert.equal(macFailure({ stdout: '', error: 'spawn osascript ENOENT' }), 'failed');
   });
 
+  test('macOS: a timeout (the first-run consent prompt unanswered) is a permission failure (#130)', () => {
+    assert.equal(
+      macFailure({ stdout: '', error: 'Command failed: /usr/bin/osascript', timedOut: true }),
+      'permission',
+    );
+    assert.equal(
+      macFailure({ stdout: '', error: 'Command failed: /usr/bin/osascript', timedOut: false }),
+      'failed',
+    );
+  });
+
+  test('macOS: the script acts only on VS Code, and only while it is in front (#130 review)', () => {
+    assert.equal(macFailure({ stdout: 'notFrontmost\n' }), 'notFrontmost');
+    // VS Code's process id is not an app process: nothing was clicked, the manual steps are shown.
+    assert.equal(macFailure({ stdout: 'noApp\n' }), 'failed');
+    const notFront = failureMessage('notFrontmost', 'darwin');
+    assert.match(notFront.text, /another app came to the front/);
+    assert.match(notFront.text, /click the mic again/);
+    assert.equal(notFront.action, undefined);
+  });
+
+  test('Windows PowerShell is found under SystemRoot, not through PATH (#130)', () => {
+    assert.equal(
+      windowsPowerShell('D:\\Win'),
+      'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    );
+    assert.equal(
+      windowsPowerShell(''),
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    );
+  });
+
   test('every failure says how to dictate by hand; macOS ones open the right settings', () => {
     const permission = failureMessage('permission', 'darwin');
     assert.match(permission.text, /Accessibility/);
@@ -37,5 +74,14 @@ suite('OS dictation (#128)', () => {
     assert.equal(failureMessage('unsupported', 'linux').action, undefined);
     assert.match(failureMessage('failed', 'win32').text, /Win\+H/);
     assert.match(failureMessage('failed', 'darwin').text, /Edit → Start Dictation/);
+  });
+
+  test('the macOS shortcut hint points at the user’s own setting, not one Mac’s default (#130)', () => {
+    for (const failure of ['permission', 'failed'] as const) {
+      const { text } = failureMessage(failure, 'darwin');
+      assert.match(text, /your Dictation shortcut \(System Settings → Keyboard → Dictation\)/);
+      assert.match(text, /Edit → Start Dictation/);
+      assert.doesNotMatch(text, /Fn|🌐/);
+    }
   });
 });

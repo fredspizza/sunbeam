@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import os from 'node:os';
 import * as vscode from 'vscode';
 import { createAuthHandler, createProbeAuthHandler, forgetAuthMethods } from './acp/authentication';
@@ -33,6 +38,7 @@ import { VscodeUiControl } from './mcp/ui/VscodeUiControl';
 import { LoopbackMcpServer } from './mcp/LoopbackMcpServer';
 import { VscodeIdeContext } from './mcp/ide/VscodeIdeContext';
 import { RecordPersistence, TranscriptCache } from './model/persistence';
+import { QueuePersistence } from './model/queuePersistence';
 import { QuotaTracker } from './model/QuotaTracker';
 import { type ReconnectOutcome, SessionService } from './model/SessionService';
 import { DEFAULT_MAX_TERMINAL_OUTPUT, SessionStore } from './model/SessionStore';
@@ -43,6 +49,7 @@ import { registerChatCommands } from './chat/chatCommands';
 import { Dictation } from './chat/dictation';
 import { ReviewActions } from './chat/reviewActions';
 import { IdeActions } from './chat/ideActions';
+import { GitHubActions } from './links/githubActions';
 import { PromptEditors } from './chat/promptEditor';
 import { PresetManager } from './views/PresetManager';
 import { McpManager } from './views/McpManager';
@@ -120,6 +127,8 @@ export interface SunbeamApi {
   quotaTracker: QuotaTracker;
   /** Fix with Sunbeam, Source Control Add to Chat, Fix Test, Resolve Merge Conflicts (#61). */
   ideActions: IdeActions;
+  /** #154: Sunbeam actions on the GitHub Pull Requests extension's Issues and Pull Requests rows. */
+  githubActions: GitHubActions;
   /** #212: harness probes (tests run them; automatic probing is off in test mode). */
   harnessProbes: HarnessProbes;
   /** #159: managed MCP servers (kept in `globalState`). */
@@ -196,6 +205,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     },
   });
   const records = new RecordPersistence(context.workspaceState);
+  const queues = new QueuePersistence(context.workspaceState, log);
   const transcripts = new TranscriptCache(
     vscode.Uri.joinPath(context.storageUri ?? context.globalStorageUri, 'transcripts').fsPath,
     log,
@@ -335,6 +345,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     connections: manager,
     records,
     transcripts,
+    queues,
     baseRefs: gitService,
     logger: log,
     cacheItems: () => settings().get<number>('transcript.cacheItems', 500),
@@ -833,8 +844,20 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
       await vscode.commands.executeCommand('workbench.view.extension.sunbeamInfo');
     });
   };
+  // #154: actions on the GitHub Pull Requests extension's Issues and Pull Requests rows.
+  const githubActions = new GitHubActions({
+    store,
+    chat,
+    worktrees,
+    promptsReady: () => promptLibrary.ready(),
+    promptForBuiltin: (id) => promptLibrary.forBuiltin(id),
+    openForm: (prefill, what) => sessionsPanel.newSessionWithPrefill(prefill, what),
+    prompter: () => prompter,
+    selectedSession: () => selection.sessionId,
+  });
   context.subscriptions.push(
     sessionsPanel,
+    githubActions,
     attention,
     infoPanel,
     links,
@@ -937,6 +960,7 @@ export function activate(context: vscode.ExtensionContext): SunbeamApi {
     quota,
     quotaTracker,
     ideActions,
+    githubActions,
     setPrompter: (p) => {
       prompter = p;
     },

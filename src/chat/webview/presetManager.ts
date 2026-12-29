@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Presets panel (#237), master-detail layout (#240): the presets of every harness in a list on the left, the
  * selected preset's editor on the right, and the default and review presets at the top. Runs in the browser sandbox;

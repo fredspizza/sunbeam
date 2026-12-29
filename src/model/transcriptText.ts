@@ -1,10 +1,14 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * `{{transcript}}` (#134): a session's conversation as plain text for a prompt to another agent. Pure.
  */
 import { redactSecrets } from '../acp/redact';
 import { textWithFileLinks } from './adapters/common';
-import { isClearCommand } from './commands';
-import { clearedFrom } from './transcriptSearch';
+import { clearedFrom, isClearCommand } from './commands';
 import { type TranscriptItem } from './types';
 
 /** Characters kept at most; the newest messages are kept. */

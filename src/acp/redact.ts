@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 export const REDACTED = '«redacted»';
 
 const SECRET_KEY = /token|key|secret|password|passwd|authorization|cookie|credential/i;

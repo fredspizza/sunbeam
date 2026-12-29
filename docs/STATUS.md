@@ -2,15 +2,20 @@
 
 ## Tooling
 
-Quality gate: `npm run check` (fast, fail-fast) and `npm run check:full` (`check` → `test` → `package:check` →
-`package:smoke`).
+Quality gate: `npm run check` (fast, fail-fast) and `npm run check:full` (`check` → `vulns` → `coverage` →
+`package:check` → `package:smoke`). Releases run `npm run release` (`secrets` → `check:full` → `mutation` → `package`
+→ `sbom`). OSV-Scanner and gitleaks are standalone binaries: `brew install osv-scanner gitleaks` (#333).
 No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `chore/static-analysis`
 (2026-12-08).
+
+The website in `site/` has its own gate, `npm run check` in `site/` (#334); the extension's gates do not cover it.
+`npm run deploy` there runs it, then the external link check, before `wrangler deploy`. lychee is a standalone binary:
+`brew install lychee`.
 
 | Tool | Config | Script | What it enforces |
 | --- | --- | --- | --- |
 | TypeScript 6.0 | `tsconfig.base.json`, `tsconfig.json` (extension), `test/tsconfig.json`, `src/chat/webview/tsconfig.json` (DOM only) | `typecheck` | `strict` + `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `noPropertyAccessFromIndexSignature`, `useUnknownInCatchVariables` |
-| ESLint 10 + typescript-eslint 8 | `eslint.config.mjs` (flat, `projectService`) | `lint`, `lint:fix` | `strictTypeChecked` + `stylisticTypeChecked`; floating/misused promises, `switch-exhaustiveness-check`, `no-unsafe-*`, `no-explicit-any`; every `eslint-disable` needs a description; `no-unsanitized` in the webview; only `src/git/` may name `vscode.git` or spawn `git`; `eslint-config-prettier` last |
+| ESLint 10 + typescript-eslint 8 | `eslint.config.mjs` (flat, `projectService`) | `lint`, `lint:fix` | `strictTypeChecked` + `stylisticTypeChecked`; floating/misused promises, `switch-exhaustiveness-check`, `no-unsafe-*`, `no-explicit-any`; every `eslint-disable` needs a description; `no-unsanitized` in the webview; only `src/git/` may name `vscode.git` or spawn `git`; `eslint-config-prettier` last; eslint-plugin-headers (ISC): every TS/JS file starts with the `/* Copyright <year> <holder> / SPDX-License-Identifier: MIT */` header, check only (#335) |
 | Prettier 3 | `.prettierrc`, `.prettierignore` | `format`, `format:check` | Width 100, single quotes, trailing commas. Markdown is owned by markdownlint, golden files are generated |
 | dependency-cruiser 18 | `.dependency-cruiser.cjs` | `arch`, `arch:graph` | Overview §4 architecture: no cycles; UI ↛ `acp/`; SDK only in `acp/`; Git API/CLI only via `src/git/{api,vendor,cli}/`; `model/` ↛ UI; webview ↛ `vscode`, Node built-ins or other `src/`; `src/` ↛ `test/`; no runtime devDependencies; orphans (warn) |
 | Knip 6 | `knip.json` | `knip` | Unused files, exports, types, dependencies (entries: extension, webview, unit/integration tests, mock agent, scripts) |
@@ -20,7 +25,13 @@ No CI pipeline yet; lefthook runs the fast checks on commit and push. Added on `
 | VSIX smoke test | `scripts/vsix-smoke.mjs`, `test/smoke/` | `package:smoke` | The packaged VSIX installs into a clean VS Code and its panels work against the mock agent (phase 8) |
 | markdownlint-cli2 | `.markdownlint-cli2.jsonc` | `lint:md` | Default rules; prose ≤ 120 columns (tables and code blocks exempt) |
 | cspell 10 | `cspell.json`, `project-words.txt` | `spell` | Code, config and docs spelling; project dictionary |
-| lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage) then ESLint `--fix` on staged files; pre-push: `typecheck`, `arch` |
+| OSV-Scanner 2 | `scripts/osv-check.mjs`, `osv-scanner.toml` (accepted findings, when needed) | `vulns` | No High, Critical or unrated vulnerability in a production dependency of `package-lock.json`; devDependency and lower findings are listed, not failing (#333) |
+| gitleaks 8 | `scripts/secrets.mjs`, `.gitleaksignore` (fingerprints of the fake tokens in the redaction tests) | `secrets` (full history incl. merge diffs, fails on a shallow clone; in `release`); pre-commit hook (staged changes) | No secrets in commits (#333) |
+| c8 12 | `.c8rc.json` (include/exclude, reporters, floor) | `coverage` (in `check:full`, in place of `test`) | Builds, runs the unit and integration tests with `NODE_V8_COVERAGE` (the Extension Development Host writes it too) and remaps the esbuild source maps to `src/`. Fails below **90 % lines** and **86 % branches** (measured 90.68 % / 86.62 %, rounded down). The test bundles and the dev webview bundles are built without tree shaking so dropped code cannot read as covered. Webview code runs in Chromium: in coverage runs the test VS Code runs its webviews in the workbench process (site isolation off) and `scripts/webviewCoverage.mjs` takes V8 precise coverage there over a loopback DevTools port after the last test (#339). Report: `coverage/index.html` (gitignored) (#331) |
+| StrykerJS 10 | `stryker.config.mjs`, `scripts/stryker/ignoreLogging.mjs`, `scripts/mutation-check.mjs` (floor) | `mutation` (in `release` only) | Mutation testing of the `src/` files a unit test imports, against the unit tests without the suites that start the mock agent (title has "mock agent"). No static mutants, no `StringLiteral` mutants, none inside logging calls. Fails below **76 %** of covered code (measured 76.99 % to 77.32 % in five runs, rounded down; kills by a failed loopback `listen` are left out); the total score and the mutants no unit test reaches are printed. Report: `reports/mutation/mutation.html` (#332) |
+| CycloneDX SBOM | `@cyclonedx/cyclonedx-npm`, `scripts/sbom.mjs` | `sbom` (in `release`) | Writes `sunbeam-<version>.cdx.json` (CycloneDX 1.7, the packages with code in the production bundles) next to the VSIX; attached to the GitHub release, not shipped in the VSIX (#333) |
+| lefthook 2 | `lefthook.yml` | `prepare` (installs hooks) | pre-commit: Prettier (write + re-stage), ESLint `--fix` (both skip `site/`, which has its own, #334), then gitleaks on the staged changes; pre-push: `typecheck`, `arch` |
+| Website gate (`site/`) | `site/eslint.config.mjs`, `site/eslint/` (Astro wrappers for the header rule and `no-unsafe-return`), `site/.prettierrc.json`, `site/.htmlvalidate.mjs`, `site/lychee.toml`, `site/scripts/a11y.mjs`, `site/scripts/link-case.mjs`, `site/scripts/require-build.mjs` | `check` in `site/` (`format:check` → `typecheck` → `lint` → `build` → `validate:html` → `validate:links` → `a11y`); `check:links`; `deploy` | Prettier with prettier-plugin-astro; `astro check`; ESLint with the extension's rules plus eslint-plugin-astro and its strict jsx-a11y rules and the copyright header (also inside Astro frontmatter), `<script>` blocks included; html-validate (recommended), offline lychee (internal links and anchors) and a case-sensitive internal link check on `dist/`; pa11y-ci, WCAG 2 AA with HTML_CodeSniffer and axe, on every built page in the light and the dark theme. `check:links` and `deploy` also check external links (#334) |
 
 Decisions and deviations:
 
@@ -66,6 +77,11 @@ dependency-cruiser exceptions beyond the documented entry points and the `dot` b
 above are deliberate policy, not suppressions.
 
 ## Spec updates
+
+### 2026-12-26 — GitHub Pull Requests extension actions (overview §7; #154)
+
+Added to §7: Sunbeam's right-click entries on the GitHub Pull Requests extension's issue and pull request rows, how a
+pull request is checked out into a new worktree, and the session's base for it.
 
 ### 2026-12-21 — Add Selection to Chat prefers the file's session (chat spec §4; #314)
 
@@ -875,6 +891,912 @@ not an error.
   The theme colors `charts.blue`, `charts.yellow`, `charts.green`, `descriptionForeground`, `errorForeground` and
   `disabledForeground` are all registered in 1.106.
 - Follow-up: the "seen" timestamp was missing from the §5 data model → resolved in phase 2 (#16).
+
+## #317 — A permission answered just before a crash keeps its outcome ✅
+
+Branch: `fix/317-permission-outcome-cache`. Decisions recorded on #317.
+
+- **Immediate write on answer:** `SessionStore.removePending` fires a new immediate event, `onDidCloseRequest`, when a
+  request card gets its outcome (answered, declined or cancelled). It fires before the answer reaches the agent.
+  `SessionService` then calls `TranscriptCache.writeNow` for that session, which drops the scheduled write and writes
+  after any write already running. As with the debounced path, nothing is written during a replay or when
+  `sunbeam.transcript.cacheItems` is 0. Before, the outcome reached the file up to about 1 s later (the store's
+  50 ms plus the cache's 1 s debounce), so a crash in that gap lost it. Now the gap is the time of one file write.
+  Saving before sending the answer was rejected: it delays every answer and can record one the agent never got.
+- **Restored label:** a cached card without an outcome now shows "No answer recorded" instead of "Not answered". The
+  cache only shows that no answer was saved, not that the user did not answer.
+- **Tests:** a phase 8 unit test answers and cancels a request through `TrackingBroker` with both debounce windows at
+  60 s and checks that the file holds each outcome within 2 s. It fails without the new event. The hydrate test
+  expects the new label. The 150 ms host kill from the issue is not automated; the unit test covers the write it
+  depends on.
+- `npm run check:full` passed: 1023 unit and 279 integration tests; lines 90.73 %, branches 86.64 %.
+- **Review committee** (Claude Opus 5.5, Antigravity Neon 4, Codex Astra 6.3; three findings, all fixed):
+  - **P1, failed reconnect:** a load the agent refused while one of its requests was open emptied the cache file. The
+    close cancels the request after `endReplay` emptied the transcript and before `rehydrate` refilled it, so the
+    immediate write saved nothing. After the registry retry (#150) the loss was permanent. There is no immediate write
+    while a reconnect attempt runs (`attempts`); a reconnect that succeeds schedules its own write. An answer given
+    during a successful load therefore waits for the debounce, as before #317. Mock option
+    `loadRefusedWithPermission`, scenario `reconnect-load-refused`. A phase 8 test covers it with and without the
+    registry retry; it fails without the guard.
+  - **P1, old caches:** before this change, a cache written after a restore saved "Not answered" as the card's
+    outcome. `hydrate` now shows that exact outcome as "No answer recorded" too (unit test).
+  - **P3, form cards:** an expanded restored form card without an outcome read "No answers (No answer recorded)."; it
+    now reads "Answers not recorded.", as accepted forms without saved answers do (chat integration test).
+  - `npm run check:full` passed after the fixes: 1026 unit and 279 integration tests; lines 90.73 %, branches
+    86.68 %.
+
+## #315 — A new permission request no longer takes over an old card after a restart
+
+Branch: `fix/315-request-keys`. Request keys came from a counter that restarted with the extension, while cached cards
+keep their keys. After a reload that resumes with the cached transcript, the first new request reused an old card's
+key: the old card turned into the new request, and its title and answer were lost, in the cache too.
+
+- **Fix (`src/model/TrackingBroker.ts`):** the key is `<kind>-<random UUID>`, for permissions and elicitations. Existing
+  caches need no migration: a new key can't match an old `permission-1`.
+- **Tests:** `phase8.test.ts` restarts the store, the broker and the cache over one folder and checks the cards, the
+  refused old keys and the saved cache. The golden dumps number the random keys in order of appearance.
+
+## #316 — Queued prompts survive a window reload, quit or crash ✅
+
+Branch: `fix/316-persist-queued-prompts`. Decisions (user, recorded in #316): a separate workspaceState key; text, file
+references and selections come back, but images do not; a note only when a prompt may already have been sent; queued
+prompts go above the unsent composer draft.
+
+- **Saved copy (`src/model/queuePersistence.ts`):** `sunbeam.queuedPrompts` in workspaceState holds, per top-level
+  session and oldest first, the draft a chat panel took but has not saved yet, the restored draft no panel took, the
+  prompt being sent and the queue. The store's new immediate `onDidChangeQueue` event writes it on every change,
+  without the store's 50 ms debounce. It works with `transcript.cacheItems: 0`, and a history replay does not touch it.
+  Delete, forget and replacement (#178) remove the entry. On restore, entries of sessions without a record are pruned;
+  `handOff` (Reset, `/clear`) therefore stores the new session's record at once, before moving the queue to it. A
+  failed write is logged (never the prompts' text) and never rejects.
+- **Restore (`SessionService.restore`):** the saved prompts go into `restoredDraft` (`SessionStore.restoreSavedPrompts`,
+  after a draft already there), never into the queue, so nothing is sent until the user presses Enter. The chat panel
+  puts the text above what the composer has, which includes the #281 draft, and its attachments back as chips. A
+  session started fresh on reconnect (#152: it never ran a prompt, e.g. a replacement holding a handed-over queue)
+  passes everything waiting for its composer to the new session (`SessionStore.moveDrafts`).
+- **Handed draft:** a draft the panel took stays saved (`SessionLive.handedDraft`) until the webview reports its
+  composer draft (#281) with the restore's id (`restoreInput` → `draft` with `restoreId`). The webview's
+  `restoreInput` now sends that draft at once; before, a programmatic restore was not mirrored until the next edit.
+- **Being sent:** `drainQueue` takes the prompt with `sending: true` (`SessionLive.sendingPrompt`) and waits for that
+  mark to be stored before sending (the session counts as busy meanwhile). The mark stays until the turn ends, so a
+  crash during the turn gives the prompt back with the note "A queued prompt may already have been sent…". A window
+  closing in order (`dispose`) clears it for a prompt whose turn runs and puts one not sent yet first in the queue
+  again, so a normal reload shows no note. A send that fails goes back to the composer instead of being dropped,
+  noting that it may have been sent once its request went out. Stored means accepted by VS Code's storage, which
+  writes to disk shortly after: a crash of the whole application right then can still lose the last change.
+- **Attachments:** pasted images are not saved (base64 data; the transcript cache drops them too). Their names are
+  (`QueuedPrompt.droppedImages`), merged with the prompts, so the note names them all ("a.png, b.png, c.png and 2
+  more were not kept…"). A prompt's generated-prompt title (#231) and turn scope (#248) are not saved: as after a
+  cancel, the composer gets the text back.
+- **Notices:** restore notes stay in the composer until dismissed (new Dismiss link), edited or sent, instead of
+  hiding after 8 s (`composerNotice` with `sticky`).
+- **Left as is:** once the composer has saved the restored draft, it owns it. #281 keeps only its text, so file chips
+  taken back into the composer are lost after a further reload. This was already so for any composer attachment.
+- **Review committee (Claude, Antigravity, Codex):** all eight findings fixed as above (draft lost on `startFresh`,
+  draft dropped before the composer saved it, record not stored before `handOff`, prompt dropped on a failed send,
+  "being sent" mark stored after the send, image notice counting too few, rejected writes, notices hiding after 8 s).
+  Codex also flagged Alt+K's candidates (temporary and delegate sessions), which came from main (#310) → separate
+  issue (#367).
+- **Tests:** unit `queuePersistence.test.ts` (saved form, notices, parsing untrusted data, writes, failed writes and
+  pruning), `sessionStore.test.ts` (merge order, image names, handed draft, `moveDrafts`, sending slot and hand-back)
+  and `sessionService.test.ts` (a failed send goes back to the composer). In `phase8.test.ts`, a reload with resume,
+  load and v2, and with the transcript cache off; a prompt sent before the reload does not come back; a crash during
+  the send; a handed draft never saved comes back; `startFresh` carries the prompts; an orderly close with a prompt
+  in flight and one not sent yet; a draft no chat panel took is kept over two reloads; orphan entries pruned.
+  Integration `chatImages.test.ts`: the composer order, the handed draft confirmed, and the notice kept past 8 s
+  until an edit.
+- `npm run check:full` passed after the review fixes: 1044 unit and 280 integration tests; lines 90.78 %, branches
+  86.75 %. A first run failed: the new Dismiss button had no tooltip (#108) and counted as a button beside the input;
+  three more chat tests failed only because the first left its permission card unanswered. A missing copyright header
+  in `src/chat/selectionTarget.ts` (from main) also failed ESLint and is added.
+
+## #353 — Flaky walkthrough test "the plan toggle hides every plan card" ✅
+
+Branch: `fix/353-flaky-plan-toggle-test`. Test-only fix.
+
+- The plan toggle test snapshots the chat's item ids and expects the same list after hiding the plans (no
+  placeholder). The test before it sends a second prompt and waited only for the second user item and the store's
+  `idle` state. A logged run showed the second turn renders a user item followed by an agent reply, and nothing more
+  (no second walkthrough or plan card 1.5 s later). The store goes idle before the webview renders that reply. The
+  failing run logged only the extra item's id (`i178`), not its kind, so the late reply is the likely cause, inferred
+  from the logged run but not confirmed from a failure.
+- The previous test now also waits for an agent item after the last user item (the turn's last item) before it
+  continues. The no-placeholder assertion is unchanged, so it still catches a real placeholder item.
+- The suite passes on its own, both plain and under c8. The full `npm run coverage` passed (1022 unit and 279
+  integration tests; lines 90.73 %, branches 86.65 %). An earlier run had every test passing but recorded no webview
+  coverage (lines 74.95 %), likely because the Mac went to sleep and dropped the collector's DevTools connection →
+  #363.
+
+## #355 — Two flaky integration tests under coverage; a resting pointer no longer selects a completion row ✅
+
+Branch: `fix/355-flaky-preset-prompt-tests`. Decision (user, recorded in #355): fix the product as well as the test.
+
+- **Manage Presets, "delete clears the designations"**: the preset is deleted with one settings write and its
+  designations are cleared with later ones (`writeDesignations`). The panel's review labels leave out references that
+  can't be used, so they reached one entry before `sunbeam.reviewPresets` was written. The test now waits for the
+  settings (and for the panel's `None` default label) instead of reading them once.
+- **Prompt Library, "`//` lists the library"**: typing resets the selection to the first row, so the details showing
+  *Init* or *Debug* meant a row's `mouseenter` had selected it: the real pointer resting over the test window where the
+  list opened (as the stray pointer events of #276). A user could hit the same thing, and Enter would then send the
+  hovered prompt. The completion list now selects on `mousemove` with movement (`movementX`/`movementY`). The events
+  Chromium sends for a pointer that rests while the list appears under it have no movement, so they no longer select.
+  `testHover` takes `still` to send those events. The completion test checks that a resting pointer doesn't change the
+  selection, and the Prompt Library test checks that the first row is selected.
+- **Review** (two findings, both fixed): the resting-pointer check hovered the row below the selection, so the old
+  behavior's in-between state could satisfy it; it now rests on row 0 while row 1 is selected, so the old behavior never
+  reaches the awaited row. A move within the row the pointer last selected (`lastHoverRow`, reset when the list is
+  rebuilt) no longer takes the selection back from the arrow keys, as `mouseenter` did before. Both checks fail with
+  their behavior removed (checked by hand).
+
+## #337 — Third-party notices list every shipped version of a package ✅
+
+Branch: `fix/337-notices-nested-versions`.
+
+- **Cause**: `scripts/third-party-notices.mjs` named each package by the first `node_modules/<name>` segment of a
+  bundled input and read the version and licence from the top-level folder, so the nested copies of seven packages
+  (`katex`, `marked`, `d3-array`, `d3-path`, `d3-shape`, `cose-base`, `layout-base`) were never listed.
+- **Fix**: `shippedPackages` in `scripts/bundles.mjs` (moved from `scripts/sbom.mjs`, which now uses it too) resolves
+  each shipped input to its innermost package folder and lockfile entry and returns one entry per `name@version`. The
+  notices have one section per entry (84, as many as the SBOM), sorted by name, then version, with the licence text
+  from that copy's folder. A nested copy adds an `Installed at:` line naming its folder. When one version is
+  installed in several folders, the least nested folder is read (then the first in sort order), so a top-level copy
+  wins.
+- **Review** (three findings, all fixed): `shippedPackages` throws when a shipped folder's installed `package.json`
+  version differs from the lockfile (a stale `node_modules` would otherwise pass `package:check` under the lockfile's
+  version; checked by bumping the nested katex's installed version), when a lockfile entry has no version, and sorts
+  folders by nesting depth before path so a nested copy never wins over a top-level one of the same version.
+- **Finding**: the license differs, not just the version: the nested `d3-array` 2.12.1, `d3-path` 1.0.9 and
+  `d3-shape` 1.3.7 (under `d3-sankey`) are BSD-3-Clause, the top-level ones ISC. Before this fix the
+  notices showed only the ISC text.
+- **Checked**: `npm run notices`, `npm run package:check`, `npm run sbom` (84 shipped packages, unchanged) and
+  `npm run check`.
+
+## #332 — Mutation testing with StrykerJS ✅
+
+`npm run mutation` runs Stryker (Mocha runner, `perTest` coverage, the esbuild dev build in each sandbox) and then
+`scripts/mutation-check.mjs`. It runs in `release` only, after `check:full`; not in `check:full` (user decision).
+
+- **Floor on covered code**: Stryker's `thresholds.break` uses the total score, where every mutant no unit test reaches
+  counts as survived, so the check script enforces the floor on killed + timed out / (killed + timed out + survived).
+  Measured 2026-12-28 in five runs: **76.99 %** to 77.32 % (16,196 of 21,036 in the lowest), floor **76 %**. Total
+  score about 63 %; 4,625 mutants without coverage; 7,057 ignored. About 80 mutants flip between runs
+  (timing-sensitive MCP and panel tests).
+- **Listen errors are undecided**: in some runs Stryker's test workers start failing loopback `listen` with `EACCES`
+  and then fail every built-in MCP test, which Stryker counts as kills: 89 to 1,804 a run, so the raw score moved
+  between 77.1 % and 79.3 % on the same code. A mutant counted as killed that way in `configTools.ts` (`ok: false` →
+  `true` in the declined answer) passes its test when applied by hand. The check script leaves kills whose only
+  reason is `listen E…` out of the score and prints how many, except in `src/mcp/LoopbackMcpServer.ts`, where a
+  mutant can make the listen fail for real. Not caused by the command sandbox (also outside it), not
+  by port exhaustion (that is `EADDRNOTAVAIL`), and not by servers the MCP suites leave open (none after 8 reruns in
+  one process); #358 tracks the cause.
+- **Flaky initial run fixed** (#356): "File cards (#187) a thumbnail that left the cache…" failed Stryker's initial
+  run twice. `ImageRegistry` holds one block per content through a `WeakRef`, and that was the cache's own copy, so a
+  garbage collection after the cache let go of it lost the data although the test's holder still had it; reproduced
+  every time with a forced `gc()`. Fixed in the product: `ImageRegistry` now keeps a weak reference to every live
+  block per content key, so the data stays while any of them lives (a chat item that shows the image a file card's
+  cache let go of). New unit test with a real garbage collection (`v8.setFlagsFromString('--expose-gc')`); it fails
+  on the old registry.
+- **Kept fast** (the first full run was estimated at 4+ hours; it now takes 3 to 4 min on 18 cores):
+  - The suites that start the mock agent are left out (`mochaOptions.grep: '^(?!.*mock agent)'`; "Harness probes"
+    got "mock agent" in its title). They were 150 tests and 41 of the 50 s of the unit run; the other 858 take 12 s,
+    and Stryker reruns the tests that cover each mutant. Code only they reach (most of `SessionService`,
+    `DelegateSessions`, `harnessProbe`, `TemporarySessions`) counts as no coverage, outside the floor (user decision).
+  - `mutate` is the `src/` files that the unit test bundles import, read from the esbuild metafile when the config
+    loads (138 of 220 files), so the list follows the tests.
+  - `ignoreStatic` (each static mutant reruns every test), no `StringLiteral` mutants, and an ignorer plugin that skips
+    calls such as `logger.warn(…)` and `console.error(…)`.
+  - Not done: shortening the fixed close and stop waits in `AcpConnection`, `SessionService` and `harnessProbe` saved
+    only 11 % of the unit run and broke a probe test.
+- **No incremental mode**: the unit tests run on esbuild bundles that contain `src/`, which Stryker keeps out of its
+  input files; a rerun reused only the 4,625 mutants without coverage and took as long (171 s). Any `src/` change
+  would rewrite every bundle anyway, so each release does a full run (3 to 4 min).
+- Stopping a run mid-way leaves Stryker's test workers and the sandbox's mock agents running; kill them by path and
+  remove `.stryker-tmp/` and `reports/`.
+
+## #352 — A v2 agent that reuses terminal IDs no longer takes over old cards ✅
+
+Branch: `fix/352-v2-terminal-id-reuse`. Decisions (user, recorded in #352): a terminal ID that the new connection
+reports is always a new terminal, even when an earlier card with that ID has no exit status. This replaces #351's
+"a live update revives a card". The fix covers the places #351 marks terminals stale: cache, `keep` reconnect, and
+the end of a replay (including a subagent's own `replay_complete`).
+
+- **Cause**: v2 agents pick terminal IDs and the store keyed `node.terminals` by that ID alone. A new agent process
+  that numbers its terminals from `term-1` again updated the entry of an old card, which then showed the new command
+  and output.
+- **Fix**: `markStaleTerminals` became the `SessionStore.markEarlierTerminals` method, called from the same places.
+  As well as marking terminals without an exit status stale, it moves every terminal not yet moved to a key of its
+  own, `<id> (earlier)` (`(earlier 2)` and so on when taken). It also rewrites the `terminalId` of the tool-call
+  content that shows it, and drops its output decoder. `TerminalState.earlier` marks a moved entry, so it's never
+  moved twice. The transcript cache keeps the flag, and older caches move their entries on `hydrate`. Since an ID
+  the current connection reports can no longer reach an earlier entry, `terminal()` lost the #351 revive branch.
+- **Not verified**: whether any real v2 agent reuses terminal IDs across processes. The fix doesn't depend on it.
+  v1 client terminals have unique IDs since #115. Moving them aside is harmless: as #351 found, a v1 terminal
+  killed at a reconnect never reports its exit to the store.
+- **Tests**: unit `phase8.test.ts`. The #351 tests now find cards by tool call, and "a live update revives a card"
+  is gone. New cases reuse an ID after a `keep` reconnect (finished and stale cards keep their state; a new tool
+  call before its first update still spins), after a second reconnect (`(earlier 2)`, nothing moved twice), after a
+  cache round trip with a window reload, and after a replay. Integration `phase8.test.ts`: the new mock scenario
+  `terminal-reuse-v2.json` replays `term-1` (`make`, exit 2) on resume. After a window reload, a live prompt reuses
+  `term-1` (`npm test`, exit 0), and both cards keep their own command, output and exit status.
+- **Gate**: `check:full` failed one unrelated test, Prompt Library "`//` lists the library" (#131). It passed when
+  rerun on its own → #355 (flaky). All unit tests and every other integration test passed.
+- **Review round** (all fixed):
+  - P2: a patch replaces a tool call's content, so an agent that sent an earlier tool call's content again (e.g. a
+    resumed agent reporting the interrupted call as failed) linked the old card back to `term-1`. With no such
+    terminal yet, the card spun forever, the #351 symptom. `ToolCallUpsert` and `ToolCallContentChunk` now relink
+    the terminal content of an existing tool call: an ID that one of its terminals was moved from points to the
+    moved key again. New tool calls keep the IDs as sent. Trade-off: an agent that reruns an interrupted call under
+    the same tool call ID with a new terminal of the same ID would have its output go to a terminal no card shows.
+  - P3: a subagent's own `replay_complete` moved its terminals even outside a replay, so a live child's running
+    terminal would go stale. Its marker now only counts while the tree replays, or after a reconnect with replay
+    until the root's first live turn (`childReplayOpen`). Later markers are logged and ignored.
+  - P3: a moved terminal without a command showed its key (`term-1 (earlier)`) in the card header.
+    `TerminalState.label` keeps the ID it was reported with. It's cached, and `terminalBlock` shows it, so the
+    webview's collapse key no longer changes at a reconnect either.
+  - Tests (unit `phase8.test.ts`): content sent again (merged, replaced, and as a chunk) keeps the moved terminal,
+    and a new tool call still gets the new one. A child marker after the first live turn leaves its running
+    terminal alone. Cards show the reported ID, including a v1 replay stub and after the cache round trip.
+
+## #351 — Terminals of an earlier agent process no longer spin forever ✅
+
+Branch: `fix/351-stale-terminal-spinner`. Decisions (user, recorded in #351): a stale card shows the existing
+`no exit status (disconnected)`; stale covers kept, cached and replayed terminals; a live update revives a card.
+
+- **Cause**: `terminalBlock` showed a spinner for every terminal without an exit status while the session was
+  connected. After a reconnect, a card from the earlier agent process (kept in `keep` mode, restored from the cache,
+  or replayed without an exit status) therefore spun forever.
+- **Fix**: `TerminalState.stale`. `SessionStore` sets it on every terminal without an exit status in three places:
+  `beginReconnect` in `keep` mode, `hydrate`, and `endReplay` (for the session and its subagents). The
+  `terminal()` accessor clears it when the current connection updates that terminal, but not during a replay.
+  `terminalBlock` treats a stale terminal like one seen while disconnected. The flag isn't cached: `hydrate` sets
+  it again.
+- **Live v1 terminals**: `AcpConnection.handleExit` kills them (`releaseAll`), then fires `onDisconnected` straight
+  away. `SessionService` handles that by calling `detach(id)`, which removes the `onTerminalExit` listener before the
+  killed child's `close` arrives. So their exit (`killed (SIGTERM)`) is never stored, and `dispose()` loses it the same
+  way. The stale flag from the `keep` reconnect is the normal path for these cards: they show
+  `no exit status (disconnected)`.
+- **Tests**: unit `phase8.test.ts`. It covers a `keep` reconnect (no spinner, a finished card keeps its status, a
+  live update revives a card), a restore from the cache, and a replay (not stale while replaying, stale after, a live
+  exit status still shows). No integration test: none of the mock agent's resume paths leaves a terminal without an
+  exit status, and the cache path needs a window reload.
+- **Review round** (committee: Claude and Antigravity reviewers; Codex hit its usage limit; all fixed):
+  - P1: `markStaleTerminals` marked only existing entries, and a card with no `TerminalState` counts as live. So a v1
+    `session/load` replay (it brings back only tool calls) and a cache written before #115 (no `terminals`) still
+    spun forever. `markStaleTerminals` now also goes through the node's tool calls and adds a stale entry for every
+    terminal they show without one. A live tool call before its first `terminal_update` stays live: marking only
+    runs at a reconnect, a restore or the end of a replay.
+  - P2: a v2 subagent's own `replay_complete` was ignored, so a subagent that replayed after its root's marker kept
+    live terminals. Its marker now marks its terminals stale. Whether agents send it in that order isn't confirmed.
+  - P3: the note on live v1 terminals above said their exit normally reaches the store; it doesn't (corrected).
+  - Tests (unit `phase8.test.ts`): v1 replay without terminal state, cache without terminals, a live tool call before
+    its first terminal update (still a spinner), a subagent replay that ends after its root. The first, second and
+    fourth failed on the previous code.
+- **Gate**: `check:full` hit one unrelated flaky failure, in the #122 plan toggle test of `chatWalkthrough.test.ts`: an
+  extra item arrived after the test's snapshot. The suite passed in isolation twice afterwards → #353. After the
+  review fixes, `check:full` failed two other unrelated tests, Manage Presets "delete clears designations" (#237) and
+  Prompt Library "`//` lists the library" (#131). Both passed when rerun on their own → #355. All unit tests and every
+  other integration test passed.
+
+## #115 — v1 client terminals show their command, not their terminal ID ✅
+
+Branch: `fix/115-v1-terminal-command`. Decisions (user, recorded in #115): `command` plus POSIX shell-quoted `args`,
+quoted like Codex argv commands; no header change for long commands (the full line, as for v2 terminals).
+
+- **Fix**: `TerminalManager` fires `onCreate` (session, terminal ID, command, args, effective cwd; never env) before any
+  output. `AcpConnection.onTerminalCreate` passes it on. `SessionService` formats the line with `commandLine`
+  (`src/util/shellQuote.ts`, which now also holds `quoteArg` from `shellCommand.ts`), and the new
+  `SessionStore.terminalCreated` stores it with the cwd. The terminal card header and the #73 walkthrough
+  (`commandText`) read `TerminalState.command` already, so neither changed.
+- **Tests**: unit `clientHandlers.test.ts` (the create event, without env, before output), `phase8.test.ts` (store
+  update, card block, walkthrough command text), `shellCommand.test.ts` (`commandLine`); integration `chat.test.ts`
+  checks the terminal header, and `chatWalkthrough.test.ts` now expects `node -e 'process.exit(2)'`, not
+  `Run node`.
+- **Review round** (committee: Claude, Antigravity and Codex reviewers; all fixed):
+  - P1: IDs restarted at `term-1` on every connection, and a v1 resume in `keep` mode keeps the old cards. A new
+    terminal therefore took over an old card's entry, showing its command on the old card and mixing output into
+    it. The output mixing predates #115. Each `TerminalManager` now has a random prefix (`term-<8 hex>-<n>`).
+  - P2: with args the command is one executable (`spawn`, no shell), so `commandLine` now quotes it like the args. A
+    bare command line still stays as given.
+  - P2 (already true before #115, and for v2 terminals too): the transcript cache dropped `terminals`, so restored
+    cards showed the terminal ID. `cacheSnapshot` now keeps the headers (command, cwd, exit status, no output) of
+    the terminals that cached tool calls show; `TranscriptCache.load` validates them and `hydrate` restores them.
+    The new optional `terminals` field keeps the file at version 2, and older files load without it. Restored
+    cards stay without output, as before (decision: the output can be large and may hold secrets).
+  - Tests: unit IDs across managers (`clientHandlers.test.ts`), quoted executable (`shellCommand.test.ts`), cache
+    round trip, hydrate and malformed entries (`phase8.test.ts`).
+- **Follow-ups** (found in the review, already true before #115): a terminal card without an exit status shows a
+  spinner forever after a `keep` reconnect → #351 (fixed); a v2 agent that reuses terminal IDs after a resume takes
+  over old cards → #352 (fixed).
+
+## #110 — Search Sessions shows results in the documented order ✅
+
+Branch: `fix/110-search-order`. Decisions (user, recorded in #110): icon-only row labels; acceptance by unit test only
+(an extension cannot read the order VS Code draws).
+
+- **Cause**: with a typed query, VS Code sorts QuickPick rows by label match (`compareEntries` in VS Code's
+  `quickInputList.ts`): rows whose label matches come first, ranked by score. Rows
+  without a label match compare equal and keep the order given. `QuickPick.sortByLabel`, which turns the sort off, is
+  still a proposed API (`vscode.proposed.quickPickSortByLabel.d.ts`, checked 2026-12-28), so it can't be used.
+- **Fix** (`searchPickItems`, `src/views/sessionSearch.ts`): the label is the kind's icon only, which never matches.
+  The snippet moves to the description, and `session › subagent · <kind> · <harness> · archived` to the detail.
+  VS Code still highlights the match in the description and detail (`matchOnDescription` / `matchOnDetail`).
+- **Overview §6.1** now describes the order and the row layout.
+- **Tests**: unit `test/unit/sessionSearch.test.ts` checks the new layout, that every label is icon-only and that the
+  rows keep `searchSessions` order; integration `test/integration/sessionSearch.test.ts` expectations updated.
+
+## #334 — Website quality gate ✅
+
+Branch: `chore/334-site-check`, part of #329. Decisions (user, recorded in #334): `npm run check` in `site/` checks
+links offline and a separate `check:links` adds external links, both run by `deploy`; pa11y-ci tests WCAG 2 AA on every
+page in both themes; the site's tooling is fully separate (root Prettier now ignores `site/` and the lefthook Prettier
+and ESLint jobs skip it, see **Root hooks** below; root `check` and `check:full` are unchanged); ESLint is as strict as
+the extension's.
+
+- **Scripts** (`site/package.json`): `check` runs `format:check`, `typecheck` (`astro check`), `lint`, `build`,
+  `validate:html`, `validate:links` and `a11y`, fail-fast. `check:links` builds and runs lychee online. `deploy` is
+  `check && links:external && wrangler deploy`, so a failing gate never uploads (it no longer builds on its own:
+  `check` does).
+- **ESLint**: typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`, eslint-plugin-astro `recommended` and
+  `jsx-a11y-strict`, and the extension's rules that apply here: eslint-comments (`require-description`,
+  `no-unlimited-disable`), `switch-exhaustiveness-check`, `no-unused-vars` with the `^_` exceptions and the same rule
+  options (the architecture rules and test exceptions have no counterpart in the site). `eslint-plugin-jsx-a11y` 6.10
+  supports ESLint ≤ 9, so the a11y rules come from its fork `eslint-plugin-jsx-a11y-x` (MIT), which eslint-plugin-astro
+  accepts. In `.astro` files: `project: true` (astro-eslint-parser has no `projectService`). Template markup is typed
+  `error` in its TypeScript program, so `list.map((x) => <li>…)` reads as an unsafe return:
+  `site/eslint/astroUnsafeReturn.mjs` runs `no-unsafe-return` and drops only reports whose returned value is a JSX
+  element or fragment, or only markup and primitives: both branches of `?:`, the right side of `&&`, both sides of
+  `||` and `??` (checked: `x ? <li/> : null`, `x && <li/>` and a block returning `<li/>` or `null` pass;
+  `x ? <li/> : JSON.parse(…)`, `JSON.parse(…) || <li/>` and a frontmatter function returning `JSON.parse(…)` fail).
+- **`<script>` blocks** in Astro files are linted as virtual `page.astro/N.ts` files without type information. The
+  last config block sets that for them (an earlier `projectService: true` had turned it back on, the parse failed and
+  eslint-plugin-astro dropped the error, so scripts always passed), with browser globals and no header rule; the header
+  and Node-globals blocks skip them. Checked: `any`, `console.log` and `==` in a script now fail. No page has a script
+  yet.
+- **Root hooks**: ESLint 10 lints a file with its nearest config, so a staged `site/` file got `site/eslint.config.mjs`
+  even from the root, and failed without `site/node_modules`. The lefthook Prettier and ESLint jobs now exclude
+  `site/**`.
+- **Header in Astro files**: eslint-plugin-headers looks before the first token, which in an Astro file is the `---`
+  fence, so it found no header. `site/eslint/astroHeaders.mjs` runs the same rule with the same options on a source view
+  whose first token is the one after the fence (the context is frozen, so it inherits from it rather than proxying
+  it). Checked: a missing header and `MIT-0` fail in both `.ts` and `.astro` files. The plugin has no types, so
+  `site/eslint/eslint-plugin-headers.d.ts` declares them for `astro check`.
+- **Prettier**: the site's own config (the root options plus prettier-plugin-astro). The first run reformatted all 12
+  Astro files (own commit). The built HTML differs only in whitespace around the labels of the web kit's buttons,
+  which are `inline-flex`, so nothing renders differently.
+- **html-validate**: `html-validate:recommended` on `dist/**/*.html`. `no-inline-style` also allows `max-width`:
+  `ThemedScreenshot` caps a `natural` crop at its image width, which only the build knows.
+- **lychee 0.25** (`site/lychee.toml`): `root_dir = "dist"` maps `/sunbeam/…` links onto `dist/sunbeam/…`,
+  `index_files` resolves directory links, `include_fragments = "full"` checks anchors. Checked: a missing page and a
+  missing anchor fail. External links all pass today (3 redirects). lychee checks 0 links and passes on a missing or
+  empty folder, so the link scripts first run `site/scripts/require-build.mjs` (fails without
+  `dist/sunbeam/index.html`).
+- **Link case**: lychee resolves links on the file system, so on macOS (case-insensitive) `/sunbeam/Docs/` passed,
+  while Cloudflare looks assets up by their exact path. `site/scripts/link-case.mjs`, part of `validate:links`,
+  compares every internal `href`, `src` and `srcset` URL with the exact file names in `dist/`, the way Cloudflare maps
+  them (`…/` → `…/index.html`, a path without the slash → its folder). Today: 187 links on 8 pages. Checked: a
+  wrong-case link and a missing image fail.
+- **pa11y-ci 5** (`site/scripts/a11y.mjs`): serves `dist/` with `astro preview` on a free 127.0.0.1 port and runs
+  pa11y-ci per theme. The theme comes from `localStorage`, else the OS preference, and pa11y-ci shares one browser, so
+  clicking the toggle would carry over to the next page. Each theme is a separate run of Chrome with
+  `--blink-settings=preferredColorScheme=1|0`, and each page waits for the matching `data-theme`. Checked: an injected
+  dark-only contrast bug fails only the dark run; a missing `alt` fails both.
+  - `astro preview` in Astro 7 moves itself to the background when it detects an AI agent, so stopping the child left
+    the server running (and the first runs had tested another project's preview, on `::1` at the same port).
+    The script passes `--ignore-lock` (a one-off foreground server), uses `127.0.0.1` and a free port, and only
+    starts testing once every page URL returns that page's built HTML (so a wrong mapping that lands on the 404 page
+    fails too; only a file named exactly `index.html` maps to its folder, and path segments are URL-encoded).
+  - A server that exits or cannot start ends the wait at once, with the end of its stderr. SIGINT and SIGTERM run the
+    same cleanup as a normal exit (stop pa11y-ci and the server, remove the temporary folder). Without a build it
+    prints "run npm run build first". Checked: a fake server that exits fails in 0.3 s with its error; SIGTERM to the
+    script alone leaves no process or folder behind. Each request is aborted at the 20 s start deadline, so a server
+    that accepts connections and never answers fails after 20 s (checked with a fake one).
+  - puppeteer's postinstall (the Chrome download) is approved in `allowScripts` (npm 11 asks before install scripts
+    run). The entry is pinned to the version, so a puppeteer upgrade needs `npm install-scripts approve puppeteer`.
+- **Fixes the gate found**: the home page's agents note pulled itself over the section above with a negative margin,
+  so axe could not measure its contrast; the section now gives up the same space instead (same layout). The tables on
+  Harnesses and Settings scroll sideways inside their wrapper, which keyboard users could not reach; the wrappers are
+  now named `<section tabindex="0">` regions with a focus ring. jsx-a11y's `no-noninteractive-tabindex` allows
+  `tabindex` on `section` for this (html-validate prefers the element to `role="region"`).
+- **Run-together words** (already on `main`): Astro drops a line break between text and an inline element, so the
+  pages read "edit. A/command", "anew git worktree" (17 places on 6 pages), and the Prettier
+  commit had written some of them into the source (`A<code>`). Each now has a space or `{' '}`; the built text is
+  unchanged apart from the added spaces.
+- **`npm audit` in `site/`**: 9 High and 3 Moderate, all in development tools: pa11y-ci's `cheerio` (parse5, domutils,
+  css-select; it parses only our own built pages) and, already before this change, astro's `svgo`. The root OSV gate
+  does not scan `site/package-lock.json` (#333); follow-up #344.
+- **Review** (Claude, Antigravity, Codex): ten findings, all fixed in the second commit set: `<script>` blocks never
+  linted; the root pre-commit hook using the site's ESLint config; `no-unsafe-return` off for whole Astro files; the
+  `index.html` path mapping; the a11y script's silent 20 s wait, crash without a build and cleanup on signals; lychee
+  passing without a build; run-together words; the site ESLint missing some of the extension's rules. Second round:
+  four findings, all fixed: conditional markup in templates failed `no-unsafe-return`; wrong-case links passed on
+  macOS; this section called lefthook unchanged; the a11y requests had no timeout.
+- **Checks**: `npm run check` and `npm run check:links` in `site/` pass (8 pages × 2 themes, 0 errors); root
+  `npm run check` passes. Root `npm run check:full`: everything passes except one integration test, "drag and drop
+  reorders user presets", which fails the same way on `main` (#345); 1004 unit and 277 of 278 integration tests pass.
+
+## #339 — Coverage from the webview renderers ✅
+
+Branch: `chore/339-webview-coverage`, follow-up of #331. Decisions (user, recorded in #339): collect over the DevTools
+protocol (no instrumented build), and count the unit-test coverage of webview modules together with the coverage from
+the live webviews.
+
+- **Collection**: when `NODE_V8_COVERAGE` is set (`npm run coverage`), `scripts/run-integration.mjs` starts the test
+  VS Code with `--remote-debugging-port` on a free loopback port and `--disable-site-isolation-trials`.
+  `scripts/webviewCoverage.mjs` attaches to the workbench page and starts `Profiler.startPreciseCoverage` (call
+  counts, block detail). After the last test, `test/integration/index.ts` writes `request` into a handshake directory
+  (`SUNBEAM_WEBVIEW_COVERAGE`, inherited like `NODE_V8_COVERAGE`) and waits for `done`, at most 60 s. The collector
+  takes the coverage, keeps the scripts loaded from `dist/<bundle>.js` and writes them as `coverage-webview-*.json`
+  next to the Node files, with the bundle's `file://` path as URL. Plain `npm run test:integration` opens no port and
+  keeps site isolation.
+- **Site isolation off, one take at the end**: by default every webview is an out-of-process iframe whose process
+  ends with its panel, taking the counts since the last take with it. Polling every 200 ms still lost whole panels
+  (`htmlPreview.ts` read 134 of 294 lines in one run and 292 in another; 0.35 points between runs). Pausing the
+  workbench on a `debugger` statement before it removed a webview iframe made the prompt editor suite fail
+  intermittently, even when it resumed at once. A `pagehide` breakpoint in the webview came too late: its DevTools
+  session was already gone. With site isolation off the webviews run in the workbench renderer, and precise coverage
+  keeps the counts of every function for the life of that process, so nothing is lost. Two full runs differed by one
+  line and three branches. Trade-off: in `check:full` the integration tests now run their webviews in-process; the
+  webview code and its message passing are the same.
+- **Absolute source-map sources**: the maps on disk list `../src/…`, which `**/src/**` does not match in c8's
+  per-range check, so every range was dropped and each webview file read as 100 % covered. The collector writes a
+  `source-map-cache` entry per bundle (sources as absolute `file://` URLs, plus line lengths), the same shape Node's
+  own coverage files carry.
+- **No tree shaking in dev webview bundles**, for the same reason as the test bundles (#331); the VSIX build is
+  unchanged.
+- **Floor**: lines 90, branches 86, rounded down from 90.68 % / 86.62 % (both runs). Webview code alone was 81.68 %
+  lines in a polling run. The seven webview protocol files are type-only and count as 0 %, like the type-only files in
+  #331.
+- **Follow-up**: #342, the prompt editor Steer test fails when run on its own (seen while bisecting; not caused by
+  this change).
+- **Checks**: `npm run check:full` passed: vulnerability scan, coverage (1004 unit and 278 integration tests, 90.67 %
+  lines and 86.64 % branches), the packaging gate and the VSIX smoke test.
+
+## #331 — Coverage gate with c8 ✅
+
+Branch: `chore/331-coverage-gate`, part of #329. Decisions (user, recorded in #331): webview code is excluded from the
+floor, with renderer coverage as follow-up #339; a new `npm run coverage` script replaces `npm test` in `check:full`,
+and `npm test` is unchanged.
+
+- **Collection**: `c8 --reporter=none npm run test:unit`, then `c8 --clean=false --reporter=none npm run
+  test:integration`, then `c8 report --check-coverage`. c8 sets `NODE_V8_COVERAGE`; the test VS Code inherits it and
+  its extension host writes coverage for `dist/extension.js` on exit, so the integration runner needed no change.
+  VS Code's own processes write files too; the include globs drop them. c8 12 is ISC-licensed.
+- **Globs start with `**/`** (`**/src/**/*.ts`, not `src/**/*.ts`): with `exclude-after-remap`, c8 filters each
+  remapped range by its source as a `file://` URL. A `src/**` glob never matches one, so every range was dropped and
+  each file read as 100 % covered with no branches. Final report keys are plain paths, which `**/src/**` also matches.
+  c8 checks each file a second time by its path relative to the repo, and only that check decides which files are
+  reported. In a checkout under a folder named `src` (e.g. `~/src/sunbeam`) the URL check lets test ranges through,
+  but the file check still drops the test files, so they never reach the report (checked in such a clone; review
+  finding, not a bug). Do not add a `**/test/**` exclude: in a checkout under a folder named `test` it would drop
+  every `src/` range by URL while the file check keeps the files, and each file would read as 100 % covered again.
+- **`all: true`**: a source file that no test loads counts as uncovered. Seven type-only files (946 of 51,364 lines,
+  e.g. `src/acp/types.ts`) emit no code and so count as 0 %; the floor was measured with them included.
+- **No tree shaking in the test bundles** (review finding): esbuild dropped the functions a test did not import, but
+  the source map still listed their file. v8-to-istanbul starts every listed line as covered and only zeroes what V8
+  reports as not run, so in that bundle the dropped lines read as covered, and c8's sum hid the zeros from
+  `dist/extension.js` (`src/chat/fileActions.ts` read 319/319 instead of 253/319). `scripts/build.mjs` now builds the
+  test bundles with `treeShaking: false`; the shipped bundles are unchanged. Lines fell from 94.00 % to 92.77 %;
+  branches did not move, because dropped code added no branch entries.
+- **Floor**: lines 92, branches 86 (functions and statements unchecked), measured on 1004 unit and 278 integration
+  tests and rounded down. The totals vary by a few lines and branches between runs; the earlier line floor of 93 (one
+  point of margin under 94.00 %, user decision on the PR) is obsolete, since rounding 92.77 % down leaves 0.77 points.
+- **Outputs**: `coverage/` is gitignored and ignored by ESLint, Prettier and cspell.
+- **Checks**: `npm run check:full` passed: vulnerability scan, coverage (1004 unit and 278 integration tests, 92.77 %
+  lines and 86.98 % branches), the packaging gate and the VSIX smoke test.
+
+## #335 — Copyright and SPDX headers ✅
+
+Branch: `chore/335-copyright-headers`, part of #329. Decisions (user, recorded in #335): the header names
+`the Sunbeam contributors` (as LICENSE does), not the Java projects' holder; a one-off script adds the headers instead
+of the plugin's auto-fix; `site/` files get the header now and #334 turns on the rule there.
+
+- **Header**: the block below, then a blank line; in Astro files right after the opening `---`. Same shape as the
+  Java projects' Checkstyle `RegexpHeader`.
+
+  ```ts
+  /*
+   * Copyright 2026 the Sunbeam contributors
+   * SPDX-License-Identifier: MIT
+   */
+  ```
+
+- **Rule**: eslint-plugin-headers 1.3.5 `header-format` on `**/*.{ts,js,mjs,cjs}`. Like the Checkstyle rule it
+  accepts any year or year range and any holder, and requires exactly `MIT`. The plugin matches `content` as a prefix
+  of the comment, so a literal `MIT` also passed `MIT-0`, `MIT OR Apache-2.0` and extra lines after it (review
+  finding); a `(license)` placeholder with the lookahead pattern `MIT(?=\n $)` now requires the comment to end there
+  (checked: `MIT`, a year range and CRLF line endings pass; `MIT-0`, `MITT`, `MIT OR …`, `MIT AND …`, `Apache-2.0` and
+  an extra line fail; `--fix` still changes nothing). The plugin is ISC-licensed (the issue said MIT; ISC is also
+  OSI-approved).
+- **Comment-only files**: a file with only comments (e.g. a `.d.ts` of `/// <reference …>` lines) fails with "No
+  header found" even with the right header, because the plugin needs a code token (review finding). No such file
+  exists. An inline `eslint-disable` cannot help (the error is at line 1, before it), so such a file turns the rule
+  off in a per-file block of `eslint.config.mjs` (checked with a throwaway file); the config comment says how.
+- **Site files**: ESLint ignores `site/`, so its Astro and TS files carry the header unchecked until #334 adds the
+  site's ESLint. AGENTS.md now says this, and that an Astro header goes after the opening `---` (review finding).
+- **Why no auto-fix**: the plugin's fix replaces a file's leading comment instead of adding above it (tested: a file
+  description, an export's JSDoc and an `eslint-disable` directive were deleted), and 167 of the 380 files start with
+  such a comment. The patterns therefore have no default values, which makes header errors unfixable, and
+  `trailingNewlines` is unset (its fix inserts blank lines after any leading comment). So `npm run lint:fix` and the
+  pre-commit hook's `eslint --fix` never touch a header; checked on a file without one. A new file needs the header
+  copied by hand.
+- **Adding the headers**: one header-only commit of 380 files (+5 lines each, nothing removed), written by a one-off
+  script that is not committed. `scripts/gen-prompt-icons.mjs` writes the header into `promptIcons.ts` (re-running
+  it reproduces the committed files). `src/git/vendor/git.d.ts` keeps its own Microsoft header (ignored by ESLint).
+- **Commit hooks**: the header-only commit was made with `--no-verify`, so its pre-commit hook did not run; gitleaks
+  and `prettier --check` were run on that commit afterwards and passed, and `npm run check` covered ESLint.
+- **Checks**: `npm run check:full` passed: vulnerability scan, 1004 unit tests, 278 integration tests (the five-line
+  shift broke nothing that depends on line numbers), the packaging gate and the VSIX smoke test.
+
+## #333 — Supply-chain gates: OSV-Scanner, gitleaks, CycloneDX SBOM ✅
+
+Branch: `chore/333-supply-chain-gates`, part of #329. Decisions (user, recorded in #333): the binaries come from
+Homebrew and every gate fails with an install hint when one is missing; a new `npm run release` runs the full-history
+scan and writes the SBOM; the SBOM covers production dependencies and sits next to the VSIX, not inside it; only the
+root lockfile is scanned (`site/` is #334).
+
+- **Vulnerabilities**: `npm run vulns` (`scripts/osv-check.mjs`) runs `osv-scanner scan source --lockfile` and reads
+  `dev` from `package-lock.json` to tell production from development packages (OSV-Scanner 2.8.1 does not report the
+  group). `devOptional` counts as production: npm sets it on a devDependency that is also an optional dependency of a
+  production package, and `--omit dev` still installs it (review finding). Severity is the GitHub advisory label or,
+  failing that, the CVSS score band. A production finding with neither fails (decided here: fail closed, so an unrated
+  advisory gets looked at). For the same reason a vulnerability that is in no `groups` entry (or output with no
+  `groups` at all) is rated on its own instead of skipped (review finding; checked with a stub `osv-scanner` whose
+  output has no `groups`: a production High fails). It runs in `check:full` right after `check`. It needs network
+  access (osv.dev). Today it reports five Low/Moderate findings, all in development-only packages (markdownlint's
+  KaTeX, cspell's and the icon generator's glob/minimatch). Checked against throwaway lock files with lodash 4.17.15
+  as a production and as a `devOptional` package (both fail on three Highs) and minimist 1.2.0 (dev, Critical, listed
+  only). Accepted findings go in `osv-scanner.toml` with `effectiveUntil` (`ignoreUntil` is deprecated).
+- **Secrets**: pre-commit runs `gitleaks git --pre-commit --staged` after Prettier and ESLint (a staged fake GitHub
+  token fails the hook). `npm run secrets` (`scripts/secrets.mjs`) scans the full history, 879 commits. Merge commits
+  are scanned as their diff against the first parent (`--diff-merges=first-parent`): plain `git log -p` prints no diff
+  for a merge, so a secret added while resolving a conflict went unseen (review finding; checked with a throwaway repo
+  whose only secret is added in a merge). A shallow clone fails the scan instead of passing on a fraction of the
+  history, so #298's checkout needs `fetch-depth: 0`. The scan found 25 matches, all fake tokens in the redaction tests
+  (12 in their own commits, 13 again in the merges that brought them in); `.gitleaksignore` lists them by fingerprint
+  (commit, file, rule, line) rather than allowlisting `test/`, so a real secret in a test still fails. That list is
+  only for history from before this branch: a new fake token gets an inline `gitleaks:allow` comment on its line,
+  which also covers the merge that brings it in. A fingerprint would not: the merge commit's diff reports the token
+  again under the merge SHA, known only after merging, so the next `npm run release` would fail (review finding;
+  checked with a throwaway repo whose fixture is merged with `--no-ff`).
+- **SBOM**: `npm run sbom` has `cyclonedx-npm --omit dev --flatten-components --output-reproducible --mc-type
+  application` write `out/sbom.raw.cdx.json`, then `scripts/sbom.mjs` keeps only the packages with code in a
+  production bundle (the esbuild metafile, via `shippedInputs` in `scripts/bundles.mjs`, now shared with the notices
+  script) and writes `sunbeam-<version>.cdx.json` (version read from `package.json`, so it works on any shell). Today:
+  84 of 148 production dependencies; type-only packages and tree-shaken modules are left out (review finding: the
+  unfiltered SBOM listed 64 packages that do not ship). Each copy is resolved to its lockfile entry, so a package that
+  ships in two versions is listed twice. Dependency edges through a dropped package point straight to the kept ones
+  behind it. The file is gitignored and ignored by cspell. #298's workflow should call `npm run release` and attach
+  the SBOM to the GitHub release next to the VSIX. The notices now list every version too
+  (#337).
+- **Missing binaries**: `scripts/require-tool.mjs` exits 1 with `brew install …` when `osv-scanner` or `gitleaks`
+  cannot start (checked with a PATH holding only node, also from a symlinked checkout). Knip ignores both binaries.
+- **Review** (Claude, Antigravity, Codex): eight findings, all fixed in the second commit set: cspell read the
+  generated SBOM; `devOptional` was treated as dev-only; merge diffs and shallow clones; the SBOM listed unshipped
+  packages; the CLI guard failed under a symlinked path; `$npm_package_version` needed a POSIX shell; the comment named
+  the deprecated `ignoreUntil`.
+- **Checks**: `npm run check:full` passed: vulnerability scan, 1004 unit tests, 278 integration tests, the packaging
+  gate and the VSIX smoke test. `npm run secrets` and `npm run sbom` passed on their own; the whole `npm run release`
+  was not run (it would package a release VSIX).
+
+## #35 — Flaky phase 8 "replay vs cache" test: cause found, already fixed; regression test added ✅
+
+- **Cause:** at the time of the flake (`a62503a`, 2026-12-08), `TranscriptCache.flush()` wrote only the sessions
+  whose debounce timer was still pending. `SessionService.dispose()` schedules a cache write, then awaits
+  `records.flush()`; with the test rig's 1 ms debounce, the timer could fire during that await, so the write was
+  already running and `flush()` did not wait for it. The "after" window's `restore()` then read the cache before the
+  file was renamed into place: `load` returned `undefined`, nothing was hydrated, and `history` stayed `undefined`
+  (the assertion right after `restore()`).
+- **Fix:** already on `main` since `4db5ec5` (2026-12-11, #29): writes are chained per session and `flush()` awaits
+  every write in flight. No code change here.
+- **Tests:** new unit test in `test/unit/modelParts.test.ts`: a write its timer started is still in flight when
+  `flush()` is called; the cache must be loadable once `flush()` returns. It fails with the old `flush()` and passes
+  now. The phase 8 test file passed 50 runs in a row (`npx mocha --ui tdd --exit out/test/unit/phase8.test.js`).
+  Before the fix was confirmed it also passed 30 single runs and 60 runs at 12 in parallel; it never reproduced on
+  current code.
+
+## #220 — Log each unknown config option category once ✅
+
+- `normalizeCategory` (`src/model/adapters/common.ts`) logs `Unknown config option category "…" shown under
+  "other"` only the first time it sees a category. The seen categories are kept per logger in a module-level
+  `WeakMap<Logger, Set<string>>`: the extension passes one logger to every adapter and probe, so each category is
+  logged once per extension session, and every test's own `MemoryLogger` starts fresh (no order dependence, no
+  test-only reset export). The option itself is still mapped to `other` with `rawCategory` kept (#10).
+- Unknown option *types* still log on every normalization (out of scope; no agent sends one today).
+- **Tests:** unit test in `test/unit/adapters.test.ts` (repeated updates with two categories log each once; a second
+  logger logs again).
+- **Gate (2026-12-27):** `npm run check:full` passed: 998 unit tests, 278 integration tests, the packaging gate and
+  the VSIX smoke test.
+
+## #124 — Chat: a card arriving with the re-show of its kind keeps its default open state ✅
+
+Branch: `fix/124-card-default-open`. Follow-up from the #122 review (PR #123). When walkthroughs or plans were
+turned back on, `applyCardVisibility` collapsed every card of that kind, including one first rendered in the same
+update as the setting flip; #122 decided that cards arriving later keep their own rule.
+
+- **Fix (`src/chat/webview/main.ts`):** `upsertItems` returns the ids it renders for the first time, and an `update`
+  passes them to `applyCardVisibility`, which collapses only the other cards. The choice moved into the pure
+  `cardsToCollapse` (`src/chat/webview/cardVisibility.ts`), unit tested in `test/unit/cardVisibility.test.ts`.
+- **Snapshot (implementation choice):** a snapshot re-renders the whole history, so it passes no fresh ids and every
+  card of a kind turned back on collapses, as before. Setting changes reach the chat as updates, not snapshots.
+- **Gate (2026-12-26):** `npm run check:full` passed: 997 unit tests, 278 integration tests, the packaging gate and
+  the VSIX smoke test.
+- **Review (committee: Claude, Antigravity, Codex):** one P3, fixed. `applyCardVisibility` built a list of every
+  card on each update, also while a turn streams; it now returns early when no kind was turned back on, and passes
+  `rows.values()` instead of a copy of `elements`. Claude noted that no test checks that `main.ts` passes the fresh
+  ids (only `cardsToCollapse` is unit tested); left as is, since the timing is hard to reproduce in an integration
+  test.
+- **Gate after the review (2026-12-26):** `npm run check:full` passed again: 997 unit tests, 278 integration tests,
+  the packaging gate and the VSIX smoke test.
+
+## #154 — GitHub Pull Requests extension: Sunbeam actions on issues and pull requests ✅
+
+Branch: `feat/154-github-pr-actions`. Decisions by the user on 2026-12-26, recorded on #154: all four actions ship;
+right-click menu only (the rows already carry the extension's own inline buttons); Start Session for Issue opens the
+prefilled form on a worktree; pull requests are checked out into a new worktree (their own branch when a local
+remote has it, else `pull/<N>/head`); Review PR opens the prefilled form too.
+
+- **Verified (2026-12-26, `GitHub.vscode-pull-request-github` 0.188.0, installed):** issue rows are
+  `view == issues:github && viewItem =~ /^(link)?(current|continue)?issue/` (query and group folders use `query`);
+  pull request rows are `view == pr:github && viewItem =~ /pullrequest/` (local or not, active or not; folders use
+  `query` / `copilot-query`). The row element is an `IssueModel` (`number`, `title`, `body`, `html_url`,
+  `remote.owner` / `remote.repositoryName`, raw `item`) or a `PRNode` whose `pullRequestModel` adds `base` / `head`
+  `GitHubRef`s (`ref`, `owner`, `name`, `repositoryCloneUrl`). For GraphQL results the extension fills `name` (and the
+  raw `item.head.repo.name`) with the **branch** name, not the repository's (its `GitHubRef(ref, label, sha, cloneUrl,
+  owner, name = ref)`), so Sunbeam reads the repository from `repositoryCloneUrl` / `repo.cloneUrl` first (review).
+  `isRemoteHeadDeleted` (model or item) marks a deleted head branch. Neither extension sets `extensionKind`, so both
+  run in the same extension host and VS Code hands Sunbeam's command the element itself. `prStatus:github` (the
+  checked-out pull request's description, commits and files) is left out.
+- **Commands (`src/links/githubActions.ts`, hidden from the Command Palette):** `sunbeam.github.startSessionForIssue`,
+  `sunbeam.github.addIssueToChat`, `sunbeam.github.reviewPullRequest`, `sunbeam.github.startSessionForPullRequest`.
+  Extraction is pure and duck-typed (`src/links/githubItems.ts`): every field is read defensively (a throwing getter
+  counts as missing); anything unreadable shows "Sunbeam could not read this row…" and nothing else happens.
+- **Clone lookup:** the first workspace folder, then session folder (connected sessions first, archived last), whose
+  repository has a remote (`git remote -v`, HTTPS or SSH) for the issue's or pull request's repository, always as its
+  main worktree (a linked one would nest new worktrees under it; review). Hosts are compared (lowercase, no port,
+  `ssh.github.com` = `github.com`): a remote on another server (GitLab, GitHub Enterprise) never matches; an SSH alias
+  without a dot (`git@github-work:o/n`) does, in an SSH or SCP URL only (an HTTPS `https://intranet/o/n` is another
+  server; second review). SCP URLs need no user (`github.com:o/n`); Windows paths are not URLs. A partial clone's
+  `git remote -v` line ends in its filter (`(fetch) [blob:none]`) and is read too (second review). A remote on the same
+  host wins, then `origin`. An issue without a clone opens the form on its usual folder without a worktree; a pull
+  request without one shows a message.
+- **New Session form:** `FormPrefill.worktree` preselects New worktree and the branch (not re-derived when the harness
+  changes). A pull request is an extra Source choice, "Pull request #N (…)", offered while the folder is its clone;
+  its hint names the session's base. On Create, `WorktreeService.create` runs the fetches (the base branch, then the
+  head), creates the branch and sets its upstream. The session's `baseRef` is the pull request's base on its remote
+  as a full ref (`refs/remotes/upstream/main`: `upstream/main` would mean a local branch of that name first, should one
+  exist; review), shown short (`upstream/main`) in the form, the Info view and Clean Up Worktrees. A pull request whose
+  head branch name is already a local branch (the author's own) gets
+  `pr-<N>-<slug>`, still tracking the head; a plain `git push` then refuses (`push.default=simple`), so the Source hint
+  and the "Work on pull request" prompt name `git push <remote> HEAD:<head>` (review). A fork's head, an unknown head
+  or a deleted one (`isRemoteHeadDeleted`, e.g. a merged pull request) is fetched from the base repository as
+  `+refs/pull/<N>/head:refs/sunbeam/pr/<N>`: a named ref, not `FETCH_HEAD`, which an autofetch can move (review),
+  deleted once the worktree started from it. It is outside `refs/remotes/` (second review), where git would make it the
+  branch's upstream (`branch.autoSetupMerge`, reproduced) and Sync would push a new `pr/<N>` branch to the base
+  repository. Such a branch has no upstream: `--no-track` on the CLI, and the upstream git set is removed after the Git
+  API's `createWorktree` (which cannot pass `--no-track`). Other worktrees keep git's own upstream rules.
+- **Fetching and sign-in (review):** each fetch runs through the Git extension's `Repository.fetch({ remote, ref })`
+  first, so its askpass signs in with the VS Code GitHub account (verified in VS Code 1.151.1: it runs
+  `git fetch <remote> <ref>` with the ref as given). A failed extension fetch is reported with git's `stderr`, not
+  retried (second review: the CLI's sign-in failure hid the real error). The git CLI (5-minute timeout,
+  `GIT_TERMINAL_PROMPT=0`, no askpass) runs only when the repository is not open in Source Control; a sign-in failure
+  there says to give git credentials (a credential helper such as `gh auth setup-git`, or an SSH remote).
+- **Rollback (review):** when the session does not start and the user removes the new worktree, its branch is deleted
+  while it still points at `startCommit`; before, only a branch merged into the base was, which a pull request's branch
+  never is, so a second Create failed on the existing branch. Rollback is offered only for a worktree this Create made,
+  never one a replacement inherited (second review).
+- **Prompts:** three required built-ins, "Work on issue", "Work on pull request", "Review pull request" (a review
+  turn: `{{findings}}`), with new variables `{{issue}}` / `{{pullRequest}}` (number and title, URL, description up to
+  20,000 characters; Sunbeam's findings format quoted in a description is replaced, so it cannot make the first prompt
+  a review turn, review). The form shows the prompt filled in: its default body, as the harness is chosen in the form,
+  with `{{base}}` the pull request's base, read after `PromptLibrary.ready()` so a repository replacement counts right
+  after activation (review). `{{base}}` and the push command's remote and branch are shell-quoted when they hold
+  characters a shell reads (`$`, `` ` ``, `;`…, which branch names may contain; second review). While the prefilled pull
+  request prompt is untouched and the pull request is no longer the Source, the prompt field warns that it was written
+  for that checkout (second review). Prompts using these variables are left out of the composer's `//` list and of the
+  slash-command fallback (second review); Run With… explains where to use them.
+- **Add Issue to Chat:** attaches `#N title` (the issue's URL, with its text) to the chat in use, else the one
+  connected session, else a pick, like Add Selection to Chat. Temporary and delegate sessions are never a target
+  (read-only chats; review).
+- **Choices made:** the issue prompt does not name the branch and the pull request prompts say "this working tree"
+  (the branch can be renamed in the form after the prompt was filled); the form's existing "Replace the open New
+  Session form?" question (#240) is shared through `SessionsPanel.newSessionWithPrefill`.
+- **Tests:** unit (`githubItems.test.ts`: element shapes, URLs, names, blocks, remotes and checkout plans;
+  `newSessionForm.test.ts`: issue and pull request prefills; `promptLibrary.test.ts`: the new built-ins) and
+  integration (`githubActions.test.ts`: menu contributions, forms from fake rows, the Replace question, unreadable rows,
+  the chat chip, and real fetches from a bare repository with `refs/pull/7/head`).
+- **Not checked by hand:** clicking the entries in a real GitHub Pull Requests view (needs a GitHub sign-in); the
+  tests pass objects of the verified shapes to the commands instead.
+- **Gate (2026-12-26):** `npm run check:full` passed: 988 unit tests, 276 integration tests, the packaging gate and the
+  VSIX smoke test. Two small changes after it (a 5-minute timeout for the fetches instead of git's 30 s default, and
+  each folder looked up once in the clone search) passed `npm run check` and the GitHub and Phase 7 integration
+  suites.
+- **Review committee (2026-12-26):** Claude, Antigravity and Codex reviewers; 12 findings fixed (the entries marked
+  "review" above). New tests: the extension's real GraphQL ref shape, a deleted head, hosts and SSH aliases, SCP URLs
+  with `:/` and `.GIT`, the quoted findings format, the fetch error, the push hint, rollback of an unchanged pull
+  request branch (kept once committed on), the named `pr/<N>` ref, a session in a linked worktree, and a delegate chat
+  in use (checked to fail without the fix). `npm run check:full` then passed: 992 unit tests, 278 integration tests, the
+  packaging gate and the VSIX smoke test.
+- **Second review committee (2026-12-26):** the same three reviewers; 10 findings fixed (marked "second review"
+  above). New tests: no upstream and no leftover `refs/sunbeam/` ref for a fork checkout, full refs in checkout plans,
+  `shellArg`, the extension-vs-CLI fetch error, SCP without a user, Windows paths, HTTPS hosts without a dot, a partial
+  clone's remotes, the stale prompt warning, and GitHub prompts in the slash fallback. `npm run check:full` then
+  passed: 994 unit tests, 278 integration tests, the packaging gate and the VSIX smoke test.
+
+## #39 — Flaky chat scroll-follow tests on slow runs ✅
+
+Branch: `fix/39-chat-scroll-flake`. The main cause (a covered test window that stops rendering) was fixed in #50.
+Requirements (user, recorded in #39): fix the remaining test race, give the waits more room, and clear the
+environment variable in the runner.
+
+- **Race (`chatScroll.test.ts`):** `scroll()` waited for any new webview report, then the test read the pin state at
+  once. A report already on its way (a resize settling) could arrive first and still show the old position, giving
+  "scrolling up stops following". `scroll()` now waits for the target state: at the top and no longer following, or
+  at the bottom and following. The separate "following again" wait after it is gone.
+- **Waits:** turn settled, runs opened and the opened card get 15 s instead of 5 s. They still end as soon as the
+  condition holds. The suite timeout is 120 s, so every wait can use its whole deadline and a failure names the wait.
+- **Runners:** `scripts/run-integration.mjs` and `scripts/vsix-smoke.mjs` delete `ELECTRON_RUN_AS_NODE` before
+  starting VS Code, so the integration tests, the VSIX smoke test and `check:full` now run from a shell inside VS
+  Code or another Electron app. `env -u` is no longer needed. The smoke test's CLI install step sets the variable on
+  its own.
+- **Acceptance (2026-12-24):** the suite passed 10 consecutive runs alone with one `yes` process per CPU (load average
+  up to ~18), started with `ELECTRON_RUN_AS_NODE=1` set.
+- **Gate (2026-12-24, with `ELECTRON_RUN_AS_NODE=1` set):** `npm run check:full` passed 970 unit tests, 270
+  integration tests and the packaging gate. The VSIX smoke test then failed to start ("Cannot find module …/workspace").
+  After the same fix in `vsix-smoke.mjs`, `npm run package:smoke` passed.
+
+## #309 — Open-handle report: false `Timeout` after `sessionService.test.ts` ✅
+
+Branch: `fix/309-session-service-test-timeout`. Running two or more tests of `sessionService.test.ts` sometimes
+printed "Open handles after the unit tests …: Timeout". No test left a timer: traced with `async_hooks`, the only
+ref'd `Timeout` left was mocha's own 5 s timeout timer for the report's `afterAll` hook. Mocha arms it once the hook
+returns its promise, so the first (synchronous) check does not see it, but every check after an `await` does. It
+showed up only when the first check found something still closing (the last test's agent pipes), which the settle
+loop then waited for; hence two tests and not every run. The #196 note that mocha's hook timer is not listed was
+wrong.
+
+- **Fix (`test/support/openHandles.ts`):** the report counts the hook's own timer (`this.runnable().timer`, while
+  ref'd) as its own, not as a leak. The handle list also leaves out the process's stdin/stdout/stderr
+  (`process.stdout`/`process.stderr`, and fds 0–2): when they are pipes or sockets they were listed as `Socket`
+  lines after every report. Only fds 0–2 are dropped, not every fd ≤ 2: on Windows stream handles report fd -1
+  (review). No product or test change.
+- **Checked by hand:** the two tests from the issue ran 8 times and the whole file 3 times with no report. A
+  throwaway test that leaves a 30 s timer and a listening server is still reported, as `TCPServerWrap, Timeout`
+  (one `Timeout`, not two) with only the server listed.
+- **Gate (2026-12-24):** `npm run check:full` passed with no open-handle report: 970 unit tests, 270 integration
+  tests, the packaging gate and the VSIX smoke test.
+
+## #130 — Dictation: small follow-ups from the #128 review ✅
+
+Branch: `fix/130-dictation-follow-ups`. Decisions: #130 and its comment of 2026-12-24 (the issue fixed scope and
+acceptance; the two small choices below are mine).
+
+- **First-run consent (`src/chat/osDictation.ts`):** the macOS `osascript` run gets 60 s (was 15 s) to leave time
+  for the "control System Events" prompt, and a timeout (`execFile` killed the child, `err.killed`) now maps to
+  `permission` instead of `failed`. Windows keeps 15 s, and a timeout there stays `failed` (no consent prompt).
+- **Shortcut hint:** the notices and the README say "your Dictation shortcut (System Settings → Keyboard →
+  Dictation)" plus Edit → Start Dictation, not "press Fn or 🌐 twice" (not every Mac's default).
+- **Absolute tool paths:** `/usr/bin/osascript`; `windowsPowerShell()` joins `%SystemRoot%` (fallback
+  `C:\Windows`) with `System32\WindowsPowerShell\v1.0\powershell.exe`.
+- **Dead code:** removed `PromptEditors.reveal` (no callers since #128).
+- **Review fixes (PR #323, three reviewers):**
+  - The longer wait let a late consent start dictation in whatever app was in front. The AppleScript now takes VS
+    Code's process id (`process.ppid`: the extension host is a child of VS Code's main process, which owns the menu
+    bar; checked with `ps`) and acts only on that process, and only while it is frontmost. Otherwise it returns
+    `notFrontmost` (new failure: "another app came to the front … click the mic again") or `noApp` (`failed`, with
+    the manual steps). Dry-run by hand (click replaced by a return): VS Code → would click, Finder → `notFrontmost`,
+    an unused id → `noApp`.
+  - A second mic click during the wait started a second run, which found Stop Dictation and reported `noMenuItem`.
+    `Dictation.start()` now returns the start under way (shared by the chat and the prompt editor).
+  - The website's privacy page (`site/src/pages/docs/privacy/index.astro`) had the old Fn/🌐 hint.
+- **Tests:** unit (`osDictation.test.ts`): a timeout maps to `permission`, a non-timeout error still to `failed`;
+  `notFrontmost` and `noApp`; the PowerShell path; the macOS notices name the user's shortcut setting and no Fn/🌐
+  key. Integration (`dictation.test.ts`): a click while a start is pending joins it, a later click starts again. Not
+  exercised: a real first-run consent prompt, and Windows (no Windows machine).
+
+`npm run check:full` passed (2026-12-24, after the review fixes): 970 unit tests, 270 integration tests,
+the packaging gate and the VSIX smoke test.
+
+## #137 — Flaky shell tool calls test: "setting off" timed out waiting for turn end ✅
+
+Branch: `fix/137-shell-changes-flake`. Requirements and decisions: #137 and its comment of 2026-12-23. In one full
+run (2026-12-10) "setting off" timed out after 15 s on "turn end". A `shell-changes` turn takes about 2 s (a
+1.5 s sleep and one `node` terminal), so the timeout was not the limit. The run left no diagnostics and the flake
+did not reproduce, so the cause is unconfirmed. Most likely it is one of the #143 causes (that suite failed in the
+same run): the chat tab was hidden after "composer ready" (`retainContextWhenHidden: false`, and `reloading()`
+clears the rendered report), or the Send `testClick` was dropped (it is acknowledged even when the click does
+nothing).
+
+- **Fix (`shellChanges.test.ts`, user decision: the #143 approach):** the suite tests the shell tool card, not the
+  composer. `run()`, shared by all three tests, sends the prompt with `api.sessions.prompt` (15 s deadline), waits
+  for `idle` in the store, then opens the chat and waits for the rendered walkthrough. The waits that read the
+  rendered report (walkthrough, "changed files", the "setting off" tool card) show the chat again whenever they
+  find its tab hidden (`waitForChat`), so a hidden tab no longer fails them. If a wait times out, the error adds the
+  session state, transcript size, the `call-sh` tool call's status, whether the chat is open and visible, how often
+  it was shown again, and the rendered item kinds. No product change.
+- **Gate (2026-12-23):** the suite alone (`MOCHA_GREP="shell tool calls"`) passed 10 of 10 runs with one `yes`
+  process per CPU running (load average up to ~14). `npm run check:full` passed: 966 unit tests, 269 integration
+  tests, the packaging gate and the VSIX smoke test.
+
+## #272 — Flaky prompt suggestions test: next list read as "still shown" after Send ✅
+
+Branch: `fix/272-suggestions-flake`. The suggestions test (since #291 "grey text in the empty input, Tab takes
+it …") sometimes failed at "hidden after Send". After the click it waits for the reported input to be empty, then
+checks the grey text. The host keeps only the webview's latest report, and the `speed-suggestions` turn had no
+steps worth waiting on, so the mock could finish it and send the same list again before the 20 ms poll read the
+report. The report then already showed the next turn's suggestion.
+
+- **Fix (`speed-suggestions.json`, `chatSpeedSuggestions.test.ts`):** each turn of the scenario starts with a
+  500 ms `sleep` (the issue's suggested hold), so the report that cleared the input is read before the next list
+  can arrive. The "hidden after Send" message also names the store's `promptSuggestionsSeq` then and at Send, so a
+  lost race shows as such. It is not asserted: the store moves before the report shows the new list, so a host
+  stall could fail a valid report (review). No product change. A signal-based hold (the test releasing the
+  mock) would need a new mock↔test channel; not worth it for one assertion.
+- **Gate (2026-12-23):** the suite alone (`MOCHA_GREP="Speed and prompt suggestions"`) passed 10 of 10 runs.
+  `npm run check:full` passed: 966 unit tests, 269 integration tests, the packaging gate and the VSIX smoke test.
+
+## #206 — Flaky review test: cursor line checked before the finding link's selection ✅
+
+Branch: `fix/206-review-selection-flake`. The #164 test "findings render as cards; the link opens the file …" failed
+once under the full suite with `selection.active.line` 0 instead of 2. The test waited only until `math.ts` was the
+active editor, then checked the cursor at once. The click reaches the host asynchronously (webview message →
+`LinkService.openLocation` → `showTextDocument` with a selection), so the file can become active before the
+selection is applied. The issue's other guess, the finding 1 click opening the file first, does not apply: finding 1
+is `missing.ts`, which has no link.
+
+- **Fix (`test/integration/review.test.ts`):** after the file opens, wait for the cursor on line 3 as well. If that
+  wait times out, the final `assert.equal` still reports the line actually found. No product change.
+- **Gate (2026-12-23):** the test alone (`MOCHA_GREP="findings render as cards"`) passed 20 of 20 runs, and the whole
+  review suite (`MOCHA_GREP="Code review \(integration"`) 5 of 5. `npm run check:full` passed: 966 unit
+  tests, 269 integration tests, the packaging gate and the VSIX smoke test.
+
+## #276 — Flaky drawn tooltip test: native titles in the test report ✅
+
+Branch: `fix/276-tooltip-flake`. The #125 test "buttons show drawn tooltips" failed once under the full suite with
+`toggle-plans` and `review-committee` still having a native `title`. Root cause, not timing in the assertion: every
+`update` renders the header and composer and calls `reportRendered()` in the same task, while the tooltip observer
+moves a new `title` to `data-tooltip` a microtask later. The report then shows a native title that the user never
+sees (microtasks run before paint). Whether a later report (a click's animation frame, a resize) replaced it
+depended on message timing. The committee button made it worse: it compared its native `title`, which is empty once
+moved, so it set the title again on every composer update.
+
+- **Fix (`src/chat/webview/tooltip.ts`, `main.ts`):** `Tooltips.flush()` handles the observer's pending records
+  (`takeRecords()`) at once; `reportRendered()` calls it first, so a report never shows a title the observer has
+  not moved yet. The committee button compares `tooltipOf()`, like `setIconButton`.
+- **Test (`chatWalkthrough.test.ts`):** after two `chat.showPlans` updates with no tooltip shown (no later report
+  follows), the report has no native title. Against the old webview code this fails every time with the issue's
+  exact error. Hovers are sent again (up to 3 tries, 2 s each) when the pending tooltip was dropped: one of 11 runs
+  timed out waiting for the plan toggle's tooltip. A drop-reason probe in 8 further runs did not reproduce it; a
+  window blur or a stray pointer event during the 500 ms delay hides a pending tooltip by design, so the test
+  hovers again instead of the webview changing.
+- **Gate (2026-12-23):** the walkthrough suite (`MOCHA_GREP="turn walkthrough"`) passed 10 of 11 runs with the fix
+  before the re-hover (the failure: the dropped hover above), then 3 of 3 with it. `npm run check:full` passed: 952
+  unit tests, 269 integration tests, the packaging gate and the VSIX smoke test.
+- **Review fix (2026-12-23, review committee, all three reviewers):** `flush()` could start a second report in the
+  middle of its batch. A change to the shown button's title called `onChange()` → `reportRendered()` inside the loop,
+  and that report's `flush()` found the queue already taken, so the batch's later buttons still had native titles. It
+  happens when the hovered `toggle-plans` and `review-committee` change in one update. `handle()` now moves every
+  title first and settles the shown tooltip once afterwards: it hides it when the button is gone or has no tooltip,
+  otherwise it repositions it and calls `onChange()`. A removed button is no longer positioned before being hidden.
+  From `flush()` it never calls `onChange()`, because its caller reports next. Not covered by a test: the host keeps
+  only the last report, and the correct one replaces the extra report right away. After the fix, the walkthrough and
+  composer suites passed 3 of 3 runs, and `npm run check:full` passed again (952 unit, 269 integration, packaging
+  gate and VSIX smoke).
+
+## #136 — Keep temporary run cards across history replay
+
+The original chat sets its visible run cards aside when a history replay begins and puts each back when the replay
+completes, at the end of the turn it was in (`src/model/replayCards.ts`).
+
+- **Placing**: the user prompts from before the replay are matched with the replayed ones, from the last `/clear`, by
+  message ID where the agent keeps it, else by text and order. A prompt the agent replays with another text is matched
+  by its position between its matched neighbors; one it does not replay leaves its cards at the nearest earlier turn, or
+  before the first prompt. A card whose own prompt fell out of the cache goes right before the next one.
+- **After the replay, not during it** (the issue suggests inserting while prompts arrive): prompts sent in chunks are
+  final by then, and prompts on both sides of a gap are known. Nothing new is stored.
+- Only a replay without any prompts puts the cards at the end; it is logged. Runs started during the replay go to the
+  end too. Updates during the replay still reach their card, and the transcript limit applies.
+- **Tests**: `replayCards.test.ts` (between, before and after prompts, repeated and missing prompts, chunks, two
+  reloads) and the mock agent reload in `temporarySessions.test.ts`, which checks the position over two reloads.
 
 ## #303 — Archiving a session mid-turn: cancelled turn end, no error ✅
 
@@ -2253,9 +3175,9 @@ Branch: `feature/200-archived-tab-icon`. Decisions by the user on 2026-12-12; re
 Branch: `feature/162-permission-tool-cards`. The scope grew from "collapse answered permission cards" to
 "treat them like tool cards". Decisions by the user on 2026-12-12 are recorded on #162.
 
-- **Shown tool calls:** an answered permission (any outcome, including cancelled or "Not answered") is a compact card
-  in the tool-card style, collapsed by default. It takes one line: shield, title cut with an ellipsis (full title on
-  hover) and outcome. It expands to the tool title, description and input summary (`collapsible`, key
+- **Shown tool calls:** an answered permission (any outcome, including cancelled or "No answer recorded", #317) is a
+  compact card in the tool-card style, collapsed by default. It takes one line: shield, title cut with an ellipsis
+  (full title on hover) and outcome. It expands to the tool title, description and input summary (`collapsible`, key
   `<id>/details`). When there are no details it is a plain row without a chevron.
 - **Hidden tool calls:** in `toolGroups.ts`, permission requests join the run and no longer split it. Answered ones
   fold whatever the outcome, and pending ones keep their card, like failed tool calls. The line counts them
@@ -2293,8 +3215,8 @@ the same day (#172): name the leak, fix it, then add `--exit`.
   which kept the process alive for up to 2 s. The timers are now cleared.
 - **Open-handle report:** `test/support/openHandles.ts` is a mocha root hook (`--require`). After the run it waits up
   to 1 s for closing handles, then lists the resources opened since load (sockets with their peer, servers with
-  their address, child processes with their command) on stderr. A clean run prints nothing. Mocha's own hook timer
-  is not listed by `process.getActiveResourcesInfo()`, so every `Timeout` reported is a leak.
+  their address, child processes with their command) on stderr. A clean run prints nothing. Mocha's own timer for
+  the hook is not counted as a leak (#309).
 - **`--exit`:** `test:unit` runs mocha with `--exit`, so a future leak shows up in the report instead of hanging
   the gate. The hook is built as its own esbuild entry (`scripts/build.mjs`) and is a Knip entry.
 - **Tests:** a unit test checks that closing the client ends a tool call that never answers. Checked by hand: a
@@ -2930,6 +3852,14 @@ go to workspace settings (`scope: "workspace"`, needs an open folder).
   secret-looking name, and secret-looking text in presets, and point to the harness's `env` (`set_harness`) instead.
   Expanding presets was not chosen: a startup command is sent as a prompt, so an expanded secret would be stored in
   the transcript, and config option values in the session state.
+- **Hand-written templates are reported** (#168): the MCP setting tools refuse `${env:…}`, but a setting written by
+  hand (or carried forward unchanged) was never checked. `parseStartOptions` now warns through the existing `warn`
+  path for every `${env:…}` in `meta` (nested), `configOptions` and `startupCommands` (string or `{ text }`), naming
+  the harness, the preset (if any) and the field, never the value, and pointing at the harness `env` setting. The
+  value is still passed through unchanged — a warning, not a behavior change — and each settings change warns once.
+  These warnings have their own callback (`warnKept`, by default `warn`): `set_start_preset` refuses invalid parts but
+  not a template the user wrote, so such a preset can still be changed; new templates are refused as before. The
+  Manage Harnesses form likewise saves presets that hold a template.
 - **Protocol log:** `formatPayload` now runs `redactSecrets` over every string in the payload, so a token inside an
   argument, URL or prompt text is redacted in trace output too. It runs per string (review finding P3): over the
   serialized JSON, its `name: value` rule also redacted `idempotencyKey`. `redact()` also masks the array element
@@ -3476,7 +4406,7 @@ to the subagents it started. Out of scope: the notification line (#113) and the 
   full command (up to 2000 characters) as the tooltip. A walkthrough with more than 8 rows starts collapsed.
   Subagents alone don't make a turn "did work", since their own chats have their walkthroughs.
 - **Found**: v1 client terminals never pass their command to the store (`TerminalState.command` stays empty), so
-  their cards show the terminal ID and the walkthrough falls back to the tool title → #115.
+  their cards show the terminal ID and the walkthrough falls back to the tool title → #115 (fixed).
 - **Tests**: unit `test/unit/turnSummary.test.ts` (turn range, command text and outcome, builder, v1 / v2 / subagent
   / replay store flows, steer, cost and context formatting, chat item, file resolution, message validation); the
   chat view-model test and the v1 golden store dump now include the walkthrough. Integration
@@ -3564,8 +4494,9 @@ skipped, since the chat cannot show them.
   icon, so a shell `$(date)` in a tool title showed as a glyph. `escapeIcons` puts a backslash before icon-shaped
   `$(…)` in snippets, titles, harness names and the echoed query (VS Code's `iconNameExpression` /
   `iconModifierExpression`, checked in the 1.106 and 1.150 builds); `$(npm bin)` is not icon-shaped and stays as is.
-- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon and a
-  one-line snippet around the match, `session › subagent · <kind>` beside it, harness and `archived` below. Items are
+- **QuickPick** (`Prompter.search`, `src/views/sessionSearch.ts`): results update as you type. Row: kind icon as
+  label, a one-line snippet around the match beside it, `session › subagent · <kind> · <harness>` and `archived`
+  below (layout changed by #110; it was snippet as label, `session › subagent · <kind>` beside it). Items are
   `alwaysShow`, so our matching (all words, anywhere), not VS Code's fuzzy label filter, decides what is listed.
 - **Opening at the match**: `ChatPanels.open(id, { scrollToItem })` with a `TranscriptTarget` (`targetOf` / `findTarget`
   in `transcriptSearch.ts`). The chat finds the entry by object, else by `messageId` / `toolCallId` / `compactionId`,
@@ -3595,7 +4526,7 @@ skipped, since the chat cannot show them.
   these tests flaky. The chat's test report
   gained `scroll.highlighted`.
 
-Open: VS Code re-sorts the QuickPick rows by label match, so the documented order is not what users see (#110).
+VS Code re-sorted the QuickPick rows by label match, so the documented order was not what users saw: fixed by #110.
 
 `npm run check:full` passed: 347 unit tests, 120 integration tests, the packaging gate and the VSIX smoke test. An
 earlier run failed the #107 git merge-base test ("an empty list after push"), which is intermittent (it passed alone
@@ -4977,7 +5908,7 @@ API, so "new sessions ignore the agent's title" holds everywhere.
 
 Flaky test seen once: the unit test "phase 8: reconnect after reload … replay vs cache" failed once (`history` was
 `undefined`, expected `'cache'`), then passed in four separate runs and in the next `check:full`. Not related to
-this change; tracked in #35.
+this change; tracked in #35 (cause: `flush()` did not wait for a write already running; fixed by `4db5ec5`).
 
 `npm run check:full` passes: 218 unit tests, 59 integration tests on VS Code 1.149.1, the packaging gate and the VSIX
 smoke test.
@@ -5342,7 +6273,7 @@ The store's 50 ms coalescing holds: about 35 tree refreshes for about 3,600 upda
 5. **Queued reconnects show as reconnecting** (`sync~spin`), so the panel shows the whole batch in progress; the
    status bar counts them.
 6. **The cache stores referenced tool calls, plans and cards** (format version 2), otherwise a cached transcript
-   would show messages only. Request cards that were still open show "Not answered".
+   would show messages only. Request cards that were still open show "Not answered" ("No answer recorded" since #317).
 7. **Terminal cap in characters** (1 MiB default), not bytes: the store holds decoded text. v1 client terminals still
    use their own byte limit (`outputByteLimit`) for what the agent receives.
 8. **`api.simulateReload()`** is part of the extension API as a test seam. VS Code cannot reload the extension host

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type LaunchSpec, type LaunchVariant } from '../harness/types';
 import { Emitter } from '../util/emitter';
 import { errorMessage, type Logger } from '../util/logger';
@@ -106,6 +111,7 @@ export class AcpConnection {
   /** `quota/status_update`: a full, connection-scoped snapshot (#51). */
   readonly onQuotaStatus = this.quotaEmitter.event;
   readonly onDisconnected = this.disconnectEmitter.event;
+  readonly onTerminalCreate = this.terminals.onCreate;
   readonly onTerminalOutput = this.terminals.onOutput;
   readonly onTerminalExit = this.terminals.onExit;
   readonly onDidWriteFile;

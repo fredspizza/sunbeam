@@ -1,7 +1,13 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // @ts-check
 import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
+import headers from 'eslint-plugin-headers';
 import nounsanitized from 'eslint-plugin-no-unsanitized';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
@@ -15,6 +21,7 @@ export default defineConfig(
     'dist/',
     'out/',
     '.vscode-test/',
+    'coverage/',
     'node_modules/',
     '**/*.vsix',
     'src/git/vendor/',
@@ -44,6 +51,41 @@ export default defineConfig(
     rules: {
       '@eslint-community/eslint-comments/require-description': ['error', { ignore: [] }],
       '@eslint-community/eslint-comments/no-unlimited-disable': 'error',
+    },
+  },
+
+  // Copyright header on every file (#335), the same shape as the Java projects' Checkstyle rule: a `/* … */` block
+  // with `Copyright <year>[-<year>] <holder>` and `SPDX-License-Identifier: MIT`. The patterns have no default
+  // values on purpose: then `--fix` (also run by the pre-commit hook) cannot rewrite the header, because this
+  // plugin's fix replaces a file's leading comment (a file description, JSDoc, an eslint-disable) instead of adding
+  // above it. No `trailingNewlines` for the same reason: its fix inserts blank lines after any leading comment.
+  // New files: copy the header from any existing file.
+  // A file with only comments (e.g. a .d.ts of `/// <reference …>` lines) fails with "No header found" even with the
+  // right header: the plugin needs a code token. An inline eslint-disable cannot help (the error is reported at
+  // line 1, before it), so give such a file the header and turn the rule off for it in a block after this one:
+  // `{ files: ['path/to/file.d.ts'], rules: { 'headers/header-format': 'off' } }`, with a comment saying why.
+  {
+    files: ['**/*.{ts,js,mjs,cjs}'],
+    plugins: { headers },
+    rules: {
+      'headers/header-format': [
+        'error',
+        {
+          source: 'string',
+          style: 'jsdoc',
+          blockPrefix: '\n',
+          linePrefix: ' * ',
+          blockSuffix: '\n ',
+          content: 'Copyright (year) (holder)\nSPDX-License-Identifier: (license)',
+          patterns: {
+            year: { pattern: '\\d{4}(-\\d{4})?' },
+            holder: { pattern: '\\S.*' },
+            // The plugin matches `content` as a prefix of the comment, so a literal `MIT` would also pass `MIT-0`,
+            // `MIT OR …` or extra lines; the lookahead requires the comment to end right after `MIT`.
+            license: { pattern: 'MIT(?=\\n $)' },
+          },
+        },
+      ],
     },
   },
 

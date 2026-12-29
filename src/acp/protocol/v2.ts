@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // The unstable v2 entry: a superset of the stable schema. The stable client parses the `initialize` response and
 // would strip `capabilities.session.options` (initial `configOptions`, RFD "Session options", #28).
 import * as acp from '@agentclientprotocol/sdk/experimental/v2/unstable';

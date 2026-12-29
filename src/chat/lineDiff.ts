@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Compact unified line diffs for chat cards (pure). Myers' O(ND) algorithm with an edit budget: beyond it
  * the change is shown as "replace everything", which keeps huge rewrites cheap.

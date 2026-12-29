@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import * as acp from '@agentclientprotocol/sdk';
 import type * as acpUnstable from '@agentclientprotocol/sdk/unstable';
 import { McpOverAcpProvider } from '@agentclientprotocol/sdk/unstable';

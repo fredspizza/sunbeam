@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `configuration` port (#158) on VS Code settings and the harness registry. Writes go to the Global (user) or
  * Workspace target; reads use `inspect` so each scope is seen on its own.

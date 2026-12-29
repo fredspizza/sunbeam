@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Harness probes (#212): a short-lived session on every enabled harness, started when Sunbeam starts and when a
  * harness changes, only to learn what the harness offers (config options per model, legacy modes, agent name and

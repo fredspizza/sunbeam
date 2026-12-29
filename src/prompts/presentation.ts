@@ -1,5 +1,15 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** How Prompt Library prompts (#131) are shown in the composer's `//` list and the Prompt Library view. Pure. */
-import { activePrompts, type EffectiveLibrary, isTransformPrompt } from './libraryModel';
+import {
+  activePrompts,
+  type EffectiveLibrary,
+  isGitHubPrompt,
+  isTransformPrompt,
+} from './libraryModel';
 import { type IgnoredPrompt, type LibraryPrompt } from './types';
 import { bodySummary } from './variables';
 
@@ -22,13 +32,13 @@ function promptDescription(p: LibraryPrompt): string {
 
 /**
  * The composer's `//` list: the prompts in use, not those hidden by a repository prompt, nor transforms (#134:
- * they need the prompt editor's text).
+ * they need the prompt editor's text), nor GitHub prompts (#154: they need an issue or pull request row).
  */
 export function composerPrompts(
   lib: EffectiveLibrary,
 ): { id: string; name: string; description: string; source: string }[] {
   return activePrompts(lib)
-    .filter((p) => !isTransformPrompt(p))
+    .filter((p) => !isTransformPrompt(p) && !isGitHubPrompt(p))
     .map((p) => ({
       id: p.id,
       name: p.name,

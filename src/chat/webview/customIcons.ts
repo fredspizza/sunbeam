@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Icons codicons lack (#122), drawn as 16×16 SVG in codicon style: strokes in `currentColor`, so they follow the
  * theme like the codicons beside them. Built with DOM calls, not HTML strings. A `-off` variant is the same drawing

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
@@ -53,6 +58,7 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
         harness('mock-stop', 'stop-mid-turn'),
         harness('mock-stream', 'stream'),
         harness('mock-no-rollout', 'reconnect-no-rollout'),
+        harness('mock-terminal-reuse', 'terminal-reuse-v2'),
       ],
       vscode.ConfigurationTarget.Global,
     );
@@ -156,6 +162,44 @@ suite('Phase 8: reconnect and hardening (integration)', function () {
       cwdItem.iconPath instanceof vscode.ThemeIcon ? cwdItem.iconPath.id : undefined,
       'warning',
     );
+  });
+
+  test('#352: a v2 agent that reuses a terminal ID after a resume leaves the replayed card alone', async () => {
+    await config().update('experimental.protocolV2', true, vscode.ConfigurationTarget.Global);
+    await config().update('reconnectOnStartup', true, vscode.ConfigurationTarget.Global);
+    let s;
+    try {
+      s = await api.sessions.startSession('mock-terminal-reuse', workspace);
+      // An empty session is started fresh, not resumed (#152).
+      await api.sessions.prompt(s.id, 'run the tests');
+      await (
+        await api.simulateReload()
+      ).reconnected;
+    } finally {
+      await config().update('reconnectOnStartup', undefined, vscode.ConfigurationTarget.Global);
+      await config().update(
+        'experimental.protocolV2',
+        undefined,
+        vscode.ConfigurationTarget.Global,
+      );
+    }
+    await waitFor(() => api.store.getSession(s.id)?.connected === true, 10_000, 'resumed');
+    assert.equal(api.store.getSession(s.id)?.history, 'replay');
+    await api.sessions.prompt(s.id, 'run the tests');
+    api.store.flush();
+    const node = api.store.getSession(s.id);
+    assert.ok(node);
+    const terminalOf = (toolCallId: string) => {
+      const c = node.toolCalls.get(toolCallId)?.content[0] as { terminalId?: string } | undefined;
+      return c?.terminalId === undefined ? undefined : node.terminals.get(c.terminalId);
+    };
+    assert.equal(terminalOf('call-old')?.command, 'make');
+    assert.equal(terminalOf('call-old')?.output, 'old output\n');
+    assert.equal(terminalOf('call-old')?.exitStatus?.exitCode, 2);
+    assert.equal(terminalOf('call-new')?.command, 'npm test');
+    assert.equal(terminalOf('call-new')?.output, 'new output\n');
+    assert.equal(terminalOf('call-new')?.exitStatus?.exitCode, 0);
+    await api.sessions.close(s.id);
   });
 
   test('crash mid-turn: banner, cancelled card, Reconnect from the chat', async () => {

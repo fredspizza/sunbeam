@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Image content blocks in the transcript (#59). Image data is kept in memory for the live chat, but the transcript
  * cache stores only the MIME type, URI and size, so a reloaded chat shows a placeholder instead of the image.

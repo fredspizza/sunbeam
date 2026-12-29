@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The `browser` tool group of the built-in Sunbeam MCP server (#71): what the tools need from VS Code (its integrated
  * browser's agent tools, confirmations, the remembered grants, the chat), as a port without VS Code API so the tool

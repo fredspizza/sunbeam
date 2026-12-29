@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { type SessionRecord } from '../model/types';
@@ -8,6 +13,8 @@ import { type Repository } from './vendor/git';
 import {
   countStatusLines,
   parseAheadBehind,
+  fetchFailure,
+  parseRemotes,
   parseWorktreeList,
   type WorktreeEntry,
 } from './worktrees';
@@ -56,6 +63,12 @@ interface WorktreeApi {
   createWorktree?(options: { path?: string; commitish?: string; branch?: string }): Promise<string>;
   deleteWorktree?(path: string, options?: { force?: boolean }): Promise<void>;
 }
+
+/** #154: Sunbeam's own refs (a pull request's fetched head), deleted once a worktree started from them. */
+const SCRATCH_REFS = 'refs/sunbeam/';
+
+/** #154: how long one `git fetch` of a pull request's base or head may take. */
+const FETCH_TIMEOUT_MS = 5 * 60_000;
 
 async function realpath(p: string): Promise<string> {
   try {
@@ -145,31 +158,93 @@ export class WorktreeService {
   }
 
   /**
+   * `git fetch <remote> <refspec>` (#154). Through the Git extension first: its askpass signs in with the user's
+   * VS Code GitHub account, which the git CLI here cannot (`GIT_TERMINAL_PROMPT=0`, no askpass). The CLI runs only
+   * when the extension cannot fetch at all (the repository is not open in Source Control): retrying a failed
+   * extension fetch would hide its error behind the CLI's sign-in failure (#154 review). A CLI sign-in failure says
+   * how to give git credentials.
+   */
+  private async fetch(
+    cli: GitCli,
+    repoRoot: string,
+    f: { remote: string; refspec: string },
+  ): Promise<void> {
+    this.logger.info(`Fetching ${f.refspec} from ${f.remote}`);
+    const repo = await this.git.repository(repoRoot).catch(() => undefined);
+    if (typeof repo?.fetch === 'function') {
+      try {
+        await repo.fetch({ remote: f.remote, ref: f.refspec });
+        return;
+      } catch (err) {
+        // The Git extension's GitError has a generic message; git's own words are in `stderr`.
+        const stderr = (err as { stderr?: unknown } | undefined)?.stderr;
+        const detail =
+          typeof stderr === 'string' && stderr.trim() ? stderr.trim() : errorMessage(err);
+        throw new Error(fetchFailure(f.remote, detail, 'extension'), { cause: err });
+      }
+    }
+    try {
+      // A first fetch of a large repository can take minutes.
+      await cli.run(repoRoot, ['fetch', '--no-tags', '--', f.remote, f.refspec], FETCH_TIMEOUT_MS);
+    } catch (err) {
+      throw new Error(fetchFailure(f.remote, errorMessage(err), 'cli'), { cause: err });
+    }
+  }
+
+  /** The repository's remotes (fetch URLs); empty when git cannot tell. */
+  async remotes(dir: string): Promise<{ name: string; url: string }[]> {
+    const cli = await this.git.cli();
+    if (!cli) return [];
+    try {
+      return parseRemotes(await cli.run(dir, ['remote', '-v']));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * `git worktree add -b <branch> <path> <source>`. Opens the new worktree in Source Control (best effort:
    * VS Code 1.106 does not open repositories outside the workspace through the API).
+   *
+   * With `fetches` (#154: a pull request), those are fetched first (`source` is then a ref they wrote);
+   * `upstream` becomes the new branch's upstream, so its commits can be pushed to the pull request; without it, the
+   * branch has none. Other worktrees keep git's own upstream rules.
    */
   async create(options: {
     repoRoot: string;
     branch: string;
     source: string;
     path: string;
+    fetches?: readonly { remote: string; refspec: string }[] | undefined;
+    upstream?: string | undefined;
   }): Promise<CreatedWorktree> {
     const cli = await this.cli();
     const { repoRoot, branch, source } = options;
     const target = path.resolve(options.path);
+    const pullRequest = options.fetches !== undefined || options.upstream !== undefined;
     if (await exists(target)) throw new Error(`${target} already exists.`);
     if (await this.branchExists(repoRoot, branch))
       throw new Error(`A branch named "${branch}" already exists.`);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const repo = (await this.git.repository(repoRoot)) as (Repository & WorktreeApi) | undefined;
-    if (typeof repo?.createWorktree === 'function') {
-      this.logger.info(`Creating worktree ${target} (${branch} from ${source}) via the Git API`);
-      await repo.createWorktree({ path: target, commitish: source, branch });
-    } else {
-      this.logger.info(`Creating worktree ${target} (${branch} from ${source}) via the git CLI`);
-      await cli.run(repoRoot, ['worktree', 'add', '-b', branch, target, source]);
+    try {
+      for (const f of options.fetches ?? []) await this.fetch(cli, repoRoot, f);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      const repo = (await this.git.repository(repoRoot)) as (Repository & WorktreeApi) | undefined;
+      if (typeof repo?.createWorktree === 'function') {
+        this.logger.info(`Creating worktree ${target} (${branch} from ${source}) via the Git API`);
+        await repo.createWorktree({ path: target, commitish: source, branch });
+      } else {
+        this.logger.info(`Creating worktree ${target} (${branch} from ${source}) via the git CLI`);
+        // --no-track: a remote-tracking start point would become the upstream (`branch.autoSetupMerge`).
+        const track = pullRequest ? ['--no-track'] : [];
+        await cli.run(repoRoot, ['worktree', 'add', ...track, '-b', branch, target, source]);
+      }
+    } finally {
+      // #154 review: a pull request's head fetched into Sunbeam's own namespace is only the start point.
+      if (source.startsWith(SCRATCH_REFS))
+        await cli.run(repoRoot, ['update-ref', '-d', source]).catch(() => '');
     }
     const startCommit = (await cli.run(target, ['rev-parse', 'HEAD'])).trim();
+    if (pullRequest) await this.setUpstream(cli, target, branch, options.upstream);
     try {
       await this.git.repository(target);
     } catch (err) {
@@ -178,6 +253,28 @@ export class WorktreeService {
       );
     }
     return { path: await realpath(target), branch, repoRoot, startCommit };
+  }
+
+  /**
+   * The new branch's upstream: `upstream`, or none (#154 review). The Git API's `createWorktree` cannot pass
+   * `--no-track`, so an upstream git set from a remote-tracking start point (`branch.autoSetupMerge`) is removed:
+   * one for a branch that does not exist on the remote would make Sync push a new branch there.
+   */
+  private async setUpstream(
+    cli: GitCli,
+    target: string,
+    branch: string,
+    upstream: string | undefined,
+  ): Promise<void> {
+    try {
+      if (upstream) await cli.run(target, ['branch', `--set-upstream-to=${upstream}`, branch]);
+      else if (await cli.succeeds(target, ['rev-parse', '--verify', '-q', `${branch}@{upstream}`]))
+        await cli.run(target, ['branch', '--unset-upstream', branch]);
+    } catch (err) {
+      this.logger.warn(
+        `Setting the upstream of ${branch} to ${upstream ?? 'none'} failed: ${errorMessage(err)}`,
+      );
+    }
   }
 
   /** Main repository of a recorded worktree: the record's, else derived from the worktree's common git dir. */
@@ -294,7 +391,35 @@ export class WorktreeService {
       ...origin,
     };
     await this.remove(record, { force: false });
+    if ((await this.deleteUnchangedBranch(record)) === 'deleted') return;
     await this.deleteBranchIfMerged(record);
+  }
+
+  /**
+   * Rollback (#154 review): deletes the branch the extension just created while it still points at `startCommit`
+   * (nothing was committed on it). A pull request's branch is not merged into its base, so `deleteBranchIfMerged`
+   * would keep it and a second Create would fail on the existing branch.
+   */
+  private async deleteUnchangedBranch(record: SessionRecord): Promise<BranchDeletion> {
+    const branch = record.createdBranch;
+    if (!branch || !record.startCommit) return 'none';
+    const cli = await this.cli();
+    const repoRoot = await this.repoRootOf(record, cli);
+    if (!repoRoot) return 'missing';
+    const tip = (
+      await cli
+        .run(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`])
+        .catch(() => '')
+    ).trim();
+    if (!tip) return 'missing';
+    if (tip !== record.startCommit) return 'notMerged';
+    try {
+      await cli.run(repoRoot, ['branch', '-D', branch]);
+      return 'deleted';
+    } catch (err) {
+      this.logger.warn(`Deleting branch ${branch} failed: ${errorMessage(err)}`);
+      return 'failed';
+    }
   }
 
   /**

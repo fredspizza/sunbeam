@@ -1,4 +1,10 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { errorMessage, type Logger } from '../util/logger';
 
 /**
@@ -16,6 +22,8 @@ export type DictationFailure =
   | 'permission'
   /** macOS: no Start Dictation menu item (Dictation off, or a macOS language other than English). */
   | 'noMenuItem'
+  /** macOS: another app came to the front before the script ran (e.g. during the consent prompt, #130). */
+  | 'notFrontmost'
   /** Linux and others: no built-in dictation. */
   | 'unsupported'
   | 'failed';
@@ -24,24 +32,33 @@ export type DictationFailure =
 export type DictationStarter = () => Promise<DictationFailure | undefined>;
 
 /**
- * Clicks the frontmost app's Start Dictation menu item (AppKit adds it to the Edit menu), whatever the shortcut the
- * user has set. The macOS item is named in the system language; only English is matched.
+ * Clicks VS Code's Start Dictation menu item (AppKit adds it to the Edit menu), whatever the shortcut the user has
+ * set. Its argument is VS Code's process id: the script acts only on that process and only while it is frontmost, so a
+ * late answer to the consent prompt cannot start dictation in another app (#130). The macOS item is named in the
+ * system language; only English is matched.
  */
 const MAC_SCRIPT = `
-tell application "System Events"
-  tell (first application process whose frontmost is true)
-    repeat with m in menu bar items of menu bar 1
-      try
-        set found to (menu items of menu 1 of m whose name starts with "Start Dictation")
-        if (count of found) > 0 then
-          click item 1 of found
-          return "started"
-        end if
-      end try
-    end repeat
+on run argv
+  set appPid to (item 1 of argv) as integer
+  tell application "System Events"
+    set matches to (application processes whose unix id is appPid)
+    if (count of matches) is 0 then return "noApp"
+    set appProc to item 1 of matches
+    if not (frontmost of appProc) then return "notFrontmost"
+    tell appProc
+      repeat with m in menu bar items of menu bar 1
+        try
+          set found to (menu items of menu 1 of m whose name starts with "Start Dictation")
+          if (count of found) > 0 then
+            click item 1 of found
+            return "started"
+          end if
+        end try
+      end repeat
+    end tell
   end tell
-end tell
-return "noMenuItem"
+  return "noMenuItem"
+end run
 `;
 
 /** Presses Win+H (voice typing) for the focused window; PowerShell runs without a window of its own. */
@@ -54,43 +71,86 @@ $k::keybd_event(0x48, 0, 2, [UIntPtr]::Zero)
 $k::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
 `;
 
-function run(command: string, args: string[]): Promise<{ stdout: string; error?: string }> {
+/** How a run of the starter's tool ended; `timedOut` when it was killed for running too long. */
+interface RunResult {
+  stdout: string;
+  error?: string;
+  timedOut?: boolean;
+}
+
+/**
+ * The first `osascript` run blocks while macOS asks whether VS Code may control System Events; the generous macOS
+ * timeout leaves time to answer (#130). Windows has no such prompt.
+ */
+const MAC_TIMEOUT_MS = 60_000;
+const WINDOWS_TIMEOUT_MS = 15_000;
+
+/** Absolute tool paths, so a PATH entry cannot stand in for them (#130). */
+const OSASCRIPT = '/usr/bin/osascript';
+export function windowsPowerShell(systemRoot = process.env['SystemRoot']): string {
+  return path.win32.join(
+    systemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+}
+
+function run(command: string, args: string[], timeout: number): Promise<RunResult> {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout: 15_000, windowsHide: true }, (err, stdout, stderr) => {
-      resolve(err ? { stdout, error: `${errorMessage(err)} ${stderr}`.trim() } : { stdout });
+    execFile(command, args, { timeout, windowsHide: true }, (err, stdout, stderr) => {
+      if (!err) {
+        resolve({ stdout });
+        return;
+      }
+      // execFile kills the child on timeout; nothing else here kills it.
+      const timedOut = err.killed === true;
+      resolve({ stdout, error: `${errorMessage(err)} ${stderr}`.trim(), timedOut });
     });
   });
 }
 
-/** macOS errors for "not allowed": assistive access (-1719, -25211) and Apple Events to System Events (-1743). */
-export function macFailure(result: {
-  stdout: string;
-  error?: string;
-}): DictationFailure | undefined {
+/**
+ * macOS errors for "not allowed": assistive access (-1719, -25211) and Apple Events to System Events (-1743). A
+ * timeout most likely means the consent prompt went unanswered, so it counts as `permission` too (#130).
+ */
+export function macFailure(result: RunResult): DictationFailure | undefined {
+  if (result.timedOut) return 'permission';
   if (result.error)
     return /-1719|-25211|-1743|assistive access|not allowed|not authorized/i.test(result.error)
       ? 'permission'
       : 'failed';
-  return result.stdout.trim() === 'started' ? undefined : 'noMenuItem';
+  switch (result.stdout.trim()) {
+    case 'started':
+      return undefined;
+    case 'notFrontmost':
+      return 'notFrontmost';
+    // VS Code's process id is not an app process System Events knows: nothing to click safely.
+    case 'noApp':
+      return 'failed';
+    default:
+      return 'noMenuItem';
+  }
 }
 
 /** The real starter for this machine's operating system. */
 export function osStarter(log: Logger): DictationStarter {
   return async () => {
     if (process.platform === 'darwin') {
-      const result = await run('osascript', ['-e', MAC_SCRIPT]);
+      // The extension host is a child of VS Code's main process, which owns the menu bar.
+      const result = await run(OSASCRIPT, ['-e', MAC_SCRIPT, String(process.ppid)], MAC_TIMEOUT_MS);
       if (result.error) log.warn(`Start Dictation failed: ${result.error}`);
+      else if (result.stdout.trim() === 'noApp')
+        log.warn(`Start Dictation: process ${process.ppid} is not an app System Events knows`);
       return macFailure(result);
     }
     if (process.platform === 'win32') {
-      const result = await run('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        WINDOWS_SCRIPT,
-      ]);
+      const result = await run(
+        windowsPowerShell(),
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_SCRIPT],
+        WINDOWS_TIMEOUT_MS,
+      );
       if (!result.error) return undefined;
       log.warn(`Starting voice typing failed: ${result.error}`);
       return 'failed';
@@ -109,8 +169,8 @@ export function failureMessage(
   platform: NodeJS.Platform = process.platform,
 ): { text: string; action?: { label: string; url: string } } {
   const manual =
-    'Meanwhile, click into the prompt and press your Dictation shortcut (by default, press Fn or 🌐 twice), ' +
-    'or use Edit → Start Dictation.';
+    'Meanwhile, click into the prompt and press your Dictation shortcut (System Settings → Keyboard → ' +
+    'Dictation), or use Edit → Start Dictation.';
   switch (failure) {
     case 'permission':
       return {
@@ -125,6 +185,12 @@ export function failureMessage(
           'Could not find Start Dictation. Turn on Dictation in System Settings → Keyboard; then press its ' +
           'shortcut in the prompt (on a macOS language other than English the mic button cannot start it).',
         action: { label: 'Open Keyboard Settings', url: MAC_KEYBOARD },
+      };
+    case 'notFrontmost':
+      return {
+        text:
+          'Dictation was not started because another app came to the front. Return to VS Code and click the mic ' +
+          'again.',
       };
     case 'unsupported':
       return {

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** Structural copy of the SDK's `Stream` (identical in v1 and v2) so this module stays SDK-independent. */
 export interface MessageStream<M = unknown> {
   writable: WritableStream<M>;

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type SunbeamApi } from '../../src/extension';
@@ -102,6 +107,26 @@ suite('Dictation (integration, #89, #128)', function () {
     api.chat.testClick(sessionId, '[data-action="dictate"]');
     await waitFor(() => calls === 2, 5000, 'started again');
     await waitFor(() => api.dictation.lastFailure === undefined, 5000, 'no failure this time');
+  });
+
+  test('a click while a start is under way joins it instead of starting a second run (#130 review)', async () => {
+    let finish: (failure: DictationFailure | undefined) => void = () => undefined;
+    api.dictation.starter = () => {
+      calls++;
+      return new Promise((resolve) => (finish = resolve));
+    };
+    api.chat.testClick(sessionId, '[data-action="dictate"]');
+    await waitFor(() => calls === 1, 5000, 'OS dictation started');
+    const joined = api.dictation.start();
+    api.chat.testClick(sessionId, '[data-action="dictate"]');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(calls, 1, 'no second run while the first one waits');
+    finish(undefined);
+    await joined;
+    assert.equal(api.dictation.lastFailure, undefined);
+    api.chat.testClick(sessionId, '[data-action="dictate"]');
+    await waitFor(() => calls === 2, 5000, 'a later click starts again');
+    finish(undefined);
   });
 
   test('a typed draft and its cursor survive the chat tab being hidden', async () => {

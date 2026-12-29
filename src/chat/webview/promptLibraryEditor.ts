@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt Library editor panel (#131): a form for one prompt — name, description, and a Markdown editor
  * (CodeMirror) per body: Default and one tab per harness override. Runs in the browser sandbox; the host

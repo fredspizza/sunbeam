@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Tracks serialized webview tabs (chat and prompt editor, #281) across VS Code window reloads.
  *

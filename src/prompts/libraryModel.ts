@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The effective Prompt Library (#131) from its three sources, and the edits to the user's library. Pure.
  *
@@ -11,7 +16,7 @@
  */
 import { BUILTIN_PROMPTS, type BuiltinPrompt, RENAMED_BUILTIN_IDS } from './builtins';
 import { type IgnoredPrompt, type LibraryPrompt, type PromptContent } from './types';
-import { isTransformBody } from './variables';
+import { isGitHubBody, isTransformBody } from './variables';
 
 /** A prompt in the user library: an edited built-in (`id` = the built-in's id) or the user's own. */
 interface StoredPrompt extends PromptContent {
@@ -239,6 +244,11 @@ export function promptForBuiltin(
 /** A transform (#134): its default body or an override uses `{{input}}`. */
 export function isTransformPrompt(prompt: PromptContent): boolean {
   return [prompt.body, ...Object.values(prompt.overrides)].some(isTransformBody);
+}
+
+/** #154: its default body or an override quotes a GitHub issue or pull request (the GitHub views fill those). */
+export function isGitHubPrompt(prompt: PromptContent): boolean {
+  return [prompt.body, ...Object.values(prompt.overrides)].some(isGitHubBody);
 }
 
 /** The prompts the prompt editor's Improve menu lists (#134): the transforms in use. */

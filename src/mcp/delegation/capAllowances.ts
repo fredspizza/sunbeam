@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Turn-scoped cap allowances (#248). When Sunbeam itself sends the Review Branch Committee prompt, that turn may start
  * one delegate per review preset beyond `sunbeam.delegation.maxRunning`. An allowance lists the harness/preset pairs

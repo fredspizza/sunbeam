@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * #237: which start presets are designated for what — the global default (New Session's first choice), a default
  * preset per harness, and the presets code reviews run on (Run With…). Stored in user settings

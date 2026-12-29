@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 // VSIX smoke test (`npm run package:smoke`): packages the extension, installs the .vsix into a clean VS Code
 // (empty extensions and user-data folders), and runs test/smoke against the installed copy with the mock agent.
 import {
@@ -12,6 +17,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
+// #39: as in run-integration.mjs, a shell inside an Electron app sets ELECTRON_RUN_AS_NODE=1, which would start the
+// test VS Code as plain Node. The CLI used to install the VSIX sets it on its own.
+delete process.env.ELECTRON_RUN_AS_NODE;
 const vsce = createRequire(import.meta.url).resolve('@vscode/vsce/vsce');
 
 function run(command, args, options = {}) {

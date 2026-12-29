@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /** MCP tool results shared by the built-in Sunbeam server's tool groups. */
 
 /** A JSON result. */

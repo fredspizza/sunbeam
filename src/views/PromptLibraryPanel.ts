@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The Prompt Library view (#131, TreeView `sunbeam.prompts` under AI Sessions): every prompt with where it comes
  * from, plus repository prompts that are not used and why. Add, Edit (a click), Delete (not for required prompts,

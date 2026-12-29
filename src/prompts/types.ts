@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Prompt Library (#131): named, reusable prompts sent to a session from the composer (`//`), the Review actions
  * and the Prompt Library view. Types only.

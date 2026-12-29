@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * The file format of repository prompts (#131): one Markdown file per prompt in `.sunbeam/prompts/`. Pure.
  *

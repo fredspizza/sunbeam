@@ -1,4 +1,9 @@
 ---
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import BaseLayout from '@soliscode/webkit/layouts/BaseLayout.astro';
 import Hero from '@soliscode/webkit/components/Hero.astro';
 import Button from '@soliscode/webkit/components/Button.astro';
@@ -6,6 +11,7 @@ import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import { url } from '../data/links';
 ---
+
 <BaseLayout title="Page not found · Sunbeam">
   <SiteHeader />
   <main id="main">
@@ -15,8 +21,12 @@ import { url } from '../data/links';
       lead="It may have moved, or the address may have a typo. The docs list every page."
     >
       <Fragment slot="actions">
-        <Button size="lg" arrow href={url()}>Go to the Sunbeam overview</Button>
-        <Button size="lg" variant="secondary" href={url('docs/')}>Open the docs</Button>
+        <Button size="lg" arrow href={url()}>
+          Go to the Sunbeam overview
+        </Button>
+        <Button size="lg" variant="secondary" href={url('docs/')}>
+          Open the docs
+        </Button>
       </Fragment>
     </Hero>
   </main>

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { type RenderedChat } from '../../src/chat/ChatPanels';
@@ -9,7 +14,8 @@ const EXTENSION_ID = 'soliscode.sunbeam';
 
 /** #30: tool calls start collapsed; the transcript follows new content while it is at the bottom. */
 suite('Chat view, collapsed tool calls and following new content (integration)', function () {
-  this.timeout(60_000);
+  // #39: room for every wait below to use its whole deadline on a slow run, so a failure names the wait.
+  this.timeout(120_000);
   let api: SunbeamApi;
   let workspace: string;
   let sessionId: string;
@@ -42,17 +48,33 @@ suite('Chat view, collapsed tool calls and following new content (integration)',
         `turn ${done} finished`,
       );
       await waitFor(() => api.store.get(sessionId)?.state === 'idle', 10_000, 'idle');
-      await waitFor(() => settled(rendered()!), 5000, `turn ${done} settled`);
+      await waitFor(() => settled(rendered()!), 15_000, `turn ${done} settled`);
     } finally {
       clearInterval(watch);
     }
     return reports;
   }
 
+  /**
+   * Scrolls, then waits for a report that shows the new position and pin state. #39: not just any new report; one
+   * already on its way (a resize settling) can still show the old position.
+   */
   async function scroll(to: 'top' | 'bottom'): Promise<void> {
-    const before = rendered();
+    const there = (r: RenderedChat) =>
+      to === 'top'
+        ? r.scroll.scrollTop === 0 && !r.scroll.pinned
+        : r.scroll.atBottom && r.scroll.pinned;
     api.chat.testScroll(sessionId, to);
-    await waitFor(() => rendered() !== before, 5000, `scrolled to the ${to}`);
+    await waitFor(
+      () => {
+        const r = rendered();
+        return !!r && there(r);
+      },
+      15_000,
+      to === 'top'
+        ? 'scrolled to the top, no longer following'
+        : 'scrolled to the bottom, following',
+    );
   }
 
   suiteSetup(async () => {
@@ -117,10 +139,9 @@ suite('Chat view, collapsed tool calls and following new content (integration)',
     const lines = () => rendered()?.toolGroups ?? [];
     for (const g of lines())
       if (!g.expanded) api.chat.testClick(sessionId, `.tool-group[data-group="${g.before}"]`);
-    await waitFor(() => lines().every((g) => g.expanded), 5000, 'runs opened');
+    await waitFor(() => lines().every((g) => g.expanded), 15_000, 'runs opened');
     // Opening a long run stops following the bottom (#118): follow it again for the next tests.
     await scroll('bottom');
-    await waitFor(() => rendered()?.scroll.pinned === true, 5000, 'following again');
     const long = () => tool('--mode production');
     const collapsed = long();
     assert.ok(collapsed, 'long command rendered');
@@ -131,7 +152,7 @@ suite('Chat view, collapsed tool calls and following new content (integration)',
     assert.equal(tool('Run build')?.oneLine, true);
 
     api.chat.testClick(sessionId, `[data-id=${JSON.stringify(collapsed.id)}] summary`);
-    await waitFor(() => long()?.expanded === true, 5000, 'opened');
+    await waitFor(() => long()?.expanded === true, 15_000, 'opened');
     assert.equal(long()?.oneLine, false, 'opened: the full, multi-line title');
   });
 
@@ -140,7 +161,7 @@ suite('Chat view, collapsed tool calls and following new content (integration)',
       sessionId,
       `[data-id=${JSON.stringify(tool('Edit scroll.txt')!.id)}] summary`,
     );
-    await waitFor(() => tool('Edit scroll.txt')?.expanded === true, 5000, 'opened');
+    await waitFor(() => tool('Edit scroll.txt')?.expanded === true, 15_000, 'opened');
     await turn(followed);
     assert.equal(tool('Edit scroll.txt')?.expanded, true, 'still open after another turn');
   });

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Session start options (#28): what a new session of a harness starts with — initial config options (mode, model,
  * …), agent-specific `_meta` for the setup requests, and startup commands such as `/remote-control`. Each harness
@@ -46,14 +51,56 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** An `${env:NAME}` template, the form Sunbeam expands in MCP servers and harness launches. */
+const ENV_TEMPLATE = /\$\{env:[^}]+\}/;
+
+/** Every field path below `value` that holds a string with a template; the value itself is never returned. */
+function templatePaths(value: unknown, path: string, out: string[]): void {
+  if (typeof value === 'string') {
+    if (ENV_TEMPLATE.test(value)) out.push(path);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => {
+      templatePaths(v, `${path}[${i}]`, out);
+    });
+    return;
+  }
+  if (isRecord(value))
+    for (const [k, v] of Object.entries(value)) templatePaths(v, `${path}.${k}`, out);
+}
+
+/**
+ * Warns about `${env:NAME}` in start options: those are not expanded (#158 decided so — an expanded secret would be
+ * stored in the transcript or the session state), so the agent gets the placeholder text. Named per field, never
+ * with the value, and the value is still passed through.
+ */
+function warnTemplates(
+  where: string,
+  fields: readonly (readonly [string, unknown])[],
+  warn: (message: string) => void,
+): void {
+  for (const [label, value] of fields) {
+    const paths: string[] = [];
+    templatePaths(value, label, paths);
+    for (const p of paths)
+      warn(
+        `${where}.${p}: \${env:…} is not expanded in start options or presets, so the agent gets the placeholder ` +
+          'text; set the variable in the harness "env" setting instead, where the template is expanded.',
+      );
+  }
+}
+
 /**
  * Validates start options from the settings (untrusted input). Invalid parts are reported through `warn` and left
- * out; nothing throws.
+ * out; nothing throws. `warnKept` gets the warnings about valid parts that are kept (templates, which are not
+ * expanded), for callers that refuse invalid input.
  */
 export function parseStartOptions(
   raw: unknown,
   where: string,
   warn: (message: string) => void,
+  warnKept: (message: string) => void = warn,
 ): StartOptionsSpec | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) {
@@ -78,32 +125,48 @@ export function parseStartOptions(
     else warn(`${where}.meta: expected an object; ignored.`);
   }
   const startupCommands: StartupCommand[] = [];
+  /** By index in the settings, so a warning names the right entry even after an ignored one. */
+  const commandTexts: (string | undefined)[] = [];
   const commands = raw['startupCommands'];
   if (commands !== undefined) {
     if (!Array.isArray(commands)) warn(`${where}.startupCommands: expected an array; ignored.`);
     else
       commands.forEach((c: unknown, i) => {
-        if (typeof c === 'string' && c.trim())
-          startupCommands.push({ text: c.trim(), rerunOnReconnect: false });
-        else if (isRecord(c) && typeof c['text'] === 'string' && c['text'].trim())
-          startupCommands.push({
-            text: c['text'].trim(),
-            rerunOnReconnect: c['rerunOnReconnect'] === true,
-          });
-        else
+        const text = isRecord(c) ? c['text'] : c;
+        if (typeof text !== 'string' || !text.trim()) {
           warn(
             `${where}.startupCommands[${i}]: expected a string or { text, rerunOnReconnect }; ignored.`,
           );
+          return;
+        }
+        commandTexts[i] = text;
+        startupCommands.push({
+          text: text.trim(),
+          rerunOnReconnect: isRecord(c) && c['rerunOnReconnect'] === true,
+        });
       });
   }
+  warnTemplates(
+    where,
+    [
+      ['configOptions', Object.fromEntries(configOptions.map((o) => [o.configId, o.value]))],
+      ['meta', meta],
+      ['startupCommands', commandTexts],
+    ],
+    warnKept,
+  );
   return { configOptions, ...(meta ? { meta } : {}), startupCommands };
 }
 
-/** Validates presets from the settings; entries without an `id` are reported and left out. */
+/**
+ * Validates presets from the settings; entries without an `id` are reported and left out. `warn` and `warnKept` as
+ * in `parseStartOptions`.
+ */
 export function parseStartPresets(
   raw: unknown,
   where: string,
   warn: (message: string) => void,
+  warnKept: (message: string) => void = warn,
 ): StartPreset[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -117,7 +180,7 @@ export function parseStartPresets(
       warn(`${at}: a preset needs an "id"; ignored.`);
       return;
     }
-    const spec = parseStartOptions(p, at, warn) ?? EMPTY;
+    const spec = parseStartOptions(p, at, warn, warnKept) ?? EMPTY;
     const id = p['id'].trim();
     const mcpServers = parsePresetMcpServers(p['mcpServers'], `${at}.mcpServers`, warn);
     presets.push({

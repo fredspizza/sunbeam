@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import {
   type ChatContext,
@@ -1327,6 +1332,8 @@ suite('File cards (#187)', () => {
       for (const f of files.slice(1)) cache.thumbnail(f, [dir], 1e6);
       await settle();
       assert.equal(cache.thumbnail(files[0]!, [dir], 1e6), key, 'shown at once');
+      // The holder lives up to here (#356): the registry keeps the data while any block with it is alive.
+      assert.equal(holder.type, 'image');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

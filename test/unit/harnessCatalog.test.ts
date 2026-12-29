@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from 'node:assert/strict';
 import {
   addRegistryEntry,
@@ -192,6 +197,24 @@ suite('Manage Harnesses: settings list edits (#160)', () => {
       { id: 'a' },
       { id: 'b', command: 'b' },
     ]);
+  });
+
+  test('a template in a preset does not block saving the form; invalid parts do (#168)', () => {
+    const target = { taken: new Set<string>(), needsCommand: false };
+    const preset = {
+      id: 'p',
+      configOptions: { model: '${env:MODEL}' },
+      startupCommands: ['/login ${env:TOKEN}'],
+    };
+    assert.deepEqual(formErrors(form({ presets: JSON.stringify([preset]) }), target), []);
+    const errors = formErrors(
+      form({
+        presets: JSON.stringify([{ ...preset, startupCommands: ['/login ${env:TOKEN}', 7] }]),
+      }),
+      target,
+    );
+    assert.equal(errors.length, 1);
+    assert.match(errors[0] ?? '', /^Presets\[0\]\.startupCommands\[1\]: expected/);
   });
 
   test('form errors: id, command, env names, presets and MCP servers JSON', () => {

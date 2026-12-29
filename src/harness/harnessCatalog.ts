@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Manage Harnesses (#160), the parts without VS Code: the ACP Registry catalog the panel browses, and the edits
  * it makes to the raw `sunbeam.harnesses` list (user settings). Entries are user input: unknown keys are kept.
@@ -227,7 +232,14 @@ export function formErrors(form: HarnessForm, target: FormTarget): string[] {
     if (parsed.error) errors.push(`Presets: ${parsed.error}`);
     else if (!Array.isArray(parsed.value))
       errors.push('Presets: expected a JSON array of presets.');
-    else parseStartPresets(parsed.value, 'Presets', (m) => errors.push(m));
+    // A template is kept and only logged when the settings load (#168), so it must not block saving.
+    else
+      parseStartPresets(
+        parsed.value,
+        'Presets',
+        (m) => errors.push(m),
+        () => undefined,
+      );
   }
   if (form.mcpServers.trim()) {
     const parsed = parseJson(form.mcpServers);

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Temporary sessions (#134): a Prompt Library prompt run once on a (possibly other) harness in a short-lived
  * session in the original session's folders, its outcome brought back to the original session as a card in its

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 import { type Logger } from '../../util/logger';
 import { type ClientServices } from '../ClientHandlers';
 import { type TapObserver } from '../streamTap';

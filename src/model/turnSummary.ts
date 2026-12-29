@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Per-turn walkthrough (#73): what a turn did, derived from what the session already records — the turn's tool
  * calls (changed files, commands and their exit status), the plan steps it completed, the subagents it started

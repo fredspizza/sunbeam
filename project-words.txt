@@ -2,6 +2,7 @@ ACP
 activedescendant
 agentclientprotocol
 apos
+askpass
 backgrounding
 bsdtar
 bunx
@@ -13,6 +14,7 @@ commitish
 commondir
 customview
 cwds
+cyclonedx
 cytoscape
 depcruise
 describedby
@@ -25,6 +27,8 @@ envrc
 formaction
 frontmost
 gitdir
+gitleaks
+gitleaksignore
 GitLens
 Graphviz
 heredocs
@@ -71,9 +75,11 @@ pypi
 pypirc
 quicktime
 qwen
+refspec
 reparent
 reparenting
 rsvg
+sankey
 scriptable
 sess
 Seti
@@ -97,9 +103,14 @@ upserted
 upserts
 valuenow
 vscodeignore
+vulns
 worktree
 worktrees
 xhigh
 xlink
 yerror
 YMWD
+domutils
+htmlcs
+htmlvalidate
+noninteractive

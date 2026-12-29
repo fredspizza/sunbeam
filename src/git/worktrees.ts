@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 the Sunbeam contributors
+ * SPDX-License-Identifier: MIT
+ */
+
 /**
  * Pure helpers for session worktrees (phase 7): default branch names, the worktree location template, branch
  * name validation and `git worktree list --porcelain` parsing. No VS Code API, unit-tested in plain Node.
@@ -115,4 +120,33 @@ export function parseAheadBehind(output: string): { ahead: number; behind: numbe
   const match = /^(\d+)\s+(\d+)$/.exec(output.trim());
   if (!match?.[1] || !match[2]) return undefined;
   return { behind: Number(match[1]), ahead: Number(match[2]) };
+}
+
+/** One `name url` per remote of `git remote -v` (fetch URLs), in order, each name once. */
+export function parseRemotes(output: string): { name: string; url: string }[] {
+  const remotes: { name: string; url: string }[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    // A partial clone's fetch line ends in its filter: `origin <url> (fetch) [blob:none]` (#154 review).
+    const m = /^(\S+)\s+(\S+)(?:\s+\((fetch|push)\)(?:\s+\[[^\]]*\])?)?\s*$/.exec(line);
+    if (!m?.[1] || !m[2] || m[3] === 'push') continue;
+    if (!remotes.some((r) => r.name === m[1])) remotes.push({ name: m[1], url: m[2] });
+  }
+  return remotes;
+}
+
+/**
+ * The error for a failed `git fetch` from `remote` (#154), by the Git extension or the git CLI. A CLI sign-in failure
+ * gets its likely cause: the CLI Sunbeam falls back to cannot use VS Code's GitHub sign-in (no askpass,
+ * `GIT_TERMINAL_PROMPT=0`). The extension's errors are git's own words.
+ */
+export function fetchFailure(remote: string, message: string, via: 'extension' | 'cli'): string {
+  const auth =
+    /terminal prompts disabled|could not read (username|password)|authentication failed|permission denied \(publickey\)|invalid username or password/i;
+  if (via === 'extension' || !auth.test(message))
+    return `Fetching from ${remote} failed: ${message}`;
+  const first = message.split(/\r?\n/).find((l) => l.trim()) ?? message;
+  return (
+    `Fetching from ${remote} needs a sign-in that git could not get on its own (${first.trim()}). ` +
+    'Give git credentials for it (a credential helper, e.g. `gh auth setup-git`, or an SSH remote), then try again.'
+  );
 }
