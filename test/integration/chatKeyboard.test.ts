@@ -206,10 +206,25 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
     assert.equal(api.chat.isOpen(other), false, 'the other session was not used');
   });
 
-  test('Alt+K follows the file across sibling worktrees, else goes to the last active chat (#314)', async () => {
+  test('Alt+K follows the file across sibling worktrees, asks only among matches, else goes to the last active chat (#314)', async () => {
     const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sunbeam-selection-')));
     const repo = path.join(base, 'repo');
     const opened: string[] = [];
+    const window = vscode.window as unknown as Record<
+      'showQuickPick' | 'showInformationMessage',
+      unknown
+    >;
+    const { showQuickPick, showInformationMessage } = window;
+    const offered: string[][] = [];
+    const notices: unknown[] = [];
+    window.showQuickPick = (items: { id: string }[]) => {
+      offered.push(items.map((i) => i.id));
+      return Promise.resolve(items.at(-1));
+    };
+    window.showInformationMessage = (message: unknown) => {
+      notices.push(message);
+      return Promise.resolve(undefined);
+    };
     try {
       await fs.mkdir(repo);
       await fs.writeFile(path.join(repo, 'shared.txt'), 'from A');
@@ -248,14 +263,32 @@ suite('Chat keyboard shortcuts (integration, #62)', function () {
       await waitFor(() => api.chat.activeChat() === b, 5000, 'chat B active again');
       const other = await vscode.window.showTextDocument(vscode.Uri.file(outside));
       other.selection = new vscode.Selection(0, 0, 0, 4);
-      void vscode.commands.executeCommand('sunbeam.addSelectionToChat');
+      await vscode.commands.executeCommand('sunbeam.addSelectionToChat');
       await waitFor(
         () => api.chat.rendered(b)?.attachments.length === 1,
         10_000,
         'attachment in B',
       );
       assert.match(api.chat.rendered(b)!.attachments[0]!, /outside\.txt:1-1$/);
+      assert.deepEqual(offered, [], 'nothing to ask so far');
+
+      // Two sessions work on the file and neither is the last active chat or the selection: ask between those two.
+      const a2 = (await api.sessions.startSession('mock-keyboard', repo)).id;
+      opened.push(a2);
+      api.chat.open(b);
+      await waitFor(() => api.chat.activeChat() === b, 5000, 'chat B active before asking');
+      const shared = await vscode.window.showTextDocument(doc);
+      shared.selection = new vscode.Selection(0, 0, 0, 6);
+      await vscode.commands.executeCommand('sunbeam.addSelectionToChat');
+      assert.deepEqual(offered, [[a, a2]], 'only the matching sessions');
+      await waitFor(
+        () => api.chat.rendered(a2)?.attachments.length === 1,
+        10_000,
+        'attachment in the picked session',
+      );
+      assert.deepEqual(notices, [], 'no notice on any path');
     } finally {
+      Object.assign(window, { showQuickPick, showInformationMessage });
       for (const id of opened) await api.sessions.close(id);
       await fs.rm(base, { recursive: true, force: true });
     }
